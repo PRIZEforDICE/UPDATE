@@ -443,10 +443,24 @@ async function verifyAdminBearerToken(
       };
     }
 
-    const {
+    let {
       data: { user },
       error: authError,
     } = await supabase.auth.getUser(token);
+
+    if ((authError || !user) && config.usesServiceRole && config.anonKey) {
+      const anonClient = createServerSupabaseClient({
+        accessToken: token,
+        forceAnon: true,
+      });
+      if (anonClient) {
+        const anonRes = await anonClient.auth.getUser(token);
+        if (anonRes.data.user && !anonRes.error) {
+          user = anonRes.data.user;
+          authError = null;
+        }
+      }
+    }
 
     if (authError || !user) {
       return {
@@ -454,7 +468,9 @@ async function verifyAdminBearerToken(
         status: 401,
         body: {
           error: 'INVALID_SESSION',
-          message: 'Session is invalid or expired. Please sign in again.',
+          message: authError?.message
+            ? `Session verification failed (${authError.message}). Please sign in again.`
+            : 'Session is invalid or expired. Please sign in again.',
         },
       };
     }

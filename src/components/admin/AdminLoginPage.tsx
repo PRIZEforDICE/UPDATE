@@ -100,6 +100,12 @@ export function AdminLoginPage({
           setLocalError(res.error || 'ไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้');
         }
       }
+    } catch (err) {
+      setLocalError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'เกิดข้อผิดพลาดระหว่างดำเนินการ กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setSubmitting(false);
     }

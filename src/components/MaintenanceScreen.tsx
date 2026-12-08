@@ -52,6 +52,9 @@ export function MaintenanceScreen({
     status,
     adminUser,
     deniedRole,
+    deniedReason,
+    deniedUserId,
+    deniedDetail,
     errorMessage,
     serverConfigured,
     signIn,
@@ -133,6 +136,12 @@ export function MaintenanceScreen({
       if (!res.ok && res.error) {
         setLocalError(res.error);
       }
+    } catch (err) {
+      setLocalError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'เกิดข้อผิดพลาดระหว่างเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -391,11 +400,22 @@ export function MaintenanceScreen({
               <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-3.5 space-y-2.5 text-xs text-red-700 dark:text-red-300">
                 <div className="flex items-start gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">
-                    {isEn
-                      ? `Current account role (${deniedRole || 'Member'}) does not have Admin preview permission.`
-                      : `บัญชีนี้มีสิทธิ์ระดับ ${deniedRole || 'Member'} จึงไม่สามารถเข้าดูเว็บไซต์ระหว่างปิดปรับปรุงได้`}
-                  </p>
+                  <div className="space-y-1">
+                    <p className="leading-relaxed">
+                      {isEn
+                        ? `Current account role (${deniedRole || 'Member'}) does not have Admin preview permission.`
+                        : `บัญชีนี้มีสิทธิ์ระดับ ${deniedRole || 'Member'} จึงไม่สามารถเข้าดูเว็บไซต์ระหว่างปิดปรับปรุงได้`}
+                    </p>
+                    {deniedReason && (
+                      <p className="font-mono text-[10px] opacity-85 break-all">
+                        {deniedReason}
+                        {deniedUserId ? ` · UID: ${deniedUserId}` : ''}
+                      </p>
+                    )}
+                    {deniedDetail && (
+                      <p className="font-mono text-[10px] opacity-85 break-all">{deniedDetail}</p>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"

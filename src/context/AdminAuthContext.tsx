@@ -88,18 +88,60 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const authSubscriptionRef = useRef<{ unsubscribe: () => void } | null>(null);
   const mountedRef = useRef(true);
 
-  const verifyWithServer = useCallback(async (token: string | null) => {
-    const { isSupabaseClientConfigured } = await loadSupabaseClientModule();
-    try {
-      const configRes = await fetch('/api/admin/config-status');
-      const configData = (await configRes.json()) as {
-        configured: boolean;
-        hasClientConfig: boolean;
-        hasServerConfig: boolean;
-      };
-      setServerConfigured(configData.configured);
+  const verifySeqRef = useRef(0);
 
-      if (!isSupabaseClientConfigured || !configData.hasServerConfig) {
+  const verifyWithServer = useCallback(
+    async (
+      token: string | null
+    ): Promise<{ ok: boolean; status: AdminAuthStatus; error?: string }> => {
+      const seq = ++verifySeqRef.current;
+      const { isSupabaseClientConfigured } = await loadSupabaseClientModule();
+      try {
+        const configRes = await fetch('/api/admin/config-status', { cache: 'no-store' });
+        const configData = (await configRes.json()) as {
+          configured: boolean;
+          hasClientConfig: boolean;
+          hasServerConfig: boolean;
+        };
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
+        setServerConfigured(configData.configured);
+
+        if (!isSupabaseClientConfigured || !configData.hasServerConfig) {
+          cmsStore.setAuthToken(null);
+          setAdminUser(null);
+          setAccessToken(null);
+          setDeniedRole(null);
+          setDeniedReason(null);
+          setDeniedUserId(null);
+          setDeniedDetail(null);
+          setStatus('not_configured');
+          return {
+            ok: false,
+            status: 'not_configured',
+            error: 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ',
+          };
+        }
+      } catch {
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
+        if (!isSupabaseClientConfigured) {
+          cmsStore.setAuthToken(null);
+          setStatus('not_configured');
+          return {
+            ok: false,
+            status: 'not_configured',
+            error: 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ',
+          };
+        }
+      }
+
+      if (!token) {
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
         cmsStore.setAuthToken(null);
         setAdminUser(null);
         setAccessToken(null);
@@ -107,108 +149,118 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
         setDeniedReason(null);
         setDeniedUserId(null);
         setDeniedDetail(null);
-        setStatus('not_configured');
-        return;
+        setErrorMessage(null);
+        setStatus('unauthenticated');
+        return { ok: false, status: 'unauthenticated' };
       }
-    } catch {
-      if (!isSupabaseClientConfigured) {
-        cmsStore.setAuthToken(null);
-        setStatus('not_configured');
-        return;
-      }
-    }
 
-    if (!token) {
-      cmsStore.setAuthToken(null);
-      setAdminUser(null);
-      setAccessToken(null);
-      setDeniedRole(null);
-      setDeniedReason(null);
-      setDeniedUserId(null);
-      setDeniedDetail(null);
-      setErrorMessage(null);
-      setStatus('unauthenticated');
-      return;
-    }
+      try {
+        const response = await fetch('/api/admin/session', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
 
-    try {
-      const response = await fetch('/api/admin/session', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
 
-      if (response.ok) {
-        const data = (await response.json()) as {
-          authorized: boolean;
-          user: VerifiedAdminProfile;
+        if (response.ok) {
+          const data = (await response.json()) as {
+            authorized: boolean;
+            user: VerifiedAdminProfile;
+          };
+          if (seq !== verifySeqRef.current) {
+            return { ok: false, status: 'loading' };
+          }
+          if (
+            data.authorized &&
+            (data.user.role === 'Admin' || data.user.role === 'Super Admin')
+          ) {
+            cmsStore.setAuthToken(token);
+            setAdminUser(data.user);
+            setAccessToken(token);
+            setDeniedRole(null);
+            setDeniedReason(null);
+            setDeniedUserId(null);
+            setDeniedDetail(null);
+            setErrorMessage(null);
+            setStatus('authenticated');
+            return { ok: true, status: 'authenticated' };
+          }
+        }
+
+        const errPayload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          reason?: string;
+          diagnosticDetail?: string | null;
+          userId?: string;
+          role?: string;
+          message?: string;
         };
-        if (
-          data.authorized &&
-          (data.user.role === 'Admin' || data.user.role === 'Super Admin')
-        ) {
-          cmsStore.setAuthToken(token);
-          setAdminUser(data.user);
-          setAccessToken(token);
-          setDeniedRole(null);
+
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
+
+        if (response.status === 403) {
+          cmsStore.setAuthToken(null);
+          setAdminUser(null);
+          setAccessToken(null);
+          setDeniedRole(errPayload.role || 'Member');
+          setDeniedReason(errPayload.reason || null);
+          setDeniedUserId(errPayload.userId || null);
+          setDeniedDetail(errPayload.diagnosticDetail || null);
+          const msg =
+            errPayload.message ||
+            'บัญชีของคุณไม่มีสิทธิ์เข้าถึงหน้า /admin (สงวนสิทธิ์เฉพาะ Admin และ Super Admin)';
+          setErrorMessage(msg);
+          setStatus('unauthorized_role');
+          return { ok: false, status: 'unauthorized_role' };
+        }
+
+        if (response.status === 503) {
+          cmsStore.setAuthToken(null);
+          setAdminUser(null);
+          setAccessToken(null);
           setDeniedReason(null);
           setDeniedUserId(null);
-          setDeniedDetail(null);
-          setErrorMessage(null);
-          setStatus('authenticated');
-          return;
+          setStatus('not_configured');
+          return {
+            ok: false,
+            status: 'not_configured',
+            error: errPayload.message || 'ระบบยืนยันตัวตน Supabase ยังไม่พร้อมใช้งาน',
+          };
         }
-      }
 
-      const errPayload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        reason?: string;
-        diagnosticDetail?: string | null;
-        userId?: string;
-        role?: string;
-        message?: string;
-      };
-
-      if (response.status === 403) {
+        cmsStore.setAuthToken(null);
         setAdminUser(null);
         setAccessToken(null);
-        setDeniedRole(errPayload.role || 'Member');
-        setDeniedReason(errPayload.reason || null);
-        setDeniedUserId(errPayload.userId || null);
-        setDeniedDetail(errPayload.diagnosticDetail || null);
-        setErrorMessage(
-          errPayload.message ||
-            'บัญชีของคุณไม่มีสิทธิ์เข้าถึงหน้า /admin (สงวนสิทธิ์เฉพาะ Admin และ Super Admin)'
-        );
-        setStatus('unauthorized_role');
-        return;
-      }
-
-      if (response.status === 503) {
-        setAdminUser(null);
-        setAccessToken(null);
+        setDeniedRole(null);
         setDeniedReason(null);
         setDeniedUserId(null);
-        setStatus('not_configured');
-        return;
+        setDeniedDetail(null);
+        const msg = errPayload.message || 'เซสชันไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง';
+        setErrorMessage(msg);
+        setStatus('unauthenticated');
+        return { ok: false, status: 'unauthenticated', error: msg };
+      } catch {
+        if (seq !== verifySeqRef.current) {
+          return { ok: false, status: 'loading' };
+        }
+        cmsStore.setAuthToken(null);
+        setAdminUser(null);
+        setAccessToken(null);
+        const msg = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อตรวจสอบสิทธิ์ได้';
+        setErrorMessage(msg);
+        setStatus('unauthenticated');
+        return { ok: false, status: 'unauthenticated', error: msg };
       }
-
-      setAdminUser(null);
-      setAccessToken(null);
-      setDeniedRole(null);
-      setDeniedReason(null);
-      setDeniedUserId(null);
-      setDeniedDetail(null);
-      setErrorMessage(errPayload.message || null);
-      setStatus('unauthenticated');
-    } catch {
-      setAdminUser(null);
-      setAccessToken(null);
-      setErrorMessage('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อตรวจสอบสิทธิ์ได้');
-      setStatus('unauthenticated');
-    }
-  }, []);
+    },
+    []
+  );
 
   const ensureAuthListenerBound = useCallback(async () => {
     const { getSupabaseClient } = await loadSupabaseClientModule();
@@ -216,8 +268,9 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     if (!supabase || authSubscriptionRef.current || !mountedRef.current) return supabase;
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mountedRef.current) return;
+      if (event === 'INITIAL_SESSION' && !session) return;
       void verifyWithServer(session?.access_token ?? null);
     });
     authSubscriptionRef.current = subscription;
@@ -225,15 +278,19 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   }, [verifyWithServer]);
 
   const refreshSession = useCallback(async () => {
-    const supabase = await ensureAuthListenerBound();
-    if (!supabase) {
+    try {
+      const supabase = await ensureAuthListenerBound();
+      if (!supabase) {
+        await verifyWithServer(null);
+        return;
+      }
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      await verifyWithServer(session?.access_token ?? null);
+    } catch {
       await verifyWithServer(null);
-      return;
     }
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    await verifyWithServer(session?.access_token ?? null);
   }, [ensureAuthListenerBound, verifyWithServer]);
 
   useEffect(() => {
@@ -251,55 +308,83 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
-      const supabase = await ensureAuthListenerBound();
-      if (!supabase) {
-        return {
-          ok: false,
-          error: 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ',
-        };
-      }
+      try {
+        const supabase = await ensureAuthListenerBound();
+        if (!supabase) {
+          const msg = 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ';
+          setErrorMessage(msg);
+          return { ok: false, error: msg };
+        }
 
-      setErrorMessage(null);
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+        setErrorMessage(null);
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
 
-      if (error || !data.session) {
-        const msg =
-          error?.message === 'Invalid login credentials'
-            ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง'
-            : error?.message || 'ไม่สามารถเข้าสู่ระบบได้';
+        if (error || !data.session) {
+          const rawMsg = error?.message || '';
+          const msg =
+            rawMsg === 'Invalid login credentials'
+              ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง'
+              : /email not confirmed/i.test(rawMsg)
+                ? 'อีเมลนี้ยังไม่ได้ยืนยันตัวตนใน Supabase Auth (Email not confirmed)'
+                : /too many requests|rate limit/i.test(rawMsg)
+                  ? 'ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง'
+                  : /failed to fetch|network/i.test(rawMsg)
+                    ? 'ไม่สามารถเชื่อมต่อ Supabase Auth ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'
+                    : rawMsg || 'ไม่สามารถเข้าสู่ระบบได้';
+          setErrorMessage(msg);
+          return { ok: false, error: msg };
+        }
+
+        const verified = await verifyWithServer(data.session.access_token);
+        if (!verified.ok) {
+          return { ok: false, error: verified.error };
+        }
+        return { ok: true };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : '';
+        const msg = raw
+          ? `เกิดข้อผิดพลาดระหว่างเข้าสู่ระบบ: ${raw}`
+          : 'เกิดข้อผิดพลาดระหว่างเชื่อมต่อระบบยืนยันตัวตน กรุณาลองใหม่อีกครั้ง';
         setErrorMessage(msg);
         return { ok: false, error: msg };
       }
-
-      await verifyWithServer(data.session.access_token);
-      return { ok: true };
     },
     [ensureAuthListenerBound, verifyWithServer]
   );
 
   const sendPasswordReset = useCallback(
     async (email: string): Promise<{ ok: boolean; error?: string }> => {
-      const supabase = await ensureAuthListenerBound();
-      if (!supabase) {
+      try {
+        const supabase = await ensureAuthListenerBound();
+        if (!supabase) {
+          return {
+            ok: false,
+            error: 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ',
+          };
+        }
+
+        const redirectTo = `${window.location.origin}/admin/login`;
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo,
+        });
+
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true };
+      } catch (err) {
         return {
           ok: false,
-          error: 'ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase Auth ในระบบ',
+          error:
+            err instanceof Error && err.message
+              ? err.message
+              : 'ไม่สามารถส่งอีเมลรีเซ็ตรหัสผ่านได้ กรุณาลองใหม่อีกครั้ง',
         };
       }
-
-      const redirectTo = `${window.location.origin}/admin/login`;
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo,
-      });
-
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-
-      return { ok: true };
     },
     [ensureAuthListenerBound]
   );
