@@ -396,17 +396,29 @@ function createServerSupabaseClient(options?: { accessToken?: string; forceAnon?
   };
 
   try {
+    const realtimeTransport =
+      typeof globalThis.WebSocket !== 'undefined'
+        ? globalThis.WebSocket
+        : (class ServerNoopWebSocket {} as unknown as typeof WebSocket);
+
     return createClient(url, keyToUse, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false,
       },
+      realtime: {
+        transport: realtimeTransport,
+      },
       global: {
         fetch: customFetch,
       },
     });
-  } catch {
+  } catch (err) {
+    console.error(
+      'Failed to initialize server Supabase client:',
+      err instanceof Error ? err.message : err
+    );
     return null;
   }
 }
