@@ -1,0 +1,1187 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { motion, MotionConfig } from 'motion/react';
+import {
+  Component,
+  ErrorInfo,
+  lazy,
+  ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { DiceBackgroundDecor } from './components/DiceBackgroundDecor';
+import type { DiceSubPage } from './components/DicePages';
+import { FloatingHeader } from './components/FloatingHeader';
+import { HeroBanner } from './components/HeroBanner';
+import { OfflineIndicator, PWAInstallGuideModal } from './components/PWAInstallControls';
+import { TodayUpdateSection } from './components/TodayUpdateSection';
+import { ProtectedAdminRoute } from './components/admin/ProtectedAdminRoute';
+import { PWAInstallProvider } from './context/PWAInstallContext';
+import { getRouteSeoMeta } from './utils/seoMeta';
+
+const ArtistInfoSection = lazy(() =>
+  import('./components/ArtistInfoSection').then((m) => ({ default: m.ArtistInfoSection }))
+);
+const AutoTranslateEngine = lazy(() =>
+  import('./components/AutoTranslateEngine').then((m) => ({ default: m.AutoTranslateEngine }))
+);
+const CookieConsentBanner = lazy(() =>
+  import('./components/CookieConsentBanner').then((m) => ({ default: m.CookieConsentBanner }))
+);
+const DiceRollGimmick = lazy(() =>
+  import('./components/DiceRollGimmick').then((m) => ({ default: m.DiceRollGimmick }))
+);
+const LittleGalaxyShowcase = lazy(() =>
+  import('./components/LittleGalaxyShowcase').then((m) => ({ default: m.LittleGalaxyShowcase }))
+);
+const Footer = lazy(() =>
+  import('./components/Footer').then((m) => ({ default: m.Footer }))
+);
+const NewsSection = lazy(() =>
+  import('./components/NewsSection').then((m) => ({ default: m.NewsSection }))
+);
+const ScheduleSection = lazy(() =>
+  import('./components/ScheduleSection').then((m) => ({ default: m.ScheduleSection }))
+);
+const WorksSection = lazy(() =>
+  import('./components/WorksSection').then((m) => ({ default: m.WorksSection }))
+);
+
+const AboutWebsitePage = lazy(() =>
+  import('./components/AboutWebsitePage').then((m) => ({ default: m.AboutWebsitePage }))
+);
+const AncientTomeDocumentary = lazy(() =>
+  import('./components/AncientTomeDocumentary').then((m) => ({
+    default: m.AncientTomeDocumentary,
+  }))
+);
+const ContactPage = lazy(() =>
+  import('./components/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
+const DicePages = lazy(() =>
+  import('./components/DicePages').then((m) => ({ default: m.DicePages }))
+);
+const FanbasePage = lazy(() =>
+  import('./components/FanbasePage').then((m) => ({ default: m.FanbasePage }))
+);
+const GallerySection = lazy(() =>
+  import('./components/GallerySection').then((m) => ({ default: m.GallerySection }))
+);
+const HelpPage = lazy(() =>
+  import('./components/HelpPage').then((m) => ({ default: m.HelpPage }))
+);
+const LegalDocumentPage = lazy(() =>
+  import('./components/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage }))
+);
+const LetterToSonrayPage = lazy(() =>
+  import('./components/LetterToSonrayPage').then((m) => ({ default: m.LetterToSonrayPage }))
+);
+const MemberDashboardPage = lazy(() =>
+  import('./components/MemberDashboardPage').then((m) => ({ default: m.MemberDashboardPage }))
+);
+const MemberLoginPage = lazy(() =>
+  import('./components/MemberLoginPage').then((m) => ({ default: m.MemberLoginPage }))
+);
+const MemberPortalModal = lazy(() =>
+  import('./components/MemberPortalModal').then((m) => ({ default: m.MemberPortalModal }))
+);
+const PrizeGuidePage = lazy(() =>
+  import('./components/PrizeGuidePage').then((m) => ({ default: m.PrizeGuidePage }))
+);
+const RoadmapPage = lazy(() =>
+  import('./components/RoadmapPage').then((m) => ({ default: m.RoadmapPage }))
+);
+const SearchModal = lazy(() =>
+  import('./components/SearchModal').then((m) => ({ default: m.SearchModal }))
+);
+const SearchPage = lazy(() =>
+  import('./components/SearchPage').then((m) => ({ default: m.SearchPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./components/admin/AdminDashboardPage').then((m) => ({
+    default: m.AdminDashboardPage,
+  }))
+);
+const AdminLoginPage = lazy(() =>
+  import('./components/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
+const DiceChartPage = lazy(() =>
+  import('./components/extensions/DiceChartPage').then((m) => ({ default: m.DiceChartPage }))
+);
+const DiceLiveCountPage = lazy(() =>
+  import('./components/extensions/DiceLiveCountPage').then((m) => ({
+    default: m.DiceLiveCountPage,
+  }))
+);
+const DiceTrendsXPage = lazy(() =>
+  import('./components/extensions/DiceTrendsXPage').then((m) => ({ default: m.DiceTrendsXPage }))
+);
+const ExtensionHubPage = lazy(() =>
+  import('./components/extensions/ExtensionHubPage').then((m) => ({
+    default: m.ExtensionHubPage,
+  }))
+);
+const LittleGalaxyPage = lazy(() =>
+  import('./components/galaxy/LittleGalaxyPage').then((m) => ({
+    default: m.LittleGalaxyPage,
+  }))
+);
+import { AdminAuthProvider } from './context/AdminAuthContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import { MemberAuthProvider } from './context/MemberAuthContext';
+import {
+  localizeDiceBlocks,
+  localizeDicePicks,
+  localizeFacts,
+  localizeGallery,
+  localizeMegaColumns,
+  localizeMembers,
+  localizeMenuItems,
+  localizeNewsItems,
+  localizeSchedules,
+  localizeSiteSettings,
+  localizeSpotlights,
+  localizeTodayUpdates,
+  localizeWorkBlocks,
+  localizeWorkItems,
+} from './data/enTranslations';
+import { OFFICIAL_DICE_SOCIAL_LINKS } from './data/artists';
+import { cmsStore } from './services/cmsStore';
+import { contentRepository } from './services/contentRepository';
+import { GalleryItem, NewsItem, ScheduleEvent, WorkItem, WorkSectionSlug } from './types/cms';
+
+const WORK_SECTION_SLUGS: WorkSectionSlug[] = ['music', 'albums'];
+const DICETUBE_EXTERNAL_URL = 'https://dicetube.prizefordice.com';
+
+function getAppBasePrefix(): string {
+  const rawBase = import.meta.env.BASE_URL || '/';
+  if (/^https?:\/\//i.test(rawBase)) {
+    try {
+      const p = new URL(rawBase).pathname.replace(/\/+$/, '');
+      return p === '/' ? '' : p;
+    } catch {
+      return '';
+    }
+  }
+  return rawBase === '/' ? '' : rawBase.replace(/\/+$/, '');
+}
+
+function normalizePath(pathname: string): string {
+  let clean = pathname || '/';
+  const basePrefix = getAppBasePrefix();
+  if (basePrefix && (clean === basePrefix || clean.startsWith(`${basePrefix}/`))) {
+    clean = clean.slice(basePrefix.length) || '/';
+  }
+  if (clean.length > 1 && clean.endsWith('/')) {
+    return clean.slice(0, -1);
+  }
+  return clean || '/';
+}
+
+function toBrowserHistoryPath(appPath: string): string {
+  const basePrefix = getAppBasePrefix();
+  if (!basePrefix) return appPath;
+  return appPath === '/' ? `${basePrefix}/` : `${basePrefix}${appPath}`;
+}
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('PRIZE FOR DICE runtime boundary caught:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#F7F6FC] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] px-4">
+          <div className="max-w-md w-full rounded-3xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-7 text-center space-y-4 shadow-xl">
+            <h1 className="text-xl font-bold">เกิดข้อผิดพลาดชั่วคราว</h1>
+            <p className="text-xs sm:text-sm text-[#777584] dark:text-[#A19DB2]">
+              ระบบตรวจพบปัญหาการแสดงผลชั่วคราว กรุณากดโหลดหน้าใหม่หรือกลับไปหน้าหลัก
+            </p>
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-5 py-2.5 rounded-full bg-[#6D4AFF] text-white text-xs font-semibold cursor-pointer"
+              >
+                โหลดหน้าใหม่
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false });
+                  window.location.assign(toBrowserHistoryPath('/'));
+                }}
+                className="px-5 py-2.5 rounded-full bg-[#EFEAFF] dark:bg-[#241C42] text-[#4930A8] dark:text-[#D5C9FF] text-xs font-semibold cursor-pointer"
+              >
+                กลับหน้าหลัก
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+class RouteErrorBoundary extends Component<
+  { resetKey: string; onResetHome: () => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { resetKey: string; onResetHome: () => void; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Route boundary caught error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <section className="pt-32 pb-24 px-4 sm:px-6 max-w-xl mx-auto text-center space-y-4">
+          <h2 className="text-xl font-bold text-[#22212A] dark:text-[#F4F3F8]">
+            ไม่สามารถโหลดหน้านี้ได้ชั่วคราว
+          </h2>
+          <p className="text-xs sm:text-sm text-[#777584] dark:text-[#A19DB2]">
+            กรุณากดลองใหม่อีกครั้งหรือกลับไปยังหน้าหลัก
+          </p>
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false })}
+              className="px-5 py-2.5 rounded-full bg-[#6D4AFF] text-white text-xs font-semibold cursor-pointer"
+            >
+              ลองใหม่
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false });
+                this.props.onResetHome();
+              }}
+              className="px-5 py-2.5 rounded-full bg-[#EFEAFF] dark:bg-[#241C42] text-[#4930A8] dark:text-[#D5C9FF] text-xs font-semibold cursor-pointer"
+            >
+              กลับหน้าหลัก
+            </button>
+          </div>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AppContent() {
+  const { lang } = useLanguage();
+  const [pathname, setPathname] = useState<string>(() =>
+    normalizePath(window.location.pathname)
+  );
+  const [isDark, setIsDark] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [cmsVersion, setCmsVersion] = useState(0);
+
+  const [selectedArticle, setSelectedArticle] = useState<NewsItem | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<ScheduleEvent | null>(null);
+  const [selectedWork, setSelectedWork] = useState<WorkItem | null>(null);
+  const [selectedPhoto, setSelectedPhoto] = useState<GalleryItem | null>(null);
+  const [pendingGalleryItemId, setPendingGalleryItemId] = useState<string | null>(() => {
+    try {
+      const p = normalizePath(window.location.pathname);
+      if (p !== '/gallery' && p !== '/dice/gallery') return null;
+      return new URLSearchParams(window.location.search).get('item');
+    } catch {
+      return null;
+    }
+  });
+
+  // Trigger re-read whenever Admin CMS updates, hydrate server state on mount, and re-sync when switching tabs/windows
+  useEffect(() => {
+    let lastTabSyncAt = Date.now();
+    const triggerCoalescedTabSync = () => {
+      const now = Date.now();
+      if (now - lastTabSyncAt < 8000) return;
+      lastTabSyncAt = now;
+      void cmsStore.hydrateFromServer();
+    };
+    const onCmsUpdated = () => setCmsVersion((prev) => prev + 1);
+    const onWindowFocus = () => {
+      triggerCoalescedTabSync();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerCoalescedTabSync();
+      }
+    };
+    window.addEventListener('pfd-cms-updated', onCmsUpdated);
+    window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    void cmsStore.hydrateFromServer();
+    const unsubscribeRealtime = cmsStore.subscribeRealtimeSync();
+    return () => {
+      unsubscribeRealtime();
+      window.removeEventListener('pfd-cms-updated', onCmsUpdated);
+      window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pathname !== '/') return;
+    const warmHomepageChunks = () => {
+      void import('./components/DiceRollGimmick');
+      void import('./components/ScheduleSection');
+      void import('./components/NewsSection');
+      void import('./components/WorksSection');
+      void import('./components/ArtistInfoSection');
+      void import('./components/Footer');
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(warmHomepageChunks, { timeout: 1400 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(warmHomepageChunks, 900);
+    return () => window.clearTimeout(timer);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+      void cmsStore.hydrateFromServer({ force: true });
+    }
+  }, [pathname]);
+
+  const visitorSessionIdRef = useRef<string | null>(null);
+  if (!visitorSessionIdRef.current) {
+    visitorSessionIdRef.current =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  useEffect(() => {
+    const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+    if (isAdminRoute) return;
+
+    const sessionId = visitorSessionIdRef.current;
+    if (!sessionId) return;
+
+    const sendHeartbeat = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetch('/api/analytics/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, path: pathname }),
+        keepalive: true,
+      }).catch(() => {});
+    };
+
+    const sendLeavingBeacon = () => {
+      try {
+        const payload = JSON.stringify({ sessionId, path: pathname, leaving: true });
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const blob = new Blob([payload], { type: 'application/json' });
+          navigator.sendBeacon('/api/analytics/presence', blob);
+        } else {
+          fetch('/api/analytics/presence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+            keepalive: true,
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore offline/unload errors
+      }
+    };
+
+    sendHeartbeat();
+    const intervalId = window.setInterval(sendHeartbeat, 20_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', sendLeavingBeacon);
+    window.addEventListener('beforeunload', sendLeavingBeacon);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', sendLeavingBeacon);
+      window.removeEventListener('beforeunload', sendLeavingBeacon);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    const seoMeta = getRouteSeoMeta(pathname);
+    document.title = seoMeta.title;
+
+    const origin =
+      window.location.hostname.includes('prizefordice.com')
+        ? 'https://prizefordice.com'
+        : window.location.origin;
+    const canonicalUrl = `${origin}${seoMeta.canonicalPath}`;
+
+    const setMeta = (selector: string, attrName: 'name' | 'property', attrKey: string, val: string) => {
+      let el = document.querySelector(selector) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, attrKey);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', val);
+    };
+
+    setMeta('meta[name="description"]', 'name', 'description', seoMeta.description);
+    setMeta('meta[property="og:title"]', 'property', 'og:title', seoMeta.title);
+    setMeta('meta[property="og:description"]', 'property', 'og:description', seoMeta.description);
+    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seoMeta.title);
+    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', seoMeta.description);
+
+    const existingRobots = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (seoMeta.noIndex) {
+      if (existingRobots) {
+        existingRobots.setAttribute('content', 'noindex, nofollow');
+      } else {
+        const robotsEl = document.createElement('meta');
+        robotsEl.name = 'robots';
+        robotsEl.content = 'noindex, nofollow';
+        document.head.appendChild(robotsEl);
+      }
+    } else if (existingRobots) {
+      existingRobots.remove();
+    }
+
+    let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalEl) {
+      canonicalEl = document.createElement('link');
+      canonicalEl.rel = 'canonical';
+      document.head.appendChild(canonicalEl);
+    }
+    canonicalEl.href = canonicalUrl;
+  }, [pathname]);
+
+  const {
+    siteSettings,
+    navigation,
+    homepage,
+    news,
+    schedules,
+    workBlocks,
+    works,
+    gallery,
+    diceBlocks,
+    artistInfo,
+  } = useMemo(() => {
+    void cmsVersion;
+    const localizedSettings = localizeSiteSettings(contentRepository.getSiteSettings(), lang);
+    const rawNavigation = contentRepository.getNavigation();
+    const localizedNavigation = {
+      menuItems: localizeMenuItems(rawNavigation.menuItems, lang),
+      megaMenuColumns: localizeMegaColumns(rawNavigation.megaMenuColumns, lang),
+      megaMenuSpotlights: localizeSpotlights(rawNavigation.megaMenuSpotlights, lang),
+    };
+    const rawHomepage = contentRepository.getHomepageConfig();
+    const localizedHomepage = {
+      ...rawHomepage,
+      todayUpdates: localizeTodayUpdates(rawHomepage.todayUpdates, lang),
+      dicePicks: localizeDicePicks(rawHomepage.dicePicks, lang),
+    };
+    const rawArtistInfo = contentRepository.getArtistInformation();
+    return {
+      siteSettings: localizedSettings,
+      navigation: localizedNavigation,
+      homepage: localizedHomepage,
+      news: localizeNewsItems(contentRepository.getPublishedNews(), lang),
+      schedules: localizeSchedules(contentRepository.getSchedules(), lang),
+      workBlocks: localizeWorkBlocks(contentRepository.getWorkCategoryBlocks(), lang),
+      works: localizeWorkItems(contentRepository.getWorks(), lang),
+      gallery: localizeGallery(contentRepository.getGallery(), lang),
+      diceBlocks: localizeDiceBlocks(contentRepository.getDiceCategoryBlocks(), lang),
+      artistInfo: {
+        members: localizeMembers(rawArtistInfo.members, lang),
+        facts: localizeFacts(rawArtistInfo.facts, lang),
+      },
+    };
+  }, [cmsVersion, lang]);
+
+  // Title, OpenGraph, Twitter, canonical, and robots meta are kept synced in the pathname effect above.
+
+  // Resolve active modals from current localized datasets
+  const activeArticle = selectedArticle
+    ? news.find((n) => n.id === selectedArticle.id) ?? selectedArticle
+    : null;
+  const activeEvent = selectedEvent
+    ? schedules.find((s) => s.id === selectedEvent.id) ?? selectedEvent
+    : null;
+  const activeWork = selectedWork
+    ? works.find((w) => w.id === selectedWork.id) ?? selectedWork
+    : null;
+  const activePhoto = selectedPhoto
+    ? gallery.items.find((g) => g.id === selectedPhoto.id) ?? selectedPhoto
+    : null;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [isDark]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextPath = normalizePath(window.location.pathname);
+      setPathname(nextPath);
+      if (nextPath === '/gallery' || nextPath === '/dice/gallery') {
+        const itemParam = new URLSearchParams(window.location.search).get('item');
+        if (itemParam) {
+          const matched = gallery.items.find((g) => g.id === itemParam);
+          if (matched) {
+            setSelectedPhoto(matched);
+            setPendingGalleryItemId(null);
+          } else {
+            setPendingGalleryItemId(itemParam);
+          }
+        } else {
+          setSelectedPhoto(null);
+          setPendingGalleryItemId(null);
+        }
+      } else {
+        setPendingGalleryItemId(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [gallery.items]);
+
+  useEffect(() => {
+    if (!pendingGalleryItemId) return;
+    if (pathname !== '/gallery' && pathname !== '/dice/gallery') return;
+    const matched = gallery.items.find((g) => g.id === pendingGalleryItemId);
+    if (matched) {
+      setSelectedPhoto(matched);
+      setPendingGalleryItemId(null);
+    }
+  }, [pendingGalleryItemId, pathname, gallery.items]);
+
+  useEffect(() => {
+    if (pathname === '/dicetube') {
+      window.location.replace(DICETUBE_EXTERNAL_URL);
+    }
+  }, [pathname]);
+
+  const handleSelectGalleryPhoto = useCallback(
+    (photo: GalleryItem | null) => {
+      setSelectedPhoto(photo);
+      setPendingGalleryItemId(null);
+      if (pathname === '/gallery' || pathname === '/dice/gallery') {
+        try {
+          const nextUrl = new URL(window.location.href);
+          if (photo) {
+            nextUrl.searchParams.set('item', photo.id);
+          } else {
+            nextUrl.searchParams.delete('item');
+          }
+          const relativeNext = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+          if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== relativeNext) {
+            window.history.replaceState({}, '', relativeNext);
+          }
+        } catch {
+          // Ignore URL sync failure
+        }
+      }
+    },
+    [pathname]
+  );
+
+  const navigateTo = useCallback(
+    (nextTarget: string, targetItemId?: string) => {
+      const trimmed = nextTarget.trim();
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        const a = document.createElement('a');
+        a.href = trimmed;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.click();
+        return;
+      }
+
+      const target = trimmed.startsWith('#') ? `/${trimmed.slice(1)}` : trimmed;
+      const [targetPathOnly, targetSearchRaw] = target.split('?');
+      const normalized = normalizePath(targetPathOnly || '/');
+      if (normalized === '/dicetube') {
+        const a = document.createElement('a');
+        a.href = DICETUBE_EXTERNAL_URL;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.click();
+        return;
+      }
+
+      const queryItemId = targetSearchRaw
+        ? new URLSearchParams(targetSearchRaw).get('item') || undefined
+        : undefined;
+      const effectiveItemId = targetItemId || queryItemId;
+
+      const browserPath = toBrowserHistoryPath(normalized);
+      const nextUrlWithQuery =
+        (normalized === '/gallery' || normalized === '/dice/gallery') && effectiveItemId
+          ? `${browserPath}?item=${encodeURIComponent(effectiveItemId)}`
+          : targetSearchRaw
+            ? `${browserPath}?${targetSearchRaw}`
+            : browserPath;
+
+      if (`${window.location.pathname}${window.location.search}` !== nextUrlWithQuery) {
+        window.history.pushState({}, '', nextUrlWithQuery);
+      }
+      setPathname((prev) => (prev === normalized ? prev : normalized));
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+
+      if (effectiveItemId) {
+        const matchedNews = news.find((n) => n.id === effectiveItemId);
+        if (matchedNews) setSelectedArticle(matchedNews);
+        const matchedEvent = schedules.find((s) => s.id === effectiveItemId);
+        if (matchedEvent) setSelectedEvent(matchedEvent);
+        const matchedWork = works.find((w) => w.id === effectiveItemId);
+        if (matchedWork) setSelectedWork(matchedWork);
+        const matchedPhoto = gallery.items.find((g) => g.id === effectiveItemId);
+        if (matchedPhoto) {
+          setSelectedPhoto(matchedPhoto);
+          setPendingGalleryItemId(null);
+        } else if (normalized === '/gallery' || normalized === '/dice/gallery') {
+          setPendingGalleryItemId(effectiveItemId);
+        }
+      }
+    },
+    [news, schedules, works, gallery.items]
+  );
+
+  const handleToggleTheme = useCallback(() => setIsDark((prev) => !prev), []);
+  const handleNavigateHome = useCallback(() => navigateTo('/'), [navigateTo]);
+  const handleNavigateAdmin = useCallback(() => navigateTo('/admin'), [navigateTo]);
+  const handleNavigateAdminLogin = useCallback(() => navigateTo('/admin/login'), [navigateTo]);
+
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if (pathname.startsWith('/admin')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [pathname]);
+
+  const renderPublicPage = () => {
+    if (pathname === '/search') {
+      return (
+        <SearchPage
+          onSelectNews={(item) => navigateTo('/news', item.id)}
+          onSelectSchedule={(item) => navigateTo('/schedule', item.id)}
+          onSelectWork={(item) => navigateTo(`/works/${item.categorySlug}`, item.id)}
+          onSelectGallery={(item) => navigateTo('/gallery', item.id)}
+          onNavigate={(path) => navigateTo(path)}
+        />
+      );
+    }
+
+    if (pathname === '/prize-guide') {
+      return <PrizeGuidePage onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/fanbase' || pathname === '/fanbases') {
+      return <FanbasePage onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/roadmap') {
+      return <RoadmapPage onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/about') {
+      return <AboutWebsitePage settings={siteSettings} onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/contact') {
+      return <ContactPage settings={siteSettings} onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/help') {
+      return <HelpPage settings={siteSettings} onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/login') {
+      return <MemberLoginPage initialMode="signin" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/signup') {
+      return <MemberLoginPage initialMode="signup" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/forgot-password') {
+      return <MemberLoginPage initialMode="forgot" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/terms' || pathname === '/terms-of-service') {
+      return <LegalDocumentPage docType="terms" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/privacy' || pathname === '/privacy-policy') {
+      return <LegalDocumentPage docType="privacy" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/letter-to-sonray') {
+      return <LetterToSonrayPage onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (
+      pathname === '/little-galaxy' ||
+      pathname === '/memory-chain' ||
+      pathname.startsWith('/memory-chain/')
+    ) {
+      return null;
+    }
+
+    if (pathname === '/extension') {
+      return <ExtensionHubPage onNavigate={(path) => navigateTo(path)} />;
+    }
+    if (pathname === '/extension/dice-chart') {
+      return <DiceChartPage onNavigate={(path) => navigateTo(path)} />;
+    }
+    if (pathname === '/extension/dice-live-count') {
+      return <DiceLiveCountPage onNavigate={(path) => navigateTo(path)} />;
+    }
+    if (pathname === '/extension/dice-trends-x' || pathname === '/trendsxdice') {
+      return <DiceTrendsXPage onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/news') {
+      return (
+        <NewsSection
+          items={news}
+          selectedArticle={activeArticle}
+          onSelectArticle={setSelectedArticle}
+          isFullPage
+        />
+      );
+    }
+
+    if (pathname === '/schedule') {
+      return (
+        <ScheduleSection
+          events={schedules}
+          selectedEvent={activeEvent}
+          onSelectEvent={setSelectedEvent}
+          isFullPage
+        />
+      );
+    }
+
+    if (pathname === '/works' || pathname.startsWith('/works/')) {
+      const slugCandidate = pathname.replace('/works/', '') as WorkSectionSlug;
+      const activeSlug =
+        pathname !== '/works' && WORK_SECTION_SLUGS.includes(slugCandidate)
+          ? slugCandidate
+          : undefined;
+
+      return (
+        <WorksSection
+          blocks={workBlocks}
+          items={works}
+          activeSlug={activeSlug}
+          selectedWork={activeWork}
+          onSelectWork={setSelectedWork}
+          onNavigateWorks={(path) => navigateTo(path)}
+          isFullPage
+        />
+      );
+    }
+
+    if (pathname === '/dashboard' || pathname === '/account') {
+      return <MemberDashboardPage onNavigate={navigateTo} />;
+    }
+
+    if (pathname === '/dicetube') {
+      return null;
+    }
+
+    if (
+      pathname === '/gallery' ||
+      pathname === '/dice/gallery' ||
+      pathname === '/gallery/upload' ||
+      pathname.startsWith('/gallery/uploader/')
+    ) {
+      let uploaderKeyFromRoute: string | null = null;
+      if (pathname.startsWith('/gallery/uploader/')) {
+        const rawKey = pathname.replace('/gallery/uploader/', '');
+        try {
+          uploaderKeyFromRoute = decodeURIComponent(rawKey);
+        } catch {
+          uploaderKeyFromRoute = rawKey;
+        }
+      }
+      return (
+        <GallerySection
+          albums={gallery.albums}
+          items={gallery.items}
+          selectedPhoto={activePhoto}
+          onSelectPhoto={handleSelectGalleryPhoto}
+          isFullPage
+          initialUploadMode={pathname === '/gallery/upload'}
+          uploaderKeyFromRoute={uploaderKeyFromRoute}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onNavigate={(path) => navigateTo(path)}
+        />
+      );
+    }
+
+    if (
+      pathname === '/dice' ||
+      pathname.startsWith('/dice/') ||
+      pathname === '/information'
+    ) {
+      let subPage: DiceSubPage = 'hub';
+      if (pathname === '/dice/members') subPage = 'members';
+      else if (pathname === '/dice/information' || pathname === '/dice/history' || pathname === '/information')
+        subPage = 'information';
+      else if (pathname === '/dice/about' || pathname === '/dice/meaning') subPage = 'about';
+
+      return (
+        <DicePages
+          subPage={subPage}
+          diceBlocks={diceBlocks}
+          members={artistInfo.members}
+          facts={artistInfo.facts}
+          socialLinks={OFFICIAL_DICE_SOCIAL_LINKS}
+          artistLogo={siteSettings.artistLogo}
+          onNavigate={(path) => navigateTo(path)}
+        />
+      );
+    }
+
+    if (pathname !== '/') {
+      return (
+        <section className="pt-32 pb-24 px-4 sm:px-6 max-w-3xl mx-auto text-center space-y-5">
+          <p className="text-xs font-bold tracking-[0.22em] uppercase text-[#6D4AFF] dark:text-[#B9A7FF]">
+            HTTP 404 · PAGE NOT FOUND
+          </p>
+          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#22212A] dark:text-[#F4F3F8]">
+            {lang === 'th' ? 'ไม่พบหน้าที่คุณต้องการ' : 'Page Not Found'}
+          </h1>
+          <p className="text-sm text-[#777584] dark:text-[#A19DB2]">
+            {lang === 'th'
+              ? `ไม่มีหน้า "${pathname}" บนเว็บไซต์ PRIZE FOR DICE กรุณาเลือกกลับไปยังหน้าหลักหรือค้นหาข้อมูล`
+              : `No page exists at "${pathname}". Return to the homepage or use search.`}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className="px-6 py-2.5 rounded-full bg-[#6D4AFF] hover:bg-[#5734E6] text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+            >
+              {lang === 'th' ? 'กลับหน้าหลัก' : 'Back to Home'}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('/search')}
+              className="px-6 py-2.5 rounded-full border border-[#DFD6FF] dark:border-[#342C54] bg-[#EFEAFF] dark:bg-[#221B3A] text-[#4930A8] dark:text-[#D5C9FF] text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+            >
+              {lang === 'th' ? 'ค้นหาข้อมูลในเว็บ' : 'Search Platform'}
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    return (
+      <>
+        {homepage.sections.map((section) => {
+          switch (section.id) {
+            case 'hero':
+              return (
+                <HeroBanner
+                  key="hero"
+                  banners={homepage.heroBanners}
+                  onNavigateInternal={(path) => navigateTo(path)}
+                />
+              );
+            case 'today-update':
+              return (
+                <TodayUpdateSection
+                  key="today-update"
+                  items={homepage.todayUpdates}
+                  websiteLogo={siteSettings.websiteLogo}
+                  onNavigate={(path) => navigateTo(path)}
+                />
+              );
+            case 'little-galaxy':
+              return (
+                <Suspense key="little-galaxy" fallback={<div className="min-h-[260px]" />}>
+                  <LittleGalaxyShowcase onEnterGalaxy={() => navigateTo('/little-galaxy')} />
+                </Suspense>
+              );
+            case 'dice-roll':
+              return (
+                <Suspense key="dice-roll" fallback={<div className="min-h-[220px]" />}>
+                  <DiceRollGimmick
+                    picks={homepage.dicePicks}
+                    onNavigate={(path) => navigateTo(path)}
+                  />
+                </Suspense>
+              );
+            case 'schedule':
+              return (
+                <Suspense key="schedule" fallback={<div className="min-h-[260px]" />}>
+                  <ScheduleSection
+                    events={schedules}
+                    selectedEvent={activeEvent}
+                    onSelectEvent={setSelectedEvent}
+                    onOpenFullPage={() => navigateTo('/schedule')}
+                  />
+                </Suspense>
+              );
+            case 'news':
+              return (
+                <Suspense key="news" fallback={<div className="min-h-[260px]" />}>
+                  <NewsSection
+                    items={news}
+                    selectedArticle={activeArticle}
+                    onSelectArticle={setSelectedArticle}
+                    onOpenFullPage={() => navigateTo('/news')}
+                  />
+                </Suspense>
+              );
+            case 'works':
+              return (
+                <Suspense key="works" fallback={<div className="min-h-[260px]" />}>
+                  <WorksSection
+                    blocks={workBlocks}
+                    items={works}
+                    selectedWork={activeWork}
+                    onSelectWork={setSelectedWork}
+                    onNavigateWorks={(path) => navigateTo(path)}
+                  />
+                </Suspense>
+              );
+            case 'information':
+              return (
+                <Suspense key="information" fallback={<div className="min-h-[260px]" />}>
+                  <ArtistInfoSection
+                    members={artistInfo.members}
+                    facts={artistInfo.facts}
+                    socialLinks={OFFICIAL_DICE_SOCIAL_LINKS}
+                    artistLogo={siteSettings.artistLogo}
+                    onOpenFullPage={() => navigateTo('/dice/members')}
+                  />
+                </Suspense>
+              );
+            default:
+              return null;
+          }
+        })}
+      </>
+    );
+  };
+
+  return (
+    <>
+      {pathname === '/admin/login' ? (
+        <Suspense fallback={<div className="min-h-screen bg-[#0D0C12]" />}>
+          <AdminLoginPage
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onNavigateHome={handleNavigateHome}
+            onNavigateDashboard={handleNavigateAdmin}
+          />
+        </Suspense>
+      ) : pathname === '/admin' || pathname.startsWith('/admin/') ? (
+        <ProtectedAdminRoute onRedirectToLogin={handleNavigateAdminLogin}>
+          <Suspense fallback={<div className="min-h-screen bg-[#F7F6FC] dark:bg-[#0D0C12]" />}>
+            <AdminDashboardPage
+              isDark={isDark}
+              onToggleTheme={handleToggleTheme}
+              onNavigateHome={handleNavigateHome}
+            />
+          </Suspense>
+        </ProtectedAdminRoute>
+      ) : pathname === '/documentary' ? (
+        <Suspense fallback={<div className="min-h-screen bg-[#0D0B12]" />}>
+          <AncientTomeDocumentary standalone />
+        </Suspense>
+      ) : pathname === '/little-galaxy' ||
+        pathname === '/memory-chain' ||
+        pathname.startsWith('/memory-chain/') ? (
+        <Suspense fallback={<div className="min-h-screen bg-[#050311]" />}>
+          <LittleGalaxyPage onNavigateHome={handleNavigateHome} />
+        </Suspense>
+      ) : pathname === '/gallery' ||
+        pathname === '/dice/gallery' ||
+        pathname.startsWith('/gallery/') ? (
+        <div
+          key="gallery-shell"
+          className="relative min-h-screen bg-[#F7F7FA] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8]"
+        >
+          <Suspense fallback={<div className="min-h-screen bg-[#ECE9F6]/75 dark:bg-[#0D0B14]" />}>
+            <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
+              <motion.div
+                initial={{ opacity: 0.72, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {renderPublicPage()}
+              </motion.div>
+            </RouteErrorBoundary>
+          </Suspense>
+          <Suspense fallback={null}>
+            <CookieConsentBanner onNavigate={(path) => navigateTo(path)} />
+          </Suspense>
+          <Suspense fallback={null}>
+            <MemberPortalModal onNavigate={(path) => navigateTo(path)} />
+          </Suspense>
+        </div>
+      ) : (
+        <div className="relative min-h-screen bg-[#FFFFFF] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] flex flex-col">
+          {pathname !== '/prize-guide' && <DiceBackgroundDecor />}
+
+          <FloatingHeader
+            currentPath={pathname}
+            websiteLogo={siteSettings.websiteLogo}
+            menuItems={navigation.menuItems}
+            megaColumns={navigation.megaMenuColumns}
+            spotlights={navigation.megaMenuSpotlights}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onOpenSearch={() => navigateTo('/search')}
+            onNavigatePage={navigateTo}
+          />
+
+          <main className="relative flex-1">
+            <Suspense fallback={<div className="min-h-[60vh]" />}>
+              <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
+                <motion.div
+                  key={pathname}
+                  initial={{ opacity: 0.72, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  {renderPublicPage()}
+                </motion.div>
+              </RouteErrorBoundary>
+            </Suspense>
+          </main>
+
+          <Suspense fallback={null}>
+            <Footer
+              settings={siteSettings}
+              columns={navigation.megaMenuColumns}
+              onNavigate={(href) => navigateTo(href)}
+              onOpenAdmin={() => navigateTo('/admin')}
+            />
+          </Suspense>
+
+          <Suspense fallback={null}>
+            <CookieConsentBanner onNavigate={(path) => navigateTo(path)} />
+          </Suspense>
+
+          {isSearchOpen && (
+            <Suspense fallback={null}>
+              <SearchModal
+                isOpen={isSearchOpen}
+                onClose={() => setIsSearchOpen(false)}
+                onSelectNews={(item) => {
+                  navigateTo('/news', item.id);
+                }}
+                onSelectSchedule={(item) => {
+                  navigateTo('/schedule', item.id);
+                }}
+                onSelectWork={(item) => {
+                  navigateTo(`/works/${item.categorySlug}`, item.id);
+                }}
+                onSelectGallery={(item) => {
+                  navigateTo('/gallery', item.id);
+                }}
+                onJumpToSection={(target) => navigateTo(target)}
+              />
+            </Suspense>
+          )}
+
+          <Suspense fallback={null}>
+            <MemberPortalModal onNavigate={(path) => navigateTo(path)} />
+          </Suspense>
+        </div>
+      )}
+
+      <OfflineIndicator />
+      <PWAInstallGuideModal />
+    </>
+  );
+}
+
+function AutoTranslateGate() {
+  const { lang } = useLanguage();
+  if (lang === 'th') return null;
+  return (
+    <Suspense fallback={null}>
+      <AutoTranslateEngine />
+    </Suspense>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <LanguageProvider>
+          <AutoTranslateGate />
+          <PWAInstallProvider>
+            <MemberAuthProvider>
+              <AdminAuthProvider>
+                <AppContent />
+              </AdminAuthProvider>
+            </MemberAuthProvider>
+          </PWAInstallProvider>
+        </LanguageProvider>
+      </MotionConfig>
+    </AppErrorBoundary>
+  );
+}

@@ -1,0 +1,1689 @@
+import { PointerEvent, TouchEvent, useCallback, useEffect, useRef } from 'react';
+import type { GalaxyColorTone, GalaxyMessageStar } from '../../types/galaxy';
+
+export interface GalaxyLaunchRequest {
+  star: GalaxyMessageStar;
+  nonce: number;
+}
+
+interface GalaxyCanvasProps {
+  stars: GalaxyMessageStar[];
+  activeStarId: string | null;
+  launchRequest: GalaxyLaunchRequest | null;
+  entrySeqNonce: number;
+  resetViewNonce: number;
+  zoomTarget: number | null;
+  highlightedStarId: string | null;
+  reducedMotion: boolean;
+  onSelectStar: (star: GalaxyMessageStar) => void;
+  onCameraZoomReport?: (zoom: number) => void;
+  onOrientationReport?: (yawDeg: number) => void;
+}
+
+interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface FixedStar2D {
+  nx: number;
+  ny: number;
+  radius: number;
+  twinkleSpeed: number;
+  phase: number;
+  color: string;
+}
+
+interface FixedConstellation2D {
+  points: { nx: number; ny: number }[];
+  phase: number;
+  speed: number;
+}
+
+interface CoreOrb3D {
+  radius: number;
+  angle: number;
+  speed: number;
+  yOffset: number;
+  size: number;
+  color: string;
+}
+
+interface ShootingStar {
+  sx: number;
+  sy: number;
+  vx: number;
+  vy: number;
+  startedAt: number;
+  duration: number;
+  color: string;
+}
+
+interface TapSparkle {
+  x: number;
+  y: number;
+  startedAt: number;
+  items: { angle: number; dist: number; size: number; color: string }[];
+}
+
+interface BurstParticle {
+  angle: number;
+  speed: number;
+  size: number;
+  curve: number;
+  kind: 'dot' | 'star4';
+  color: string;
+}
+
+interface StarBurstEffect {
+  starId: string;
+  startedAt: number;
+  tone: GalaxyColorTone;
+  particles: BurstParticle[];
+}
+
+interface LaunchSpark {
+  pos: Vec3;
+  vel: Vec3;
+  bornAt: number;
+  life: number;
+  size: number;
+  color: string;
+}
+
+interface ActiveLaunchFlight {
+  star: GalaxyMessageStar;
+  startedAt: number;
+  duration: number;
+  startPos: Vec3;
+  ctrl1: Vec3;
+  ctrl2: Vec3;
+  trail: { pos: Vec3; bornAt: number }[];
+  sparks: LaunchSpark[];
+}
+
+interface EntryWaveEffect {
+  startedAt: number;
+  duration: number;
+  rays: { angle: number; dist0: number; speed: number; size: number; color: string }[];
+}
+
+const STANDARD_ORBIT_RADII = [210, 295, 385, 465, 545, 630, 715];
+
+function clampPitch(p: number): number {
+  return Math.max(-1.12, Math.min(1.12, p));
+}
+
+function shortestAngleDiff(current: number, target: number): number {
+  let diff = (target - current) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function hashString(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Computes each Fan Dice Star's position strictly on its own concentric circular orbit
+ * around the central galactic core `(0, 0, 0)` with only a tiny gentle vertical float.
+ */
+function computeStarOrbitPos(
+  star: GalaxyMessageStar,
+  angle: number,
+  nowMs: number,
+  reduced: boolean
+): Vec3 {
+  const h = hashString(star.id);
+  const r = Math.max(185, star.orbitRadius);
+  const bob = reduced ? 0 : Math.sin(nowMs * 0.0014 + (h % 20)) * 4.5;
+  return {
+    x: Math.cos(angle) * r,
+    y: bob,
+    z: Math.sin(angle) * r,
+  };
+}
+
+const TONE_PALETTE: Record<
+  GalaxyColorTone,
+  {
+    innerGlow: string;
+    midFill: string;
+    outerFill: string;
+    corona: string;
+    rimLight: string;
+    rimSoft: string;
+    pip: string;
+    burst: string;
+  }
+> = {
+  lavender: {
+    innerGlow: 'rgba(204, 190, 255, 0.36)',
+    midFill: 'rgba(84, 56, 172, 0.56)',
+    outerFill: 'rgba(24, 14, 58, 0.72)',
+    corona: 'rgba(196, 181, 253, 0.44)',
+    rimLight: 'rgba(245, 243, 255, 0.78)',
+    rimSoft: 'rgba(196, 181, 253, 0.25)',
+    pip: 'rgba(255, 253, 250, 0.94)',
+    burst: 'rgba(221, 214, 254, 1)',
+  },
+  violet: {
+    innerGlow: 'rgba(176, 148, 255, 0.38)',
+    midFill: 'rgba(92, 56, 194, 0.58)',
+    outerFill: 'rgba(26, 15, 66, 0.74)',
+    corona: 'rgba(139, 92, 246, 0.48)',
+    rimLight: 'rgba(237, 233, 254, 0.76)',
+    rimSoft: 'rgba(167, 139, 250, 0.24)',
+    pip: 'rgba(255, 252, 255, 0.94)',
+    burst: 'rgba(196, 181, 253, 1)',
+  },
+  starlight: {
+    innerGlow: 'rgba(255, 250, 245, 0.42)',
+    midFill: 'rgba(102, 82, 184, 0.52)',
+    outerFill: 'rgba(25, 16, 62, 0.68)',
+    corona: 'rgba(248, 245, 255, 0.5)',
+    rimLight: 'rgba(255, 255, 255, 0.86)',
+    rimSoft: 'rgba(221, 214, 254, 0.28)',
+    pip: 'rgba(255, 253, 246, 0.96)',
+    burst: 'rgba(255, 252, 245, 1)',
+  },
+  amethyst: {
+    innerGlow: 'rgba(245, 208, 254, 0.36)',
+    midFill: 'rgba(120, 62, 178, 0.54)',
+    outerFill: 'rgba(34, 16, 66, 0.72)',
+    corona: 'rgba(232, 121, 249, 0.34)',
+    rimLight: 'rgba(250, 245, 255, 0.78)',
+    rimSoft: 'rgba(233, 213, 255, 0.24)',
+    pip: 'rgba(255, 250, 255, 0.94)',
+    burst: 'rgba(243, 232, 255, 1)',
+  },
+};
+
+const PIP_MAP: Record<1 | 2 | 3 | 4 | 5 | 6, [number, number][]> = {
+  1: [[0, 0]],
+  2: [
+    [-0.45, -0.45],
+    [0.45, 0.45],
+  ],
+  3: [
+    [-0.48, -0.48],
+    [0, 0],
+    [0.48, 0.48],
+  ],
+  4: [
+    [-0.45, -0.45],
+    [0.45, -0.45],
+    [-0.45, 0.45],
+    [0.45, 0.45],
+  ],
+  5: [
+    [-0.48, -0.48],
+    [0.48, -0.48],
+    [0, 0],
+    [-0.48, 0.48],
+    [0.48, 0.48],
+  ],
+  6: [
+    [-0.46, -0.52],
+    [0.46, -0.52],
+    [-0.46, 0],
+    [0.46, 0],
+    [-0.46, 0.52],
+    [0.46, 0.52],
+  ],
+};
+
+function drawFourPointStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.quadraticCurveTo(x, y, x, y + r);
+  ctx.quadraticCurveTo(x, y, x - r, y);
+  ctx.quadraticCurveTo(x, y, x, y - r);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * Restores the iconic luminous frosted-crystal rounded Dice Star aesthetic
+ * that blends softly with the nebula wallpaper.
+ */
+function drawGlowingDice(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  tilt: number,
+  face: 1 | 2 | 3 | 4 | 5 | 6,
+  colors: (typeof TONE_PALETTE)['lavender'],
+  alpha: number,
+  isHighlighted: boolean,
+  isHovered: boolean,
+  nowMs: number,
+  showCharmOrbit = false
+) {
+  if (size < 2 || alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(x, y);
+
+  // 1. Soft screen-blended nebula corona
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const coronaR = size * (isHighlighted ? 3.2 : 2.35);
+  const corona = ctx.createRadialGradient(0, 0, size * 0.08, 0, 0, coronaR);
+  corona.addColorStop(0, colors.corona);
+  corona.addColorStop(0.45, 'rgba(139, 92, 246, 0.14)');
+  corona.addColorStop(1, 'rgba(109, 74, 255, 0)');
+  ctx.fillStyle = corona;
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(0, 0, coronaR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Delicate orbiting sparkle charm ring on hover or active viewing
+  if (showCharmOrbit) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(237, 233, 254, 0.36)';
+    ctx.lineWidth = 0.85;
+    ctx.setLineDash([3, 5]);
+    ctx.rotate(nowMs * 0.00075);
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 1.18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#FFFDF7';
+    for (let s = 0; s < 3; s++) {
+      const a = (s / 3) * Math.PI * 2 + nowMs * 0.0014;
+      const ox = Math.cos(a) * size * 1.18;
+      const oy = Math.sin(a) * size * 1.18;
+      ctx.globalAlpha = alpha * 0.9;
+      drawFourPointStar(ctx, ox, oy, Math.max(2.4, size * 0.17));
+    }
+    ctx.restore();
+  }
+
+  // 3. Ethereal 4-point starlight rays
+  ctx.save();
+  const ray = size * (isHighlighted ? 1.65 : 1.18);
+  const rayGradH = ctx.createLinearGradient(-ray, 0, ray, 0);
+  rayGradH.addColorStop(0, 'rgba(255,255,255,0)');
+  rayGradH.addColorStop(0.5, colors.rimLight);
+  rayGradH.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = rayGradH;
+  ctx.lineWidth = isHighlighted ? 1.1 : 0.75;
+  ctx.globalAlpha = alpha * (isHighlighted ? 0.82 : 0.42);
+  ctx.beginPath();
+  ctx.moveTo(-ray, 0);
+  ctx.lineTo(ray, 0);
+  ctx.stroke();
+
+  const rayGradV = ctx.createLinearGradient(0, -ray, 0, ray);
+  rayGradV.addColorStop(0, 'rgba(255,255,255,0)');
+  rayGradV.addColorStop(0.5, colors.rimLight);
+  rayGradV.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = rayGradV;
+  ctx.beginPath();
+  ctx.moveTo(0, -ray);
+  ctx.lineTo(0, ray);
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Frosted cosmic crystal Dice Star body
+  const playfulTilt = isHovered ? tilt + Math.sin(nowMs * 0.0075) * 0.08 : tilt;
+  ctx.rotate(playfulTilt);
+  ctx.globalAlpha = alpha;
+
+  const half = size * 0.56;
+  const radius = size * 0.34;
+
+  const glassGrad = ctx.createRadialGradient(-half * 0.25, -half * 0.25, 1, 0, 0, half * 1.45);
+  glassGrad.addColorStop(0, colors.innerGlow);
+  glassGrad.addColorStop(0.55, colors.midFill);
+  glassGrad.addColorStop(1, colors.outerFill);
+
+  ctx.beginPath();
+  ctx.roundRect(-half, -half, half * 2, half * 2, radius);
+  ctx.fillStyle = glassGrad;
+  ctx.fill();
+
+  const rimGrad = ctx.createLinearGradient(-half, -half, half, half);
+  rimGrad.addColorStop(0, colors.rimLight);
+  rimGrad.addColorStop(0.55, colors.rimSoft);
+  rimGrad.addColorStop(1, 'rgba(139, 92, 246, 0.12)');
+  ctx.lineWidth = isHighlighted ? 1.35 : 0.85;
+  ctx.strokeStyle = rimGrad;
+  ctx.stroke();
+
+  // Subtle top prism shine
+  ctx.beginPath();
+  ctx.roundRect(-half + 2, -half + 1.8, half * 2 - 4, half * 0.7, radius * 0.7);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.fill();
+
+  // Luminous soft pips
+  const pipRadius = Math.max(1.25, size * 0.09);
+  const spread = half * 0.55;
+  for (const [px, py] of PIP_MAP[face]) {
+    const cx = px * spread * 1.55;
+    const cy = py * spread * 1.55;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, pipRadius * 1.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = colors.pip;
+    ctx.beginPath();
+    ctx.arc(cx, cy, pipRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+export function GalaxyCanvas({
+  stars,
+  activeStarId,
+  launchRequest,
+  entrySeqNonce,
+  resetViewNonce,
+  zoomTarget,
+  highlightedStarId,
+  reducedMotion,
+  onSelectStar,
+  onCameraZoomReport,
+  onOrientationReport,
+}: GalaxyCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const starsRef = useRef<GalaxyMessageStar[]>(stars);
+  starsRef.current = stars;
+
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  const highlightedRef = useRef(highlightedStarId);
+  highlightedRef.current = highlightedStarId;
+
+  const activeStarIdRef = useRef(activeStarId);
+  activeStarIdRef.current = activeStarId;
+
+  const hoveredIdRef = useRef<string | null>(null);
+  const burstRef = useRef<StarBurstEffect | null>(null);
+  const activeLaunchRef = useRef<ActiveLaunchFlight | null>(null);
+  const entryWaveRef = useRef<EntryWaveEffect | null>(null);
+  const tapSparklesRef = useRef<TapSparkle[]>([]);
+  const shootingStarRef = useRef<ShootingStar | null>(null);
+  const nextShootAtRef = useRef<number>(0);
+
+  // Camera state: centered at (0, 0, 0) of the concentric orbits by default at 330° top-down view;
+  // carries you smoothly to any clicked star and brings you back to center when closed.
+  const camRef = useRef({
+    yaw: -Math.PI / 6,
+    pitch: -0.36,
+    targetYaw: null as number | null,
+    targetPitch: null as number | null,
+    velYaw: 0,
+    velPitch: 0,
+    zoom: 0.44,
+    targetZoom: 0.44,
+    lookAt: { x: 0, y: 0, z: 0 } as Vec3,
+  });
+
+  const worldRef = useRef<{
+    fixedStars: FixedStar2D[];
+    fixedConstellations: FixedConstellation2D[];
+    backdropCanvas: HTMLCanvasElement | null;
+    coreOrbs: CoreOrb3D[];
+    starAngles: Map<string, number>;
+    screenPositions: {
+      star: GalaxyMessageStar;
+      sx: number;
+      sy: number;
+      hitRadius: number;
+      cz: number;
+    }[];
+  } | null>(null);
+
+  if (!worldRef.current) {
+    // 1. Anchored static screen-space background stars
+    const fixedStars: FixedStar2D[] = [];
+    const palette = ['#FFFFFF', '#EDE9FE', '#DDD6FE', '#C4B5FD', '#F5D0FE'];
+    for (let i = 0; i < 200; i++) {
+      const s1 = Math.sin(i * 12.9898) * 43758.5453;
+      const s2 = Math.sin(i * 78.233) * 19341.123;
+      fixedStars.push({
+        nx: s1 - Math.floor(s1),
+        ny: s2 - Math.floor(s2),
+        radius: 0.55 + (i % 4) * 0.48,
+        twinkleSpeed: 0.0007 + (i % 7) * 0.00028,
+        phase: i * 1.15,
+        color: palette[i % palette.length],
+      });
+    }
+
+    // 2. Anchored static screen-space constellations
+    const fixedConstellations: FixedConstellation2D[] = [
+      {
+        points: [
+          { nx: 0.1, ny: 0.18 },
+          { nx: 0.15, ny: 0.13 },
+          { nx: 0.21, ny: 0.19 },
+          { nx: 0.18, ny: 0.26 },
+        ],
+        phase: 0.2,
+        speed: 0.00035,
+      },
+      {
+        points: [
+          { nx: 0.78, ny: 0.16 },
+          { nx: 0.84, ny: 0.21 },
+          { nx: 0.9, ny: 0.17 },
+          { nx: 0.93, ny: 0.25 },
+        ],
+        phase: 2.1,
+        speed: 0.0003,
+      },
+      {
+        points: [
+          { nx: 0.12, ny: 0.74 },
+          { nx: 0.19, ny: 0.79 },
+          { nx: 0.25, ny: 0.75 },
+        ],
+        phase: 4.0,
+        speed: 0.00033,
+      },
+      {
+        points: [
+          { nx: 0.76, ny: 0.74 },
+          { nx: 0.83, ny: 0.79 },
+          { nx: 0.89, ny: 0.72 },
+          { nx: 0.92, ny: 0.81 },
+        ],
+        phase: 1.4,
+        speed: 0.00038,
+      },
+    ];
+
+    // 3. 10 delicate moons circling the central core on two concentric inner rings
+    const orbColors = [
+      '#FDE68A',
+      '#DDD6FE',
+      '#FBCFE8',
+      '#BAE6FD',
+      '#C4B5FD',
+      '#FDE68A',
+      '#E9D5FF',
+      '#FBCFE8',
+      '#C7D2FE',
+      '#FFFFFF',
+    ];
+    const coreOrbs: CoreOrb3D[] = [];
+    for (let i = 0; i < 10; i++) {
+      coreOrbs.push({
+        radius: i % 2 === 0 ? 84 : 118,
+        angle: (i / 10) * Math.PI * 2,
+        speed: i % 2 === 0 ? 0.00022 : -0.00016,
+        yOffset: i % 2 === 0 ? 6 : -6,
+        size: 3.4 + (i % 3) * 0.7,
+        color: orbColors[i],
+      });
+    }
+
+    worldRef.current = {
+      fixedStars,
+      fixedConstellations,
+      backdropCanvas: null,
+      coreOrbs,
+      starAngles: new Map<string, number>(),
+      screenPositions: [],
+    };
+  }
+
+  const triggerStarBurst = useCallback((star: GalaxyMessageStar) => {
+    const burstColors = ['#FFFFFF', '#DDD6FE', '#FBCFE8', '#FDE68A'];
+    const particles: BurstParticle[] = [];
+    for (let i = 0; i < 28; i++) {
+      particles.push({
+        angle: (i / 28) * Math.PI * 2 + (i % 3) * 0.1,
+        speed: 44 + (i % 5) * 26,
+        size: 1.8 + (i % 3) * 1.25,
+        curve: (i % 2 === 0 ? 1 : -1) * 0.36,
+        kind: i % 2 === 0 ? 'star4' : 'dot',
+        color: burstColors[i % burstColors.length],
+      });
+    }
+    burstRef.current = {
+      starId: star.id,
+      startedAt: performance.now(),
+      tone: star.colorTone,
+      particles,
+    };
+  }, []);
+
+  useEffect(() => {
+    const w = worldRef.current;
+    if (!w) return;
+    for (const st of stars) {
+      if (!w.starAngles.has(st.id)) {
+        w.starAngles.set(st.id, st.orbitAngle);
+      }
+    }
+  }, [stars]);
+
+  // Smooth entry sweep on "เริ่มออกเดินทาง" / "Begin Journey" to default 330° top-down view
+  useEffect(() => {
+    if (entrySeqNonce === 0) return;
+    const cam = camRef.current;
+    if (reducedMotionRef.current) {
+      cam.yaw = -Math.PI / 6;
+      cam.pitch = -0.36;
+      cam.zoom = 0.58;
+      cam.targetZoom = 0.58;
+      return;
+    }
+
+    cam.targetYaw = -Math.PI / 6;
+    cam.targetPitch = -0.36;
+    cam.targetZoom = 0.58;
+
+    const palette = ['#FFFFFF', '#EDE9FE', '#FBCFE8', '#FDE68A', '#C4B5FD'];
+    entryWaveRef.current = {
+      startedAt: performance.now(),
+      duration: 1650,
+      rays: Array.from({ length: 26 }).map((_, idx) => ({
+        angle: (idx / 26) * Math.PI * 2 + (idx % 3) * 0.12,
+        dist0: 45 + (idx % 5) * 35,
+        speed: 0.22 + (idx % 4) * 0.08,
+        size: 2.2 + (idx % 3) * 1.3,
+        color: palette[idx % palette.length],
+      })),
+    };
+  }, [entrySeqNonce]);
+
+  // Adjust zoom gently when opening or closing a Dice Star
+  useEffect(() => {
+    if (activeStarId) {
+      camRef.current.targetZoom = Math.max(camRef.current.targetZoom, 0.98);
+    } else if (entrySeqNonce > 0 && !activeLaunchRef.current) {
+      camRef.current.targetZoom = 0.58;
+    }
+  }, [activeStarId, entrySeqNonce]);
+
+  // Helical rocket-to-orbit flight when user launches a new star
+  useEffect(() => {
+    if (!launchRequest || !worldRef.current) return;
+    const { star } = launchRequest;
+    const w = worldRef.current;
+    w.starAngles.set(star.id, star.orbitAngle);
+    const destWorld = computeStarOrbitPos(
+      star,
+      star.orbitAngle,
+      performance.now(),
+      reducedMotionRef.current
+    );
+
+    if (reducedMotionRef.current) {
+      triggerStarBurst(star);
+      return;
+    }
+
+    const cam = camRef.current;
+    const sinY = Math.sin(cam.yaw);
+    const cosY = Math.cos(cam.yaw);
+    const startWorld: Vec3 = {
+      x: sinY * 135 + cosY * 15,
+      y: -175,
+      z: cosY * 135 - sinY * 15,
+    };
+    const ctrl1: Vec3 = {
+      x: startWorld.x + cosY * 110,
+      y: startWorld.y + 210,
+      z: startWorld.z - sinY * 110,
+    };
+    const ctrl2: Vec3 = {
+      x: destWorld.x - cosY * 70,
+      y: destWorld.y + 135,
+      z: destWorld.z + sinY * 70,
+    };
+
+    cam.targetZoom = 0.62;
+    activeLaunchRef.current = {
+      star,
+      startedAt: performance.now(),
+      duration: 2350,
+      startPos: startWorld,
+      ctrl1,
+      ctrl2,
+      trail: [],
+      sparks: [],
+    };
+  }, [launchRequest, triggerStarBurst]);
+
+  useEffect(() => {
+    if (resetViewNonce === 0) return;
+    camRef.current.targetYaw = -Math.PI / 6;
+    camRef.current.targetPitch = -0.36;
+    camRef.current.targetZoom = 0.58;
+    camRef.current.velYaw = 0;
+    camRef.current.velPitch = 0;
+    if (reducedMotionRef.current) {
+      camRef.current.yaw = -Math.PI / 6;
+      camRef.current.pitch = -0.36;
+      camRef.current.zoom = 0.58;
+    }
+  }, [resetViewNonce]);
+
+  useEffect(() => {
+    if (zoomTarget === null) return;
+    camRef.current.targetZoom = Math.max(0.34, Math.min(2.0, zoomTarget));
+    if (reducedMotionRef.current) {
+      camRef.current.zoom = camRef.current.targetZoom;
+    }
+  }, [zoomTarget]);
+
+  const pointerStateRef = useRef<{
+    dragging: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+  }>({
+    dragging: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    moved: false,
+  });
+
+  const pinchDistRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const world = worldRef.current!;
+
+    // Pre-render embedded static cosmic nebula wallpaper (never rotates with camera)
+    if (!world.backdropCanvas && typeof document !== 'undefined') {
+      const off = document.createElement('canvas');
+      off.width = 1600;
+      off.height = 1000;
+      const octx = off.getContext('2d');
+      if (octx) {
+        const base = octx.createLinearGradient(0, 0, 1600, 1000);
+        base.addColorStop(0, '#04020D');
+        base.addColorStop(0.5, '#0C0621');
+        base.addColorStop(1, '#170B36');
+        octx.fillStyle = base;
+        octx.fillRect(0, 0, 1600, 1000);
+
+        const nebulaBlobs = [
+          { x: 340, y: 240, r: 440, c0: 'rgba(109, 74, 255, 0.16)', c1: 'rgba(20, 10, 48, 0)' },
+          { x: 1240, y: 740, r: 460, c0: 'rgba(139, 92, 246, 0.14)', c1: 'rgba(25, 12, 56, 0)' },
+          { x: 820, y: 480, r: 540, c0: 'rgba(73, 48, 168, 0.16)', c1: 'rgba(12, 6, 33, 0)' },
+          { x: 1220, y: 210, r: 340, c0: 'rgba(216, 180, 254, 0.08)', c1: 'rgba(30, 14, 62, 0)' },
+          { x: 390, y: 780, r: 360, c0: 'rgba(192, 132, 252, 0.08)', c1: 'rgba(22, 10, 48, 0)' },
+        ];
+        for (const b of nebulaBlobs) {
+          const g = octx.createRadialGradient(b.x, b.y, 10, b.x, b.y, b.r);
+          g.addColorStop(0, b.c0);
+          g.addColorStop(1, b.c1);
+          octx.fillStyle = g;
+          octx.beginPath();
+          octx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+          octx.fill();
+        }
+      }
+      world.backdropCanvas = off;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let frameTick = 0;
+    nextShootAtRef.current = lastTs + 3000;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+    };
+
+    resize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    ro?.observe(canvas);
+    window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
+
+    const frame = (now: number) => {
+      const dt = Math.min(48, Math.max(8, now - lastTs));
+      lastTs = now;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = canvas.width / dpr;
+      const height = canvas.height / dpr;
+      const isReduced = reducedMotionRef.current;
+
+      // Advance every Dice Star continuously along its own concentric orbit
+      for (const star of starsRef.current) {
+        let angle = world.starAngles.get(star.id) ?? star.orbitAngle;
+        if (!isReduced) {
+          angle += star.orbitSpeed * dt * 0.82;
+          world.starAngles.set(star.id, angle);
+        }
+      }
+
+      const cam = camRef.current;
+
+      // Evaluate helical comet launch flight
+      let launchDrawState: {
+        star: GalaxyMessageStar;
+        pos: Vec3;
+        progress: number;
+        trail: { pos: Vec3; bornAt: number }[];
+        sparks: LaunchSpark[];
+        startPos: Vec3;
+      } | null = null;
+
+      if (activeLaunchRef.current) {
+        const fl = activeLaunchRef.current;
+        const elapsed = now - fl.startedAt;
+        const rawT = Math.min(1, elapsed / fl.duration);
+        const t =
+          rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        const angle = world.starAngles.get(fl.star.id) ?? fl.star.orbitAngle;
+        const destPos = computeStarOrbitPos(fl.star, angle, now, isReduced);
+
+        const omt = 1 - t;
+        const bx =
+          omt * omt * omt * fl.startPos.x +
+          3 * omt * omt * t * fl.ctrl1.x +
+          3 * omt * t * t * fl.ctrl2.x +
+          t * t * t * destPos.x;
+        const by =
+          omt * omt * omt * fl.startPos.y +
+          3 * omt * omt * t * fl.ctrl1.y +
+          3 * omt * t * t * fl.ctrl2.y +
+          t * t * t * destPos.y;
+        const bz =
+          omt * omt * omt * fl.startPos.z +
+          3 * omt * omt * t * fl.ctrl1.z +
+          3 * omt * t * t * fl.ctrl2.z +
+          t * t * t * destPos.z;
+
+        const swirlEnv = Math.sin(rawT * Math.PI) * 28;
+        const swirlAng = rawT * Math.PI * 5;
+        const currentPos: Vec3 = {
+          x: bx + Math.cos(swirlAng) * swirlEnv,
+          y: by + Math.sin(swirlAng) * swirlEnv * 0.55,
+          z: bz + Math.sin(swirlAng) * swirlEnv,
+        };
+
+        fl.trail.push({ pos: currentPos, bornAt: now });
+        fl.trail = fl.trail.filter((pt) => now - pt.bornAt < 1050);
+
+        if (fl.sparks.length < 48) {
+          const sparkPalette = ['#FFFFFF', '#EDE9FE', '#FBCFE8', '#FDE68A'];
+          const idx = fl.sparks.length;
+          fl.sparks.push({
+            pos: { ...currentPos },
+            vel: {
+              x: (Math.random() - 0.5) * 0.08,
+              y: (Math.random() - 0.5) * 0.08,
+              z: (Math.random() - 0.5) * 0.08,
+            },
+            bornAt: now,
+            life: 950,
+            size: 2.2 + (idx % 3) * 1.1,
+            color: sparkPalette[idx % sparkPalette.length],
+          });
+        }
+        for (const sp of fl.sparks) {
+          sp.pos.x += sp.vel.x * dt;
+          sp.pos.y += sp.vel.y * dt;
+          sp.pos.z += sp.vel.z * dt;
+        }
+        fl.sparks = fl.sparks.filter((sp) => now - sp.bornAt < sp.life);
+
+        if (rawT >= 1) {
+          activeLaunchRef.current = null;
+          triggerStarBurst(fl.star);
+          cam.targetZoom = 0.58;
+        } else {
+          launchDrawState = {
+            star: fl.star,
+            pos: currentPos,
+            progress: rawT,
+            trail: fl.trail,
+            sparks: fl.sparks,
+            startPos: fl.startPos,
+          };
+        }
+      }
+
+      // Compute lookAt point:
+      // - Clicking/viewing a star carries the camera cleanly to that star along its orbit.
+      // - Closing/defaulting returns smoothly back to `(0, 0, 0)` orbital center.
+      let desiredLookAt: Vec3 = { x: 0, y: 0, z: 0 };
+      if (activeStarIdRef.current) {
+        const star = starsRef.current.find((s) => s.id === activeStarIdRef.current);
+        if (star) {
+          const angle = world.starAngles.get(star.id) ?? star.orbitAngle;
+          desiredLookAt = computeStarOrbitPos(star, angle, now, isReduced);
+        }
+      } else if (launchDrawState) {
+        desiredLookAt = {
+          x: launchDrawState.pos.x * 0.65,
+          y: launchDrawState.pos.y * 0.65,
+          z: launchDrawState.pos.z * 0.65,
+        };
+      }
+
+      const lookEase = isReduced ? 1 : 0.072;
+      cam.lookAt.x += (desiredLookAt.x - cam.lookAt.x) * lookEase;
+      cam.lookAt.y += (desiredLookAt.y - cam.lookAt.y) * lookEase;
+      cam.lookAt.z += (desiredLookAt.z - cam.lookAt.z) * lookEase;
+
+      // Smooth manual 360° camera rotation (no dizzying auto-spin)
+      if (
+        cam.targetYaw !== null &&
+        cam.targetPitch !== null &&
+        !pointerStateRef.current.dragging
+      ) {
+        const dy = shortestAngleDiff(cam.yaw, cam.targetYaw);
+        const dp = cam.targetPitch - cam.pitch;
+        const ease = isReduced ? 1 : 0.065;
+        cam.yaw += dy * ease;
+        cam.pitch = clampPitch(cam.pitch + dp * ease);
+        if (Math.abs(dy) < 0.001 && Math.abs(dp) < 0.001) {
+          cam.yaw = cam.targetYaw;
+          cam.pitch = cam.targetPitch;
+          cam.targetYaw = null;
+          cam.targetPitch = null;
+        }
+      } else if (!pointerStateRef.current.dragging) {
+        if (Math.abs(cam.velYaw) > 0.00005 || Math.abs(cam.velPitch) > 0.00005) {
+          cam.yaw += cam.velYaw;
+          cam.pitch = clampPitch(cam.pitch + cam.velPitch);
+          cam.velYaw *= 0.84;
+          cam.velPitch *= 0.84;
+        }
+      }
+
+      cam.zoom += (cam.targetZoom - cam.zoom) * (isReduced ? 0.5 : 0.075);
+
+      frameTick += 1;
+      if (frameTick % 14 === 0) {
+        onCameraZoomReport?.(cam.zoom);
+        if (onOrientationReport) {
+          let deg = Math.round((cam.yaw * 180) / Math.PI) % 360;
+          if (deg < 0) deg += 360;
+          onOrientationReport(deg);
+        }
+      }
+
+      const cosY = Math.cos(cam.yaw);
+      const sinY = Math.sin(cam.yaw);
+      const cosP = Math.cos(cam.pitch);
+      const sinP = Math.sin(cam.pitch);
+      const camPullBack = 510 / cam.zoom;
+      const aspectBasis =
+        width < height ? Math.min(width * 1.18, height * 0.78) : Math.min(width, height) * 0.92;
+      const focal = Math.max(320, aspectBasis);
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+
+      const project = (worldPt: Vec3) => {
+        const relX = worldPt.x - cam.lookAt.x;
+        const relY = worldPt.y - cam.lookAt.y;
+        const relZ = worldPt.z - cam.lookAt.z;
+
+        const rx = relX * cosY - relZ * sinY;
+        const rz1 = relX * sinY + relZ * cosY;
+        const vy = relY * cosP - rz1 * sinP;
+        const vz = relY * sinP + rz1 * cosP;
+        const cz = vz + camPullBack;
+        if (cz <= 36) return null;
+        const scale = focal / cz;
+        return {
+          sx: cx + rx * scale,
+          sy: cy - vy * scale,
+          cz,
+          scale,
+        };
+      };
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      // 1. EMBEDDED FIXED COSMIC WALLPAPER (never moves with camera)
+      if (world.backdropCanvas) {
+        ctx.drawImage(world.backdropCanvas, 0, 0, width, height);
+      } else {
+        ctx.fillStyle = '#08041A';
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      // 2. Fixed Screen-Space Background Stars
+      for (const st of world.fixedStars) {
+        const sx = st.nx * width;
+        const sy = st.ny * height;
+        const twinkle = isReduced
+          ? 0.58
+          : 0.24 + 0.68 * (0.5 + 0.5 * Math.sin(now * st.twinkleSpeed + st.phase));
+        ctx.globalAlpha = twinkle;
+        ctx.fillStyle = st.color;
+        ctx.beginPath();
+        ctx.arc(sx, sy, st.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // 3. Fixed Screen-Space Constellations
+      for (const grp of world.fixedConstellations) {
+        const fade = isReduced
+          ? 0.14
+          : Math.max(0, Math.sin(now * grp.speed + grp.phase)) * 0.2;
+        if (fade <= 0.02) continue;
+
+        ctx.save();
+        ctx.strokeStyle = '#C4B5FD';
+        ctx.lineWidth = 0.8;
+        ctx.globalAlpha = fade;
+        ctx.beginPath();
+        grp.points.forEach((pt, idx) => {
+          const sx = pt.nx * width;
+          const sy = pt.ny * height;
+          if (idx === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+
+        ctx.fillStyle = '#EDE9FE';
+        for (const pt of grp.points) {
+          ctx.beginPath();
+          ctx.arc(pt.nx * width, pt.ny * height, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 4. Fixed-Sky Occasional Pastel Shooting Stars
+      if (!isReduced) {
+        if (!shootingStarRef.current && now >= nextShootAtRef.current) {
+          const fromLeft = Math.random() > 0.45;
+          shootingStarRef.current = {
+            sx: fromLeft
+              ? width * (0.1 + Math.random() * 0.45)
+              : width * (0.45 + Math.random() * 0.45),
+            sy: height * (0.08 + Math.random() * 0.35),
+            vx: fromLeft ? 0.24 : -0.24,
+            vy: 0.11,
+            startedAt: now,
+            duration: 1200,
+            color: Math.random() > 0.5 ? '#EDE9FE' : '#FBCFE8',
+          };
+          nextShootAtRef.current = now + 4500 + Math.random() * 4500;
+        }
+
+        if (shootingStarRef.current) {
+          const ss = shootingStarRef.current;
+          const elapsed = now - ss.startedAt;
+          if (elapsed >= ss.duration) {
+            shootingStarRef.current = null;
+          } else {
+            const p = elapsed / ss.duration;
+            const fade = Math.sin(p * Math.PI);
+            const curX = ss.sx + ss.vx * elapsed;
+            const curY = ss.sy + ss.vy * elapsed;
+            const tailX = curX - ss.vx * 185;
+            const tailY = curY - ss.vy * 185;
+            const grad = ctx.createLinearGradient(curX, curY, tailX, tailY);
+            grad.addColorStop(0, `rgba(255, 255, 255, ${0.85 * fade})`);
+            grad.addColorStop(0.4, `rgba(216, 180, 254, ${0.45 * fade})`);
+            grad.addColorStop(1, 'rgba(109, 74, 255, 0)');
+            ctx.save();
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(curX, curY);
+            ctx.lineTo(tailX, tailY);
+            ctx.stroke();
+
+            ctx.fillStyle = ss.color;
+            ctx.globalAlpha = fade;
+            drawFourPointStar(ctx, curX, curY, 4.5);
+            ctx.restore();
+          }
+        }
+      }
+
+      // 5. Clean Concentric 3D Orbital Rings (never tangled or crossing!)
+      const coreProj = project({ x: 0, y: 0, z: 0 });
+      const coreCz = coreProj ? coreProj.cz : camPullBack;
+
+      const drawConcentricOrbitRing = (radius: number, isFocusedRing: boolean) => {
+        const segments = 64;
+        let prevProj: ReturnType<typeof project> = null;
+        for (let s = 0; s <= segments; s++) {
+          const ang = (s / segments) * Math.PI * 2;
+          const pt3d = {
+            x: Math.cos(ang) * radius,
+            y: 0,
+            z: Math.sin(ang) * radius,
+          };
+          const p = project(pt3d);
+          if (prevProj && p) {
+            const isFront = (p.cz + prevProj.cz) * 0.5 < coreCz;
+            ctx.beginPath();
+            ctx.moveTo(prevProj.sx, prevProj.sy);
+            ctx.lineTo(p.sx, p.sy);
+            if (isFocusedRing) {
+              ctx.strokeStyle = isFront
+                ? 'rgba(237, 233, 254, 0.36)'
+                : 'rgba(167, 139, 250, 0.14)';
+              ctx.lineWidth = isFront ? 1.35 : 0.85;
+            } else {
+              ctx.strokeStyle = isFront
+                ? 'rgba(221, 214, 254, 0.15)'
+                : 'rgba(167, 139, 250, 0.055)';
+              ctx.lineWidth = isFront ? 0.95 : 0.65;
+            }
+            ctx.stroke();
+          }
+          prevProj = p;
+        }
+      };
+
+      // Draw clean concentric rings for standard bands plus every star's exact orbital radius
+      const ringMap = new Map<number, boolean>();
+      for (const r of STANDARD_ORBIT_RADII) {
+        ringMap.set(r, false);
+      }
+      for (const st of starsRef.current) {
+        const r = Math.round(Math.max(185, st.orbitRadius));
+        const isFocused =
+          st.id === activeStarIdRef.current ||
+          st.id === hoveredIdRef.current ||
+          st.id === highlightedRef.current;
+        ringMap.set(r, Boolean(ringMap.get(r) || isFocused));
+      }
+
+      for (const [r, isFocused] of ringMap.entries()) {
+        drawConcentricOrbitRing(r, isFocused);
+      }
+
+      // 6. Entry Wave Mist Effect
+      if (entryWaveRef.current) {
+        const ew = entryWaveRef.current;
+        const elapsed = now - ew.startedAt;
+        if (elapsed >= ew.duration) {
+          entryWaveRef.current = null;
+        } else {
+          const p = elapsed / ew.duration;
+          const easeOut = 1 - Math.pow(1 - p, 3);
+          const fade = Math.sin(p * Math.PI);
+          ctx.save();
+          ctx.strokeStyle = `rgba(221, 214, 254, ${0.38 * fade})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 40 + easeOut * Math.max(width, height) * 0.48, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(251, 207, 232, ${0.24 * fade})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 20 + easeOut * Math.max(width, height) * 0.34, 0, Math.PI * 2);
+          ctx.stroke();
+
+          for (const ray of ew.rays) {
+            const dist = ray.dist0 + elapsed * ray.speed;
+            const px = cx + Math.cos(ray.angle) * dist;
+            const py = cy + Math.sin(ray.angle) * dist;
+            ctx.globalAlpha = fade * 0.8;
+            ctx.fillStyle = ray.color;
+            drawFourPointStar(ctx, px, py, ray.size * (1 - p * 0.3));
+          }
+          ctx.restore();
+        }
+      }
+
+      // 7. Depth-Sorted 3D Entities (Core + 10 Moons + Fan Dice Stars)
+      type RenderableEntity =
+        | { kind: 'core'; cz: number; sx: number; sy: number; scale: number }
+        | { kind: 'moon'; cz: number; sx: number; sy: number; scale: number; orb: CoreOrb3D }
+        | {
+            kind: 'fan';
+            cz: number;
+            sx: number;
+            sy: number;
+            scale: number;
+            star: GalaxyMessageStar;
+            angle: number;
+          };
+
+      const renderList: RenderableEntity[] = [];
+
+      if (coreProj) {
+        renderList.push({
+          kind: 'core',
+          cz: coreProj.cz,
+          sx: coreProj.sx,
+          sy: coreProj.sy,
+          scale: coreProj.scale,
+        });
+      }
+
+      for (const orb of world.coreOrbs) {
+        if (!isReduced) orb.angle += orb.speed * dt;
+        const pos = {
+          x: Math.cos(orb.angle) * orb.radius,
+          y: orb.yOffset,
+          z: Math.sin(orb.angle) * orb.radius,
+        };
+        const p = project(pos);
+        if (!p) continue;
+        renderList.push({
+          kind: 'moon',
+          cz: p.cz,
+          sx: p.sx,
+          sy: p.sy,
+          scale: p.scale,
+          orb,
+        });
+      }
+
+      for (const star of starsRef.current) {
+        if (launchDrawState && launchDrawState.star.id === star.id) continue;
+        const angle = world.starAngles.get(star.id) ?? star.orbitAngle;
+        const pos = computeStarOrbitPos(star, angle, now, isReduced);
+        const p = project(pos);
+        if (!p || p.sx < -80 || p.sx > width + 80 || p.sy < -80 || p.sy > height + 80) continue;
+        renderList.push({
+          kind: 'fan',
+          cz: p.cz,
+          sx: p.sx,
+          sy: p.sy,
+          scale: p.scale,
+          star,
+          angle,
+        });
+      }
+
+      renderList.sort((a, b) => b.cz - a.cz);
+
+      const nextScreenPositions: {
+        star: GalaxyMessageStar;
+        sx: number;
+        sy: number;
+        hitRadius: number;
+        cz: number;
+      }[] = [];
+
+      for (const item of renderList) {
+        if (item.kind === 'core') {
+          const coreR = Math.max(46, 175 * item.scale);
+          ctx.save();
+
+          // Soft 3D equatorial galactic disc halo
+          ctx.save();
+          ctx.translate(item.sx, item.sy);
+          ctx.scale(1.42, 0.44);
+          const disc = ctx.createRadialGradient(0, 0, 2, 0, 0, coreR * 0.9);
+          disc.addColorStop(0, 'rgba(237, 233, 254, 0.34)');
+          disc.addColorStop(0.55, 'rgba(139, 92, 246, 0.14)');
+          disc.addColorStop(1, 'rgba(109, 74, 255, 0)');
+          ctx.fillStyle = disc;
+          ctx.beginPath();
+          ctx.arc(0, 0, coreR * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          const coreGlow = ctx.createRadialGradient(
+            item.sx,
+            item.sy,
+            2,
+            item.sx,
+            item.sy,
+            coreR
+          );
+          coreGlow.addColorStop(0, 'rgba(255, 250, 255, 0.56)');
+          coreGlow.addColorStop(0.24, 'rgba(196, 181, 253, 0.25)');
+          coreGlow.addColorStop(0.65, 'rgba(109, 74, 255, 0.08)');
+          coreGlow.addColorStop(1, 'rgba(109, 74, 255, 0)');
+          ctx.fillStyle = coreGlow;
+          ctx.beginPath();
+          ctx.arc(item.sx, item.sy, coreR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          continue;
+        }
+
+        if (item.kind === 'moon') {
+          ctx.save();
+          ctx.fillStyle = item.orb.color;
+          ctx.globalAlpha = item.cz < coreCz ? 0.92 : 0.45;
+          ctx.beginPath();
+          ctx.arc(item.sx, item.sy, Math.max(1.6, item.orb.size * item.scale), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          continue;
+        }
+
+        const { star, sx, sy, scale, cz, angle } = item;
+        const isHovered = hoveredIdRef.current === star.id;
+        const isViewing = activeStarIdRef.current === star.id;
+        const isOpeningBurst = burstRef.current?.starId === star.id;
+        const isHighlighted =
+          highlightedRef.current === star.id || isHovered || isViewing || isOpeningBurst;
+
+        const sizeSeed = (hashString(star.id) % 5) * 0.16;
+        const effectiveScale =
+          star.starSize >= 0.94 && star.starSize <= 1.32
+            ? 0.7 + sizeSeed + (star.starSize - 1.0) * 0.55
+            : Math.pow(Math.max(0.62, star.starSize), 1.15);
+        const baseSize = 17.5 * effectiveScale * Math.max(0.66, Math.min(1.72, scale * 1.44));
+        const depthAlpha = Math.min(0.98, Math.max(0.42, 840 / cz));
+        const pulse = isReduced
+          ? 0.92
+          : 0.84 + 0.14 * Math.sin(now * 0.002 + star.orbitAngle * 3);
+
+        let burstBoost = 1;
+        if (burstRef.current && burstRef.current.starId === star.id) {
+          const elapsed = now - burstRef.current.startedAt;
+          if (elapsed < 1350) {
+            const p = elapsed / 1350;
+            const easeOut = 1 - Math.pow(1 - p, 3);
+            const fade = p < 0.72 ? 1 : 1 - (p - 0.72) / 0.28;
+            burstBoost = 1 + 0.32 * Math.sin(Math.min(1, p * 1.8) * Math.PI);
+            const palette = TONE_PALETTE[burstRef.current.tone] || TONE_PALETTE.lavender;
+
+            ctx.save();
+            ctx.translate(sx, sy);
+
+            const bloomR = baseSize * (2.6 + easeOut * 4.4);
+            const bloom = ctx.createRadialGradient(0, 0, 2, 0, 0, bloomR);
+            bloom.addColorStop(0, `rgba(255, 255, 255, ${0.46 * fade})`);
+            bloom.addColorStop(0.38, `rgba(196, 181, 253, ${0.28 * fade})`);
+            bloom.addColorStop(1, 'rgba(109, 74, 255, 0)');
+            ctx.fillStyle = bloom;
+            ctx.beginPath();
+            ctx.arc(0, 0, bloomR, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = palette.burst;
+            ctx.globalAlpha = 0.72 * fade;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, baseSize * 0.8 + easeOut * 82, 0, Math.PI * 2);
+            ctx.stroke();
+
+            if (p > 0.12) {
+              const p2 = Math.min(1, (p - 0.12) / 0.88);
+              const e2 = 1 - Math.pow(1 - p2, 3);
+              ctx.globalAlpha = 0.45 * (1 - p2);
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.arc(0, 0, baseSize * 0.6 + e2 * 116, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            ctx.save();
+            ctx.rotate(easeOut * 0.65);
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.globalAlpha = 0.6 * fade;
+            ctx.lineWidth = 1;
+            const rayLen = baseSize * (1.4 + Math.sin(Math.min(1, p * 1.6) * Math.PI) * 2.4);
+            for (let r = 0; r < 4; r++) {
+              ctx.rotate(Math.PI / 4);
+              ctx.beginPath();
+              ctx.moveTo(-rayLen, 0);
+              ctx.lineTo(rayLen, 0);
+              ctx.stroke();
+            }
+            ctx.restore();
+
+            for (const pt of burstRef.current.particles) {
+              const dist = easeOut * pt.speed;
+              const ang = pt.angle + easeOut * pt.curve;
+              const px = Math.cos(ang) * dist;
+              const py = Math.sin(ang) * dist;
+              ctx.globalAlpha = 0.9 * fade * (1 - p * 0.45);
+              ctx.fillStyle = pt.color;
+              if (pt.kind === 'star4') {
+                drawFourPointStar(ctx, px, py, pt.size * 1.9 * (1 - p * 0.3));
+              } else {
+                ctx.beginPath();
+                ctx.arc(px, py, pt.size * (1 - p * 0.35), 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
+            ctx.restore();
+          } else {
+            burstRef.current = null;
+          }
+        }
+
+        drawGlowingDice(
+          ctx,
+          sx,
+          sy,
+          baseSize * (isHighlighted ? 1.15 : 1) * burstBoost,
+          Math.sin(angle * 2) * 0.2,
+          star.diceFace,
+          TONE_PALETTE[star.colorTone] || TONE_PALETTE.lavender,
+          (isHighlighted ? 1 : pulse) * depthAlpha,
+          isHighlighted,
+          isHovered,
+          now,
+          isHovered || isViewing
+        );
+
+        if (isHighlighted || (cam.zoom >= 1.1 && cz < 980)) {
+          ctx.save();
+          ctx.font = '500 11px "IBM Plex Sans Thai", "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = isHighlighted ? 'rgba(255,255,255,0.92)' : 'rgba(233, 228, 255, 0.72)';
+          ctx.fillText(star.senderName, sx, sy + baseSize + 17);
+          ctx.restore();
+        }
+
+        nextScreenPositions.push({
+          star,
+          sx,
+          sy,
+          hitRadius: Math.max(24, baseSize * 1.48),
+          cz,
+        });
+      }
+
+      // 8. Active Launching Star with Helical Comet Ribbon
+      if (launchDrawState) {
+        const { star, pos, progress, trail, sparks, startPos } = launchDrawState;
+
+        if (progress < 0.45) {
+          const pOrigin = project(startPos);
+          if (pOrigin) {
+            const pFlash = progress / 0.45;
+            const fade = Math.sin(pFlash * Math.PI);
+            ctx.save();
+            ctx.strokeStyle = `rgba(253, 230, 138, ${0.65 * fade})`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(pOrigin.sx, pOrigin.sy, 14 + pFlash * 68, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        const projTrail = trail
+          .map((tPt) => ({ proj: project(tPt.pos), age: (now - tPt.bornAt) / 1050 }))
+          .filter((item): item is { proj: NonNullable<ReturnType<typeof project>>; age: number } =>
+            Boolean(item.proj)
+          );
+
+        if (projTrail.length > 1) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          for (let i = 1; i < projTrail.length; i++) {
+            const p0 = projTrail[i - 1];
+            const p1 = projTrail[i];
+            const fade = Math.max(0, 1 - p1.age);
+
+            ctx.strokeStyle = `rgba(167, 139, 250, ${fade * 0.42})`;
+            ctx.lineWidth = Math.max(2, fade * 12);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(p0.proj.sx, p0.proj.sy);
+            ctx.lineTo(p1.proj.sx, p1.proj.sy);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(255, 250, 245, ${fade * 0.88})`;
+            ctx.lineWidth = Math.max(1, fade * 4);
+            ctx.beginPath();
+            ctx.moveTo(p0.proj.sx, p0.proj.sy);
+            ctx.lineTo(p1.proj.sx, p1.proj.sy);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        for (const sp of sparks) {
+          const ps = project(sp.pos);
+          if (!ps) continue;
+          const age = (now - sp.bornAt) / sp.life;
+          const alpha = Math.max(0, 1 - age) * 0.9;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = sp.color;
+          drawFourPointStar(ctx, ps.sx, ps.sy, sp.size * (1 - age * 0.45));
+          ctx.restore();
+        }
+
+        const pHead = project(pos);
+        if (pHead) {
+          const flightSize =
+            21 * star.starSize * Math.max(0.82, Math.min(1.88, pHead.scale * 1.45));
+          drawGlowingDice(
+            ctx,
+            pHead.sx,
+            pHead.sy,
+            flightSize,
+            progress * Math.PI * 2.4,
+            star.diceFace,
+            TONE_PALETTE[star.colorTone] || TONE_PALETTE.starlight,
+            1,
+            true,
+            true,
+            now,
+            true
+          );
+          nextScreenPositions.push({
+            star,
+            sx: pHead.sx,
+            sy: pHead.sy,
+            hitRadius: Math.max(24, flightSize * 1.4),
+            cz: pHead.cz,
+          });
+        }
+      }
+
+      // 9. Tap Sparkles
+      if (tapSparklesRef.current.length > 0) {
+        const remaining: TapSparkle[] = [];
+        for (const sp of tapSparklesRef.current) {
+          const elapsed = now - sp.startedAt;
+          if (elapsed < 650) {
+            const p = elapsed / 650;
+            const ease = 1 - Math.pow(1 - p, 2);
+            const fade = 1 - p;
+            ctx.save();
+            for (const it of sp.items) {
+              const px = sp.x + Math.cos(it.angle) * it.dist * ease;
+              const py = sp.y + Math.sin(it.angle) * it.dist * ease;
+              ctx.globalAlpha = fade * 0.9;
+              ctx.fillStyle = it.color;
+              drawFourPointStar(ctx, px, py, it.size * (1 - p * 0.35));
+            }
+            ctx.restore();
+            remaining.push(sp);
+          }
+        }
+        tapSparklesRef.current = remaining;
+      }
+
+      world.screenPositions = nextScreenPositions;
+
+      ctx.restore();
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
+    };
+  }, [onCameraZoomReport, onOrientationReport, triggerStarBurst]);
+
+  const findHitStar = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    const world = worldRef.current;
+    if (!canvas || !world) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    for (let i = world.screenPositions.length - 1; i >= 0; i--) {
+      const item = world.screenPositions[i];
+      if (Math.hypot(x - item.sx, y - item.sy) <= item.hitRadius) {
+        return item;
+      }
+    }
+    return null;
+  };
+
+  const handlePointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    camRef.current.targetYaw = null;
+    camRef.current.targetPitch = null;
+    camRef.current.velYaw = 0;
+    camRef.current.velPitch = 0;
+    pointerStateRef.current = {
+      dragging: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    const ps = pointerStateRef.current;
+    if (ps.dragging && ps.pointerId === e.pointerId) {
+      const totalDist = Math.hypot(e.clientX - ps.startX, e.clientY - ps.startY);
+      if (totalDist > 5 && !ps.moved) {
+        ps.moved = true;
+      }
+      const dx = e.clientX - ps.lastX;
+      const dy = e.clientY - ps.lastY;
+      ps.lastX = e.clientX;
+      ps.lastY = e.clientY;
+
+      const sensitivity = 0.0036;
+      const yawDelta = -dx * sensitivity;
+      const pitchDelta = dy * sensitivity * 0.85;
+
+      camRef.current.yaw += yawDelta;
+      camRef.current.pitch = clampPitch(camRef.current.pitch + pitchDelta);
+      camRef.current.velYaw = yawDelta * 0.45;
+      camRef.current.velPitch = pitchDelta * 0.45;
+      return;
+    }
+
+    const hit = findHitStar(e.clientX, e.clientY);
+    hoveredIdRef.current = hit ? hit.star.id : null;
+    if (canvasRef.current) {
+      canvasRef.current.style.cursor = hit ? 'pointer' : 'grab';
+    }
+  };
+
+  const handlePointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
+    const ps = pointerStateRef.current;
+    if (ps.pointerId !== e.pointerId) return;
+    const wasClick = !ps.moved;
+    ps.dragging = false;
+
+    if (wasClick) {
+      camRef.current.velYaw = 0;
+      camRef.current.velPitch = 0;
+      const hit = findHitStar(e.clientX, e.clientY);
+      if (hit) {
+        triggerStarBurst(hit.star);
+        onSelectStar(hit.star);
+      } else if (!reducedMotionRef.current && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const tx = e.clientX - rect.left;
+        const ty = e.clientY - rect.top;
+        const colors = ['#FFFFFF', '#DDD6FE', '#FBCFE8', '#FDE68A'];
+        tapSparklesRef.current.push({
+          x: tx,
+          y: ty,
+          startedAt: performance.now(),
+          items: Array.from({ length: 5 }).map((_, idx) => ({
+            angle: (idx / 5) * Math.PI * 2 + 0.3,
+            dist: 16 + (idx % 2) * 10,
+            size: 3.2 + (idx % 2) * 1.4,
+            color: colors[idx % colors.length],
+          })),
+        });
+      }
+    }
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      if (pinchDistRef.current !== null) {
+        const delta = (dist - pinchDistRef.current) * 0.004;
+        camRef.current.targetZoom = Math.max(
+          0.34,
+          Math.min(2.0, camRef.current.targetZoom + delta)
+        );
+      }
+      pinchDistRef.current = dist;
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchDistRef.current = null;
+  };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onWheel={(e) => {
+        camRef.current.targetZoom = Math.max(
+          0.34,
+          Math.min(2.0, camRef.current.targetZoom + (e.deltaY < 0 ? 0.09 : -0.09))
+        );
+      }}
+      className="block w-full h-full touch-none select-none"
+      aria-label="A Little Galaxy for DICE 3D interactive galaxy canvas"
+    />
+  );
+}

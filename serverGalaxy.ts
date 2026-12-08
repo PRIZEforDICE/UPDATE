@@ -1,0 +1,893 @@
+import crypto from 'crypto';
+import type { Express, Request, RequestHandler, Response } from 'express';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
+  GalaxyColorTone,
+  GalaxyMessageStar,
+  GalaxyMessagesResponse,
+  GalaxyReportItem,
+  GalaxyStreamEvent,
+} from './src/types/galaxy';
+
+interface StoredGalaxyMessage extends GalaxyMessageStar {
+  memberId?: string | null;
+}
+
+interface StoredGalaxyReport {
+  id: string;
+  messageId: string;
+  reason: string;
+  reporterHash?: string | null;
+  status: 'open' | 'resolved' | 'dismissed';
+  resolvedBy?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
+}
+
+interface GalaxyStoreData {
+  seededSamples?: boolean;
+  messages: StoredGalaxyMessage[];
+  reports: StoredGalaxyReport[];
+}
+
+export interface RegisterGalaxyDeps {
+  app: Express;
+  galaxyFile: string;
+  readCloudBackedJson: <T>(
+    filePath: string,
+    fallback: T,
+    options?: { bypassCache?: boolean }
+  ) => Promise<T>;
+  writeJsonAtomic: (filePath: string, data: unknown) => Promise<boolean | void>;
+  getSupabaseAdminClient: () => SupabaseClient | null;
+  resolveOptionalMember: (req: Request) => Promise<{ id: string; displayName: string } | null>;
+  requireAdminRole: RequestHandler;
+  getAdminFromReq: (req: Request) => { id: string; email: string; role: string } | undefined;
+  checkRateLimit: (key: string, maxRequests?: number, windowMs?: number) => boolean;
+  detectSpamKeyword: (text: string) => string | null;
+  sanitizeText: (raw: unknown, maxLen: number) => string;
+}
+
+const VALID_TONES: GalaxyColorTone[] = ['lavender', 'violet', 'starlight', 'amethyst'];
+
+const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
+  {
+    id: 'gal-sample-1',
+    senderName: 'พี่ไพรซ์คนหนึ่งที่เฝ้าดูอยู่เสมอ',
+    message:
+      'ถึงน้องไดซ์...\n\nขอบคุณที่ทำให้ทุกวันของพี่มีเรื่องให้ยิ้มได้เสมอ\nดีใจมาก ๆ ที่ได้รู้จักพวกหนูนะ',
+    diceFace: 6,
+    orbitRadius: 210,
+    orbitAngle: 0.42,
+    orbitSpeed: 0.00022,
+    starSize: 1.54,
+    colorTone: 'starlight',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  },
+  {
+    id: 'gal-sample-2',
+    senderName: 'PRIZE ตั้งแต่ 789',
+    message:
+      'ในวันที่เหนื่อยล้า แค่เปิดเพลงของ DICE ฟังก็เหมือนมีเพื่อนเดินข้าง ๆ อยู่ตลอดเลย\nโตไปด้วยกันอย่างมีความสุขนะทั้ง 10 คน',
+    diceFace: 5,
+    orbitRadius: 295,
+    orbitAngle: 1.85,
+    orbitSpeed: -0.00016,
+    starSize: 0.74,
+    colorTone: 'lavender',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-02T14:20:00.000Z',
+  },
+  {
+    id: 'gal-sample-3',
+    senderName: 'ดาวลูกเต๋าหมายเลขสิบ',
+    message:
+      'ถึงมิน อเล็กซ์ เจย์ อาโป จีซัง โอโบ ชีส แมดด็อค อ๊อตโต้ และเฟรม\nดูแลสุขภาพกันดี ๆ นะคะ พวกหนูเก่งมาก ๆ แล้วจริง ๆ',
+    diceFace: 4,
+    orbitRadius: 385,
+    orbitAngle: 3.12,
+    orbitSpeed: 0.00014,
+    starSize: 1.26,
+    colorTone: 'violet',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-03T18:45:00.000Z',
+  },
+  {
+    id: 'gal-sample-4',
+    senderName: 'คนที่ตกหลุมรัก Mona Lisa',
+    message:
+      'ไม่รู้ว่าโลกหมุนพาให้เรามาเจอกันได้ยังไง แต่ดีใจที่สุดเลยที่ได้มาเป็น PRIZE ของ DICE ในชีวิตนี้',
+    diceFace: 3,
+    orbitRadius: 465,
+    orbitAngle: 4.55,
+    orbitSpeed: -0.00012,
+    starSize: 0.86,
+    colorTone: 'amethyst',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-04T21:10:00.000Z',
+  },
+  {
+    id: 'gal-sample-5',
+    senderName: 'แสงไฟเล็ก ๆ หน้าเวที',
+    message:
+      'ขอให้ทุกก้าวของลูกเต๋ากลิ้งไปเจอกับความฝันที่สวยงามเสมอนะคะ พวกเราจะคอยส่งเสียงเชียร์อยู่ตรงนี้ไม่ไปไหน',
+    diceFace: 2,
+    orbitRadius: 545,
+    orbitAngle: 5.7,
+    orbitSpeed: 0.00011,
+    starSize: 1.42,
+    colorTone: 'lavender',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-05T19:30:00.000Z',
+  },
+  {
+    id: 'gal-sample-6',
+    senderName: 'PRIZE ยามเที่ยงคืน',
+    message:
+      'คิดถึงรอยยิ้มและเสียงหัวเราะของน้องไดซ์ทั้ง 10 คนจังเลย ขอให้คืนนี้เป็นคืนที่อบอุ่นและหลับฝันดีนะทุกคน',
+    diceFace: 1,
+    orbitRadius: 630,
+    orbitAngle: 2.55,
+    orbitSpeed: -0.00009,
+    starSize: 0.98,
+    colorTone: 'starlight',
+    memberId: null,
+    isSample: true,
+    isHidden: false,
+    createdAt: '2026-12-06T23:15:00.000Z',
+  },
+];
+
+function createInitialStore(): GalaxyStoreData {
+  return {
+    seededSamples: true,
+    messages: STARTER_SAMPLE_STARS.map((s) => ({ ...s })),
+    reports: [],
+  };
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function getClientIp(req: Request): string {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.ip || 'unknown';
+}
+
+function hashIp(ip: string): string {
+  return crypto.createHash('sha256').update(`galaxy:${ip}`).digest('hex').slice(0, 16);
+}
+
+const SIZE_VARIETY_CURVE = [0.72, 1.12, 1.54, 0.84, 1.36, 0.96, 1.62, 0.78, 1.24];
+
+function generateOrbitalPlacement(index: number) {
+  const bands = [210, 295, 385, 465, 545, 630, 715];
+  const orbitRadius = bands[index % bands.length];
+  const orbitAngle = Number((((index * 2.399963) % (Math.PI * 2))).toFixed(4));
+  const direction = index % 2 === 0 ? 1 : -1;
+  const speedMag = 0.00009 + 0.00014 * (220 / orbitRadius);
+  const orbitSpeed = Number((direction * speedMag).toFixed(5));
+  const diceFace = (((index % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6);
+  const starSize = SIZE_VARIETY_CURVE[index % SIZE_VARIETY_CURVE.length];
+  const colorTone = VALID_TONES[index % VALID_TONES.length];
+  return {
+    diceFace,
+    orbitRadius,
+    orbitAngle,
+    orbitSpeed,
+    starSize,
+    colorTone,
+  };
+}
+
+function toPublicStar(row: StoredGalaxyMessage): GalaxyMessageStar {
+  return {
+    id: row.id,
+    senderName: row.senderName,
+    message: row.message,
+    diceFace: row.diceFace,
+    orbitRadius: Number(row.orbitRadius) || 260,
+    orbitAngle: Number(row.orbitAngle) || 0,
+    orbitSpeed: Number(row.orbitSpeed) || 0.00015,
+    starSize: Number(row.starSize) || 1,
+    colorTone: VALID_TONES.includes(row.colorTone) ? row.colorTone : 'lavender',
+    isSample: Boolean(row.isSample),
+    isHidden: Boolean(row.isHidden),
+    createdAt: row.createdAt,
+  };
+}
+
+export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
+  const {
+    app,
+    galaxyFile,
+    readCloudBackedJson,
+    writeJsonAtomic,
+    getSupabaseAdminClient,
+    resolveOptionalMember,
+    requireAdminRole,
+    getAdminFromReq,
+    checkRateLimit,
+    detectSpamKeyword,
+    sanitizeText,
+  } = deps;
+
+  const MAX_GALAXY_SSE_CLIENTS = 1000;
+  const sseClients = new Set<Response>();
+
+  const broadcastEvent = (evt: Omit<GalaxyStreamEvent, 'at'>) => {
+    if (sseClients.size === 0) return;
+    const payload: GalaxyStreamEvent = { ...evt, at: Date.now() };
+    const chunk = `event: galaxy-update\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of sseClients) {
+      if (client.writableEnded || client.destroyed) {
+        sseClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(chunk);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
+  let sbReadyCache = { checkedAt: 0, ready: false };
+  const checkSupabaseReady = async (forceRefresh = false): Promise<SupabaseClient | null> => {
+    const sb = getSupabaseAdminClient();
+    if (!sb) return null;
+    const now = Date.now();
+    if (!forceRefresh && now - sbReadyCache.checkedAt < 15_000) {
+      return sbReadyCache.ready ? sb : null;
+    }
+    try {
+      const { error } = await sb
+        .from('galaxy_messages')
+        .select('id', { count: 'exact', head: true });
+      const ok = !error;
+      sbReadyCache = { checkedAt: now, ready: ok };
+      return ok ? sb : null;
+    } catch {
+      sbReadyCache = { checkedAt: now, ready: false };
+      return null;
+    }
+  };
+
+  let jsonQueue: Promise<unknown> = Promise.resolve();
+  const enqueueJsonMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = jsonQueue.then(fn, fn);
+    jsonQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+
+  const readFallbackStore = async (bypassCache = false): Promise<GalaxyStoreData> => {
+    const raw = await readCloudBackedJson<Partial<GalaxyStoreData> | null>(
+      galaxyFile,
+      null as unknown as Partial<GalaxyStoreData>,
+      bypassCache ? { bypassCache: true } : undefined
+    );
+
+    if (!raw || !Array.isArray(raw.messages)) {
+      const initial = createInitialStore();
+      await writeJsonAtomic(galaxyFile, initial).catch(() => {});
+      return initial;
+    }
+
+    const reports = Array.isArray(raw.reports) ? raw.reports : [];
+    return {
+      seededSamples: raw.seededSamples ?? true,
+      messages: raw.messages,
+      reports,
+    };
+  };
+
+  const loadStore = async (
+    forceProbe = false,
+    bypassFallbackCache = false
+  ): Promise<{
+    store: GalaxyStoreData;
+    storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
+    sb: SupabaseClient | null;
+  }> => {
+    const sb = await checkSupabaseReady(forceProbe);
+    if (!sb) {
+      return {
+        store: await readFallbackStore(bypassFallbackCache),
+        storageMode: 'cloud-storage-fallback',
+        sb: null,
+      };
+    }
+
+    try {
+      const [msgRes, repRes] = await Promise.all([
+        sb.from('galaxy_messages').select('*').order('created_at', { ascending: false }),
+        sb.from('galaxy_reports').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (msgRes.error || repRes.error) {
+        return {
+          store: await readFallbackStore(bypassFallbackCache),
+          storageMode: 'cloud-storage-fallback',
+          sb: null,
+        };
+      }
+
+      let rows = msgRes.data || [];
+
+      // Seed starter sample stars into Supabase ONLY once if table is brand-new & unseeded
+      if (rows.length === 0) {
+        const metaCheck = await readCloudBackedJson<Partial<GalaxyStoreData> | null>(
+          galaxyFile,
+          null as unknown as Partial<GalaxyStoreData>,
+          { bypassCache: true }
+        );
+        if (!metaCheck?.seededSamples) {
+          await sb.from('galaxy_messages').upsert(
+            STARTER_SAMPLE_STARS.map((s) => ({
+              id: s.id,
+              sender_name: s.senderName,
+              message: s.message,
+              dice_face: s.diceFace,
+              orbit_radius: s.orbitRadius,
+              orbit_angle: s.orbitAngle,
+              orbit_speed: s.orbitSpeed,
+              star_size: s.starSize,
+              color_tone: s.colorTone,
+              member_id: s.memberId || null,
+              is_sample: true,
+              is_hidden: false,
+              created_at: s.createdAt,
+            })),
+            { onConflict: 'id' }
+          );
+          await writeJsonAtomic(galaxyFile, {
+            seededSamples: true,
+            messages: metaCheck?.messages ?? [],
+            reports: metaCheck?.reports ?? [],
+          }).catch(() => {});
+          const seededRes = await sb
+            .from('galaxy_messages')
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (!seededRes.error && seededRes.data) {
+            rows = seededRes.data;
+          }
+        }
+      }
+
+      const messages: StoredGalaxyMessage[] = rows.map((r: Record<string, unknown>) => ({
+        id: String(r.id),
+        senderName: String(r.sender_name || 'PRIZE'),
+        message: String(r.message || ''),
+        diceFace: Math.min(6, Math.max(1, Number(r.dice_face) || 6)) as 1 | 2 | 3 | 4 | 5 | 6,
+        orbitRadius: Number(r.orbit_radius) || 260,
+        orbitAngle: Number(r.orbit_angle) || 0,
+        orbitSpeed: Number(r.orbit_speed) || 0.00015,
+        starSize: Number(r.star_size) || 1,
+        colorTone: VALID_TONES.includes(r.color_tone as GalaxyColorTone)
+          ? (r.color_tone as GalaxyColorTone)
+          : 'lavender',
+        memberId: r.member_id ? String(r.member_id) : null,
+        isSample: Boolean(r.is_sample),
+        isHidden: Boolean(r.is_hidden),
+        createdAt: String(r.created_at || new Date().toISOString()),
+      }));
+
+      const reports: StoredGalaxyReport[] = (repRes.data || []).map(
+        (r: Record<string, unknown>) => ({
+          id: String(r.id),
+          messageId: String(r.message_id),
+          reason: String(r.reason || ''),
+          reporterHash: r.reporter_hash ? String(r.reporter_hash) : null,
+          status:
+            r.status === 'resolved' || r.status === 'dismissed' ? r.status : 'open',
+          resolvedBy: r.resolved_by ? String(r.resolved_by) : null,
+          createdAt: String(r.created_at || new Date().toISOString()),
+          resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
+        })
+      );
+
+      return {
+        store: {
+          seededSamples: true,
+          messages,
+          reports,
+        },
+        storageMode: 'supabase-postgres',
+        sb,
+      };
+    } catch {
+      return {
+        store: await readFallbackStore(bypassFallbackCache),
+        storageMode: 'cloud-storage-fallback',
+        sb: null,
+      };
+    }
+  };
+
+  // Real-time SSE stream
+  app.get('/api/galaxy/stream', (req: Request, res: Response) => {
+    if (sseClients.size >= MAX_GALAXY_SSE_CLIENTS) {
+      res.status(503).json({ error: 'STREAM_CAPACITY_REACHED' });
+      return;
+    }
+    req.socket?.setTimeout(0);
+    req.socket?.setNoDelay(true);
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+    }
+    res.flushHeaders?.();
+    sseClients.add(res);
+    try {
+      res.write(
+        `event: galaxy-update\ndata: ${JSON.stringify({ type: 'connected', at: Date.now() })}\n\n`
+      );
+    } catch {
+      sseClients.delete(res);
+      return;
+    }
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      sseClients.delete(res);
+    };
+    const heartbeat = setInterval(() => {
+      try {
+        if (res.writableEnded || res.destroyed) {
+          cleanup();
+          return;
+        }
+        res.write(': ping\n\n');
+      } catch {
+        cleanup();
+      }
+    }, 25_000);
+
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+  });
+
+  // Public GET paginated message stars
+  app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
+    try {
+      const limit = Math.min(180, Math.max(12, Number(req.query.limit) || 120));
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const { store, storageMode } = await loadStore(false, true);
+      const visible = store.messages
+        .filter((m) => !m.isHidden)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const slice = visible.slice(offset, offset + limit).map(toPublicStar);
+      const payload: GalaxyMessagesResponse = {
+        stars: slice,
+        totalCount: visible.length,
+        hasMore: offset + limit < visible.length,
+        storageMode,
+      };
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    } catch {
+      res.status(500).json({ error: 'FAILED_TO_LOAD_GALAXY_MESSAGES' });
+    }
+  });
+
+  // Public POST leave a warm message on a Dice Star
+  app.post('/api/galaxy/messages', async (req: Request, res: Response) => {
+    try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`galaxy-post:${ip}`, 10, 10 * 60 * 1000)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const senderName = sanitizeText(req.body?.senderName, 45);
+      const message = sanitizeText(req.body?.message, 900);
+      if (senderName.length < 1 || message.length < 3) {
+        res.status(400).json({ error: 'INVALID_GALAXY_MESSAGE' });
+        return;
+      }
+      if (detectSpamKeyword(`${senderName} ${message}`)) {
+        res.status(400).json({ error: 'SPAM_OR_RESTRICTED_CONTENT' });
+        return;
+      }
+
+      const member = await resolveOptionalMember(req).catch(() => null);
+      const { store, sb } = await loadStore(false, true);
+
+      // Prevent accidental duplicate clicks within 2 minutes
+      const twoMinAgo = Date.now() - 2 * 60 * 1000;
+      const isDuplicate = store.messages.some(
+        (m) =>
+          m.senderName.trim().toLowerCase() === senderName.toLowerCase() &&
+          m.message.trim() === message &&
+          new Date(m.createdAt).getTime() >= twoMinAgo
+      );
+      if (isDuplicate) {
+        res.status(409).json({ error: 'DUPLICATE_MESSAGE' });
+        return;
+      }
+
+      const placement = generateOrbitalPlacement(store.messages.length + 1);
+      const nowIso = new Date().toISOString();
+      const newStar: StoredGalaxyMessage = {
+        id: makeId('gal'),
+        senderName,
+        message,
+        diceFace: placement.diceFace,
+        orbitRadius: placement.orbitRadius,
+        orbitAngle: placement.orbitAngle,
+        orbitSpeed: placement.orbitSpeed,
+        starSize: placement.starSize,
+        colorTone: placement.colorTone,
+        memberId: member?.id || null,
+        isSample: false,
+        isHidden: false,
+        createdAt: nowIso,
+      };
+
+      if (sb) {
+        const { error } = await sb.from('galaxy_messages').insert({
+          id: newStar.id,
+          sender_name: newStar.senderName,
+          message: newStar.message,
+          dice_face: newStar.diceFace,
+          orbit_radius: newStar.orbitRadius,
+          orbit_angle: newStar.orbitAngle,
+          orbit_speed: newStar.orbitSpeed,
+          star_size: newStar.starSize,
+          color_tone: newStar.colorTone,
+          member_id: newStar.memberId,
+          is_sample: false,
+          is_hidden: false,
+          created_at: nowIso,
+        });
+        if (error) {
+          res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
+          return;
+        }
+      } else {
+        await enqueueJsonMutation(async () => {
+          const current = await readFallbackStore(true);
+          current.seededSamples = true;
+          current.messages.unshift(newStar);
+          await writeJsonAtomic(galaxyFile, current);
+        });
+      }
+
+      broadcastEvent({ type: 'star_created', starId: newStar.id });
+      res.status(201).json({ star: toPublicStar(newStar) });
+    } catch {
+      res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
+    }
+  });
+
+  // Public POST report inappropriate star message
+  app.post('/api/galaxy/reports', async (req: Request, res: Response) => {
+    try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`galaxy-report:${ip}`, 8, 15 * 60 * 1000)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+      const messageId = sanitizeText(req.body?.messageId, 120);
+      const reason = sanitizeText(req.body?.reason, 260);
+      if (!messageId || reason.length < 4) {
+        res.status(400).json({ error: 'INVALID_REPORT' });
+        return;
+      }
+      const { store, sb } = await loadStore(false, true);
+      if (!store.messages.some((m) => m.id === messageId)) {
+        res.status(404).json({ error: 'STAR_NOT_FOUND' });
+        return;
+      }
+      const reporterHash = hashIp(ip);
+      const dup = store.reports.some(
+        (r) =>
+          r.messageId === messageId && r.reporterHash === reporterHash && r.status === 'open'
+      );
+      if (dup) {
+        res.status(409).json({ error: 'ALREADY_REPORTED' });
+        return;
+      }
+
+      const newReport: StoredGalaxyReport = {
+        id: makeId('grpt'),
+        messageId,
+        reason,
+        reporterHash,
+        status: 'open',
+        createdAt: new Date().toISOString(),
+      };
+
+      if (sb) {
+        await sb.from('galaxy_reports').insert({
+          id: newReport.id,
+          message_id: newReport.messageId,
+          reason: newReport.reason,
+          reporter_hash: newReport.reporterHash,
+          status: 'open',
+          created_at: newReport.createdAt,
+        });
+      } else {
+        await enqueueJsonMutation(async () => {
+          const current = await readFallbackStore(true);
+          current.seededSamples = true;
+          current.reports.unshift(newReport);
+          await writeJsonAtomic(galaxyFile, current);
+        });
+      }
+
+      res.status(201).json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'FAILED_TO_REPORT' });
+    }
+  });
+
+  // Admin moderation routes
+  app.get('/api/admin/galaxy/overview', requireAdminRole, async (_req: Request, res: Response) => {
+    try {
+      const { store, storageMode } = await loadStore(true, true);
+      const messages = [...store.messages].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      const reports: GalaxyReportItem[] = [...store.reports]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((r) => {
+          const target = store.messages.find((m) => m.id === r.messageId);
+          return {
+            id: r.id,
+            messageId: r.messageId,
+            reason: r.reason,
+            status: r.status,
+            resolvedBy: r.resolvedBy || null,
+            createdAt: r.createdAt,
+            resolvedAt: r.resolvedAt || null,
+            targetPreview: target
+              ? `${target.senderName}: ${target.message.slice(0, 90)}`
+              : '(ลบแล้ว)',
+          };
+        });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        storageMode,
+        supabaseTablesReady: storageMode === 'supabase-postgres',
+        stats: {
+          totalStars: messages.length,
+          visibleStars: messages.filter((m) => !m.isHidden).length,
+          hiddenStars: messages.filter((m) => m.isHidden).length,
+          sampleStars: messages.filter((m) => m.isSample).length,
+          openReports: reports.filter((r) => r.status === 'open').length,
+        },
+        messages,
+        reports,
+      });
+    } catch {
+      res.status(500).json({ error: 'FAILED_TO_LOAD_ADMIN_GALAXY' });
+    }
+  });
+
+  const handleModerateOne = async (
+    messageId: string,
+    action: 'hide' | 'restore' | 'delete'
+  ) => {
+    const { store, sb } = await loadStore(false, true);
+    if (!store.messages.some((m) => m.id === messageId)) {
+      return { notFound: true };
+    }
+
+    if (sb) {
+      if (action === 'delete') {
+        const { error } = await sb.from('galaxy_messages').delete().eq('id', messageId);
+        if (error) throw error;
+        await enqueueJsonMutation(async () => {
+          const current = await readFallbackStore(true);
+          current.seededSamples = true;
+          current.messages = current.messages.filter((m) => m.id !== messageId);
+          await writeJsonAtomic(galaxyFile, current);
+        });
+      } else {
+        const { error } = await sb
+          .from('galaxy_messages')
+          .update({ is_hidden: action === 'hide' })
+          .eq('id', messageId);
+        if (error) throw error;
+      }
+    } else {
+      await enqueueJsonMutation(async () => {
+        const current = await readFallbackStore(true);
+        current.seededSamples = true;
+        if (action === 'delete') {
+          current.messages = current.messages.filter((m) => m.id !== messageId);
+        } else {
+          const target = current.messages.find((m) => m.id === messageId);
+          if (target) target.isHidden = action === 'hide';
+        }
+        await writeJsonAtomic(galaxyFile, current);
+      });
+    }
+
+    broadcastEvent({ type: 'moderation_updated', starId: messageId });
+    return { notFound: false };
+  };
+
+  app.post(
+    '/api/admin/galaxy/messages/:messageId/moderate',
+    requireAdminRole,
+    async (req: Request, res: Response) => {
+      try {
+        const messageId = sanitizeText(req.params.messageId, 120);
+        const action = String(req.body?.action || '');
+        if (!['hide', 'restore', 'delete'].includes(action)) {
+          res.status(400).json({ error: 'INVALID_ACTION' });
+          return;
+        }
+        const result = await handleModerateOne(
+          messageId,
+          action as 'hide' | 'restore' | 'delete'
+        );
+        if (result.notFound) {
+          res.status(404).json({ error: 'STAR_NOT_FOUND' });
+          return;
+        }
+        res.json({ ok: true, id: messageId });
+      } catch {
+        res.status(500).json({ error: 'FAILED_TO_MODERATE_STAR' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/galaxy/messages/:messageId',
+    requireAdminRole,
+    async (req: Request, res: Response) => {
+      try {
+        const messageId = sanitizeText(req.params.messageId, 120);
+        const result = await handleModerateOne(messageId, 'delete');
+        if (result.notFound) {
+          res.status(404).json({ error: 'STAR_NOT_FOUND' });
+          return;
+        }
+        res.json({ ok: true, id: messageId });
+      } catch {
+        res.status(500).json({ error: 'FAILED_TO_DELETE_STAR' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/galaxy/messages/bulk-delete',
+    requireAdminRole,
+    async (req: Request, res: Response) => {
+      try {
+        const mode = String(req.body?.mode || 'ids');
+        const rawIds: string[] = Array.isArray(req.body?.ids)
+          ? req.body.ids.map((id: unknown) => sanitizeText(id, 120)).filter(Boolean)
+          : [];
+        const { store, sb } = await loadStore(false, true);
+
+        let targetIds: string[] = [];
+        if (mode === 'samples') {
+          targetIds = store.messages.filter((m) => m.isSample).map((m) => m.id);
+        } else if (mode === 'hidden') {
+          targetIds = store.messages.filter((m) => m.isHidden).map((m) => m.id);
+        } else {
+          targetIds = rawIds;
+        }
+
+        const idSet = new Set(targetIds);
+        if (idSet.size === 0) {
+          res.json({ ok: true, deletedCount: 0 });
+          return;
+        }
+
+        if (sb) {
+          const { error } = await sb.from('galaxy_messages').delete().in('id', targetIds);
+          if (error) throw error;
+        }
+
+        await enqueueJsonMutation(async () => {
+          const current = await readFallbackStore(true);
+          current.seededSamples = true;
+          current.messages = current.messages.filter((m) => !idSet.has(m.id));
+          await writeJsonAtomic(galaxyFile, current);
+        });
+
+        broadcastEvent({ type: 'moderation_updated' });
+        res.json({ ok: true, deletedCount: idSet.size });
+      } catch {
+        res.status(500).json({ error: 'FAILED_TO_BULK_DELETE_STARS' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/galaxy/reports/:reportId/resolve',
+    requireAdminRole,
+    async (req: Request, res: Response) => {
+      try {
+        const admin = getAdminFromReq(req);
+        const reportId = sanitizeText(req.params.reportId, 120);
+        const action = String(req.body?.action || '');
+        if (!['hide_target', 'delete_target', 'dismiss'].includes(action)) {
+          res.status(400).json({ error: 'INVALID_ACTION' });
+          return;
+        }
+        const { store, sb } = await loadStore(false, true);
+        const report = store.reports.find((r) => r.id === reportId);
+        if (!report) {
+          res.status(404).json({ error: 'REPORT_NOT_FOUND' });
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const nextStatus = action === 'dismiss' ? 'dismissed' : 'resolved';
+
+        if (sb) {
+          if (action === 'hide_target') {
+            await sb
+              .from('galaxy_messages')
+              .update({ is_hidden: true })
+              .eq('id', report.messageId);
+          } else if (action === 'delete_target') {
+            await sb.from('galaxy_messages').delete().eq('id', report.messageId);
+            await enqueueJsonMutation(async () => {
+              const current = await readFallbackStore(true);
+              current.seededSamples = true;
+              current.messages = current.messages.filter((m) => m.id !== report.messageId);
+              await writeJsonAtomic(galaxyFile, current);
+            });
+          }
+          await sb
+            .from('galaxy_reports')
+            .update({
+              status: nextStatus,
+              resolved_by: admin?.email || 'admin',
+              resolved_at: nowIso,
+            })
+            .eq('id', reportId);
+        } else {
+          await enqueueJsonMutation(async () => {
+            const current = await readFallbackStore(true);
+            current.seededSamples = true;
+            if (action === 'hide_target') {
+              const target = current.messages.find((m) => m.id === report.messageId);
+              if (target) target.isHidden = true;
+            } else if (action === 'delete_target') {
+              current.messages = current.messages.filter((m) => m.id !== report.messageId);
+            }
+            const r = current.reports.find((item) => item.id === reportId);
+            if (r) {
+              r.status = nextStatus;
+              r.resolvedBy = admin?.email || 'admin';
+              r.resolvedAt = nowIso;
+            }
+            await writeJsonAtomic(galaxyFile, current);
+          });
+        }
+
+        broadcastEvent({ type: 'moderation_updated', starId: report.messageId });
+        res.json({ ok: true });
+      } catch {
+        res.status(500).json({ error: 'FAILED_TO_RESOLVE_REPORT' });
+      }
+    }
+  );
+}
