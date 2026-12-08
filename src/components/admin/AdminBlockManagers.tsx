@@ -6028,6 +6028,27 @@ export function AdminSiteSettingsManager() {
     }));
   };
 
+  const updateMaintenance = (
+    patch: Partial<NonNullable<SiteSettings['maintenanceMode']>>
+  ) => {
+    setSettings((prev) => ({
+      ...prev,
+      maintenanceMode: {
+        enabled: prev.maintenanceMode?.enabled ?? false,
+        title: prev.maintenanceMode?.title ?? 'ขณะนี้เว็บไซต์ปิดปรับปรุงชั่วคราว',
+        message:
+          prev.maintenanceMode?.message ??
+          'สวัสดีพี่ไพรซ์ทุกคนค้าบ น้องเว็บไพรซ์กำลังช่วยดูแลและอัปเดตข้อมูลบนเว็บไซต์ให้ลื่นไหลและน่าใช้งานยิ่งขึ้น อดใจรออีกนิดนึงน้าค้าบ เสร็จแล้วจะรีบกลับมาให้พี่ ๆ ได้ดูข่าวสาร ตารางงาน และแบ่งปันรูปภาพน้องไดซ์กันต่อเลยค้าบ!',
+        completionTimeText:
+          prev.maintenanceMode?.completionTimeText ??
+          'โดยจะแล้วเสร็จในเวลา 20:00 น. (ตามเวลาประเทศไทย)',
+        targetHourBkk: prev.maintenanceMode?.targetHourBkk ?? 20,
+        targetMinuteBkk: prev.maintenanceMode?.targetMinuteBkk ?? 0,
+        ...patch,
+      },
+    }));
+  };
+
   return (
     <div className="space-y-6">
       <AdminMultiLangBar
@@ -6040,6 +6061,89 @@ export function AdminSiteSettingsManager() {
         isTranslating={isTranslating}
         translateProgress={translateProgress}
       />
+
+      <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <ManagerHeader
+            title="โหมดปิดปรับปรุงเว็บไซต์ชั่วคราว (Maintenance Mode)"
+            subtitle="เปิดใช้งานเพื่อแสดงหน้าแจ้งปิดปรับปรุงให้ผู้เยี่ยมชมทั่วไป โดยแอดมินที่เข้าสู่ระบบยังสามารถกดเข้าดูเว็บไซต์ก่อนได้"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              updateMaintenance({ enabled: !(settings.maintenanceMode?.enabled ?? false) })
+            }
+            className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              settings.maintenanceMode?.enabled
+                ? 'bg-[#6D4AFF] text-white hover:bg-[#5734E6]'
+                : 'bg-[#F4F3F7] dark:bg-[#1E1A2D] text-[#5E5B6B] dark:text-[#A19DB2] border border-[#E6E3EF] dark:border-[#282438]'
+            }`}
+          >
+            {settings.maintenanceMode?.enabled ? 'กำลังปิดปรับปรุง (เปิดใช้งานอยู่)' : 'เว็บไซต์เปิดปกติ (ปิดโหมดปรับปรุง)'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className={labelCls}>หัวข้อแจ้งเตือน</label>
+            <input
+              className={inputCls}
+              value={settings.maintenanceMode?.title ?? 'ขณะนี้เว็บไซต์ปิดปรับปรุงชั่วคราว'}
+              onChange={(e) => updateMaintenance({ title: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>ข้อความกำหนดแล้วเสร็จ</label>
+            <input
+              className={inputCls}
+              value={
+                settings.maintenanceMode?.completionTimeText ??
+                'โดยจะแล้วเสร็จในเวลา 20:00 น. (ตามเวลาประเทศไทย)'
+              }
+              onChange={(e) => updateMaintenance({ completionTimeText: e.target.value })}
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className={labelCls}>คำอธิบายเพิ่มเติม</label>
+            <textarea
+              rows={2}
+              className={textareaCls}
+              value={settings.maintenanceMode?.message ?? ''}
+              onChange={(e) => updateMaintenance({ message: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>ชั่วโมงที่แล้วเสร็จ (เวลาไทย 0-23)</label>
+            <input
+              type="number"
+              min={0}
+              max={23}
+              className={inputCls}
+              value={settings.maintenanceMode?.targetHourBkk ?? 20}
+              onChange={(e) =>
+                updateMaintenance({
+                  targetHourBkk: Math.min(23, Math.max(0, Number(e.target.value) || 0)),
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className={labelCls}>นาทีที่แล้วเสร็จ (0-59)</label>
+            <input
+              type="number"
+              min={0}
+              max={59}
+              className={inputCls}
+              value={settings.maintenanceMode?.targetMinuteBkk ?? 0}
+              onChange={(e) =>
+                updateMaintenance({
+                  targetMinuteBkk: Math.min(59, Math.max(0, Number(e.target.value) || 0)),
+                })
+              }
+            />
+          </div>
+        </div>
+      </div>
 
       <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-5 sm:p-6 space-y-4">
         <ManagerHeader

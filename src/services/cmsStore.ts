@@ -966,6 +966,10 @@ export const cmsStore = {
         ...(saved.contactPage ?? {}),
         channels: saved.contactPage?.channels ?? siteSettings.contactPage!.channels,
       },
+      maintenanceMode: {
+        ...siteSettings.maintenanceMode!,
+        ...(saved.maintenanceMode ?? {}),
+      },
       pageOverrides:
         saved.pageOverrides && typeof saved.pageOverrides === 'object' && !Array.isArray(saved.pageOverrides)
           ? saved.pageOverrides

@@ -421,6 +421,15 @@ export interface CustomPageBlock {
   isVisible: boolean;
 }
 
+export interface MaintenanceModeConfig {
+  enabled: boolean;
+  title: string;
+  message: string;
+  completionTimeText: string;
+  targetHourBkk: number;
+  targetMinuteBkk: number;
+}
+
 export interface SiteSettings {
   websiteName: string;
   websiteLogo: string;
@@ -447,6 +456,7 @@ export interface SiteSettings {
     note: string;
     channels: ContactChannelItem[];
   };
+  maintenanceMode?: MaintenanceModeConfig;
   pageOverrides?: Record<string, PageOverrideConfig>;
   customBlocks?: CustomPageBlock[];
 }

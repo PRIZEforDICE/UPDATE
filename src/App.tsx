@@ -20,9 +20,14 @@ import { DiceBackgroundDecor } from './components/DiceBackgroundDecor';
 import type { DiceSubPage } from './components/DicePages';
 import { FloatingHeader } from './components/FloatingHeader';
 import { HeroBanner } from './components/HeroBanner';
+import {
+  AdminMaintenancePreviewBar,
+  MaintenanceScreen,
+} from './components/MaintenanceScreen';
 import { OfflineIndicator, PWAInstallGuideModal } from './components/PWAInstallControls';
 import { TodayUpdateSection } from './components/TodayUpdateSection';
 import { ProtectedAdminRoute } from './components/admin/ProtectedAdminRoute';
+import { useAdminAuth } from './context/AdminAuthContext';
 import { PWAInstallProvider } from './context/PWAInstallContext';
 import { getRouteSeoMeta } from './utils/seoMeta';
 
@@ -305,12 +310,21 @@ class RouteErrorBoundary extends Component<
 
 function AppContent() {
   const { lang } = useLanguage();
+  const { status: adminStatus, adminUser } = useAdminAuth();
   const [pathname, setPathname] = useState<string>(() =>
     normalizePath(window.location.pathname)
   );
   const [isDark, setIsDark] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [cmsVersion, setCmsVersion] = useState(0);
+  const [adminPreviewPref, setAdminPreviewPref] = useState<'preview' | 'maintenance' | null>(() => {
+    try {
+      const stored = window.sessionStorage.getItem('pfd_admin_preview_pref');
+      return stored === 'preview' || stored === 'maintenance' ? stored : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [selectedArticle, setSelectedArticle] = useState<NewsItem | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<ScheduleEvent | null>(null);
@@ -700,6 +714,25 @@ function AppContent() {
   const handleNavigateAdmin = useCallback(() => navigateTo('/admin'), [navigateTo]);
   const handleNavigateAdminLogin = useCallback(() => navigateTo('/admin/login'), [navigateTo]);
 
+  const updateAdminPreviewPref = useCallback((pref: 'preview' | 'maintenance') => {
+    setAdminPreviewPref(pref);
+    try {
+      window.sessionStorage.setItem('pfd_admin_preview_pref', pref);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, []);
+
+  const isMaintenanceEnabled = Boolean(siteSettings.maintenanceMode?.enabled);
+  const isAdminAuthenticated =
+    adminStatus === 'authenticated' &&
+    adminUser !== null &&
+    (adminUser.role === 'Admin' || adminUser.role === 'Super Admin');
+  const isAdminPreviewActive = isAdminAuthenticated && adminPreviewPref !== 'maintenance';
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+  const shouldShowMaintenanceScreen =
+    !isAdminRoute && isMaintenanceEnabled && !isAdminPreviewActive;
+
   useEffect(() => {
     const handleShortcut = (e: KeyboardEvent) => {
       if (pathname.startsWith('/admin')) return;
@@ -1044,6 +1077,15 @@ function AppContent() {
             />
           </Suspense>
         </ProtectedAdminRoute>
+      ) : shouldShowMaintenanceScreen ? (
+        <MaintenanceScreen
+          settings={siteSettings}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onEnterAdminPreview={() => updateAdminPreviewPref('preview')}
+          onNavigateAdmin={handleNavigateAdmin}
+          onNavigateAdminLogin={handleNavigateAdminLogin}
+        />
       ) : pathname === '/documentary' ? (
         <Suspense fallback={<div className="min-h-screen bg-[#0D0B12]" />}>
           <AncientTomeDocumentary standalone />
@@ -1149,6 +1191,13 @@ function AppContent() {
             <MemberPortalModal onNavigate={(path) => navigateTo(path)} />
           </Suspense>
         </div>
+      )}
+
+      {!isAdminRoute && isMaintenanceEnabled && isAdminPreviewActive && (
+        <AdminMaintenancePreviewBar
+          onShowMaintenanceScreen={() => updateAdminPreviewPref('maintenance')}
+          onNavigateAdmin={handleNavigateAdmin}
+        />
       )}
 
       <OfflineIndicator />

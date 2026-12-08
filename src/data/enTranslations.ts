@@ -131,6 +131,33 @@ export function localizeSiteSettings(settings: SiteSettings, lang: Language): Si
       }
     : undefined;
 
+  const nextMaintenance = settings.maintenanceMode
+    ? {
+        ...settings.maintenanceMode,
+        title:
+          lookupCmsCustomTranslation(settings.maintenanceMode.title, lang) ??
+          (lang === 'en' &&
+          settings.maintenanceMode.title.trim() ===
+            defaultSiteSettings.maintenanceMode!.title.trim()
+            ? 'The website is temporarily under maintenance'
+            : settings.maintenanceMode.title),
+        message:
+          lookupCmsCustomTranslation(settings.maintenanceMode.message, lang) ??
+          (lang === 'en' &&
+          settings.maintenanceMode.message.trim() ===
+            defaultSiteSettings.maintenanceMode!.message.trim()
+            ? "Hi P'PRIZE! Nong Web-PRIZE is tidying up the site and updating fresh content so you can browse news, schedules, and share photos smoothly. Be right back soon!"
+            : settings.maintenanceMode.message),
+        completionTimeText:
+          lookupCmsCustomTranslation(settings.maintenanceMode.completionTimeText, lang) ??
+          (lang === 'en' &&
+          settings.maintenanceMode.completionTimeText.trim() ===
+            defaultSiteSettings.maintenanceMode!.completionTimeText.trim()
+            ? 'Expected completion at 20:00 (Thailand Time, UTC+7)'
+            : settings.maintenanceMode.completionTimeText),
+      }
+    : undefined;
+
   return {
     ...settings,
     tagline: customTagline ?? settings.tagline,
@@ -141,6 +168,7 @@ export function localizeSiteSettings(settings: SiteSettings, lang: Language): Si
         : settings.description),
     aboutWebsite: nextAbout,
     contactPage: nextContact,
+    maintenanceMode: nextMaintenance,
   };
 }
 
