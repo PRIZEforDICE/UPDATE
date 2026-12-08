@@ -109,10 +109,137 @@ interface EntryWaveEffect {
   rays: { angle: number; dist0: number; speed: number; size: number; color: string }[];
 }
 
-const STANDARD_ORBIT_RADII = [210, 295, 385, 465, 545, 630, 715];
+const BASE_RING_RADIUS = 215;
+const RING_RADIUS_STEP = 78;
+const MIN_DISPLAY_RINGS = 6;
+const CCW_CAMERA_DRIFT_SPEED = 0.000046; // serene continuous counter-clockwise rotation (rad/ms)
+
+function getRingCapacity(ringIdx: number): number {
+  return Math.max(3, Math.floor(3 + ringIdx * 1.6));
+}
+
+function getRingRadius(ringIdx: number): number {
+  return BASE_RING_RADIUS + ringIdx * RING_RADIUS_STEP;
+}
+
+function getRingOrbitSpeed(ringIdx: number): number {
+  const r = getRingRadius(ringIdx);
+  return 0.000056 * Math.pow(BASE_RING_RADIUS / r, 0.45);
+}
+
+function pickSpreadSlotOrder(capacity: number): number[] {
+  const order: number[] = [];
+  const used = new Set<number>();
+  if (capacity <= 0) return [0];
+  order.push(0);
+  used.add(0);
+
+  while (order.length < capacity) {
+    let bestSlot = 0;
+    let bestDist = -1;
+    for (let s = 0; s < capacity; s++) {
+      if (used.has(s)) continue;
+      let minDist = capacity;
+      for (const u of used) {
+        const raw = Math.abs(s - u);
+        const circ = Math.min(raw, capacity - raw);
+        if (circ < minDist) minDist = circ;
+      }
+      if (minDist > bestDist) {
+        bestDist = minDist;
+        bestSlot = s;
+      }
+    }
+    order.push(bestSlot);
+    used.add(bestSlot);
+  }
+  return order;
+}
+
+interface StarOrbitSlot {
+  ringIdx: number;
+  orbitRadius: number;
+  baseAngle: number;
+  orbitSpeed: number;
+}
+
+interface GalaxyOrbitLayout {
+  placements: Map<string, StarOrbitSlot>;
+  ringCount: number;
+  maxRadius: number;
+}
+
+function buildGalaxyOrbitLayout(stars: GalaxyMessageStar[]): GalaxyOrbitLayout {
+  // Sort oldest-first so existing stars keep their assigned ring & slot when new stars arrive
+  const ordered = [...stars].sort((a, b) => {
+    const cmp = a.createdAt.localeCompare(b.createdAt);
+    return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
+  });
+
+  const placements = new Map<string, StarOrbitSlot>();
+  const ringCounts: number[] = Array(MIN_DISPLAY_RINGS).fill(0);
+  const ringSlotOrders = new Map<number, number[]>();
+  const getOrder = (r: number) => {
+    let cached = ringSlotOrders.get(r);
+    if (!cached) {
+      cached = pickSpreadSlotOrder(getRingCapacity(r));
+      ringSlotOrders.set(r, cached);
+    }
+    return cached;
+  };
+
+  let maxAssignedRing = MIN_DISPLAY_RINGS - 1;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const totalCap = ringCounts.reduce((acc, _c, rIdx) => acc + getRingCapacity(rIdx), 0);
+    if (i >= Math.floor(totalCap * 0.65)) {
+      ringCounts.push(0);
+    }
+
+    let chosenRing = 0;
+    let lowestFillRatio = Infinity;
+    for (let r = 0; r < ringCounts.length; r++) {
+      const cap = getRingCapacity(r);
+      if (ringCounts[r] >= cap) continue;
+      const ratio = ringCounts[r] / cap;
+      if (ratio < lowestFillRatio - 1e-6) {
+        lowestFillRatio = ratio;
+        chosenRing = r;
+      }
+    }
+
+    if (lowestFillRatio === Infinity) {
+      ringCounts.push(0);
+      chosenRing = ringCounts.length - 1;
+    }
+
+    const cap = getRingCapacity(chosenRing);
+    const slotOrder = getOrder(chosenRing);
+    const slotWithinRing = slotOrder[ringCounts[chosenRing]] ?? 0;
+    ringCounts[chosenRing] += 1;
+    if (chosenRing > maxAssignedRing) maxAssignedRing = chosenRing;
+
+    const phaseOffset = (chosenRing * 2.399963) % (Math.PI * 2);
+    const baseAngle = (phaseOffset + (slotWithinRing / cap) * Math.PI * 2) % (Math.PI * 2);
+    placements.set(ordered[i].id, {
+      ringIdx: chosenRing,
+      orbitRadius: getRingRadius(chosenRing),
+      baseAngle,
+      orbitSpeed: getRingOrbitSpeed(chosenRing),
+    });
+  }
+
+  const ringCount = Math.max(MIN_DISPLAY_RINGS, maxAssignedRing + 1);
+  return {
+    placements,
+    ringCount,
+    maxRadius: getRingRadius(ringCount - 1),
+  };
+}
 
 function clampPitch(p: number): number {
-  return Math.max(-1.12, Math.min(1.12, p));
+  // Keep camera comfortably above the orbital plane so horizon never flips upside-down
+  return Math.max(-0.82, Math.min(-0.14, p));
 }
 
 function shortestAngleDiff(current: number, target: number): number {
@@ -132,18 +259,19 @@ function hashString(input: string): number {
 }
 
 /**
- * Computes each Fan Dice Star's position strictly on its own concentric circular orbit
- * around the central galactic core `(0, 0, 0)` with only a tiny gentle vertical float.
+ * Computes each Fan Dice Star's position strictly on its assigned concentric circular orbit
+ * around the central galactic core `(0, 0, 0)` with subtle serene float.
  */
 function computeStarOrbitPos(
-  star: GalaxyMessageStar,
+  starId: string,
+  orbitRadius: number,
   angle: number,
   nowMs: number,
   reduced: boolean
 ): Vec3 {
-  const h = hashString(star.id);
-  const r = Math.max(185, star.orbitRadius);
-  const bob = reduced ? 0 : Math.sin(nowMs * 0.0014 + (h % 20)) * 4.5;
+  const h = hashString(starId);
+  const r = Math.max(185, orbitRadius);
+  const bob = reduced ? 0 : Math.sin(nowMs * 0.001 + (h % 20)) * 1.4;
   return {
     x: Math.cos(angle) * r,
     y: bob,
@@ -427,7 +555,7 @@ export function GalaxyCanvas({
   // carries you smoothly to any clicked star and brings you back to center when closed.
   const camRef = useRef({
     yaw: -Math.PI / 6,
-    pitch: -0.36,
+    pitch: -0.34,
     targetYaw: null as number | null,
     targetPitch: null as number | null,
     velYaw: 0,
@@ -437,12 +565,15 @@ export function GalaxyCanvas({
     lookAt: { x: 0, y: 0, z: 0 } as Vec3,
   });
 
+  const orbitLayoutRef = useRef<GalaxyOrbitLayout>(buildGalaxyOrbitLayout(stars));
+  orbitLayoutRef.current = buildGalaxyOrbitLayout(stars);
+
   const worldRef = useRef<{
     fixedStars: FixedStar2D[];
     fixedConstellations: FixedConstellation2D[];
     backdropCanvas: HTMLCanvasElement | null;
     coreOrbs: CoreOrb3D[];
-    starAngles: Map<string, number>;
+    ringPhases: Map<number, number>;
     screenPositions: {
       star: GalaxyMessageStar;
       sx: number;
@@ -512,7 +643,7 @@ export function GalaxyCanvas({
       },
     ];
 
-    // 3. 10 delicate moons circling the central core on two concentric inner rings
+    // 3. 10 delicate moons circling the central core counter-clockwise on two inner rings
     const orbColors = [
       '#FDE68A',
       '#DDD6FE',
@@ -530,9 +661,9 @@ export function GalaxyCanvas({
       coreOrbs.push({
         radius: i % 2 === 0 ? 84 : 118,
         angle: (i / 10) * Math.PI * 2,
-        speed: i % 2 === 0 ? 0.00022 : -0.00016,
-        yOffset: i % 2 === 0 ? 6 : -6,
-        size: 3.4 + (i % 3) * 0.7,
+        speed: i % 2 === 0 ? 0.00008 : 0.000058,
+        yOffset: i % 2 === 0 ? 4 : -4,
+        size: 3.1 + (i % 3) * 0.6,
         color: orbColors[i],
       });
     }
@@ -542,7 +673,7 @@ export function GalaxyCanvas({
       fixedConstellations,
       backdropCanvas: null,
       coreOrbs,
-      starAngles: new Map<string, number>(),
+      ringPhases: new Map<number, number>(),
       screenPositions: [],
     };
   }
@@ -553,9 +684,9 @@ export function GalaxyCanvas({
     for (let i = 0; i < 28; i++) {
       particles.push({
         angle: (i / 28) * Math.PI * 2 + (i % 3) * 0.1,
-        speed: 44 + (i % 5) * 26,
-        size: 1.8 + (i % 3) * 1.25,
-        curve: (i % 2 === 0 ? 1 : -1) * 0.36,
+        speed: 40 + (i % 5) * 20,
+        size: 1.6 + (i % 3) * 1.1,
+        curve: (i % 2 === 0 ? 1 : -1) * 0.28,
         kind: i % 2 === 0 ? 'star4' : 'dot',
         color: burstColors[i % burstColors.length],
       });
@@ -568,64 +699,68 @@ export function GalaxyCanvas({
     };
   }, []);
 
-  useEffect(() => {
-    const w = worldRef.current;
-    if (!w) return;
-    for (const st of stars) {
-      if (!w.starAngles.has(st.id)) {
-        w.starAngles.set(st.id, st.orbitAngle);
-      }
-    }
-  }, [stars]);
-
-  // Smooth entry sweep on "เริ่มออกเดินทาง" / "Begin Journey" to default 330° top-down view
+  // Smooth entry sweep on "เริ่มออกเดินทาง" / "Begin Journey" to gentle elevated view
   useEffect(() => {
     if (entrySeqNonce === 0) return;
     const cam = camRef.current;
+    const fitZoom = Math.min(0.56, Math.max(0.32, 340 / orbitLayoutRef.current.maxRadius));
     if (reducedMotionRef.current) {
       cam.yaw = -Math.PI / 6;
-      cam.pitch = -0.36;
-      cam.zoom = 0.58;
-      cam.targetZoom = 0.58;
+      cam.pitch = -0.34;
+      cam.zoom = fitZoom;
+      cam.targetZoom = fitZoom;
       return;
     }
 
     cam.targetYaw = -Math.PI / 6;
-    cam.targetPitch = -0.36;
-    cam.targetZoom = 0.58;
+    cam.targetPitch = -0.34;
+    cam.targetZoom = fitZoom;
 
     const palette = ['#FFFFFF', '#EDE9FE', '#FBCFE8', '#FDE68A', '#C4B5FD'];
     entryWaveRef.current = {
       startedAt: performance.now(),
-      duration: 1650,
-      rays: Array.from({ length: 26 }).map((_, idx) => ({
-        angle: (idx / 26) * Math.PI * 2 + (idx % 3) * 0.12,
+      duration: 1500,
+      rays: Array.from({ length: 24 }).map((_, idx) => ({
+        angle: (idx / 24) * Math.PI * 2 + (idx % 3) * 0.12,
         dist0: 45 + (idx % 5) * 35,
-        speed: 0.22 + (idx % 4) * 0.08,
-        size: 2.2 + (idx % 3) * 1.3,
+        speed: 0.19 + (idx % 4) * 0.06,
+        size: 2.0 + (idx % 3) * 1.1,
         color: palette[idx % palette.length],
       })),
     };
   }, [entrySeqNonce]);
 
-  // Adjust zoom gently when opening or closing a Dice Star
+  // Adjust zoom gently when opening or closing a Dice Star (calm zoom avoids motion sickness)
   useEffect(() => {
     if (activeStarId) {
-      camRef.current.targetZoom = Math.max(camRef.current.targetZoom, 0.98);
+      camRef.current.targetZoom = Math.max(camRef.current.targetZoom, 0.72);
     } else if (entrySeqNonce > 0 && !activeLaunchRef.current) {
-      camRef.current.targetZoom = 0.58;
+      const fitZoom = Math.min(0.56, Math.max(0.32, 340 / orbitLayoutRef.current.maxRadius));
+      camRef.current.targetZoom = fitZoom;
     }
   }, [activeStarId, entrySeqNonce]);
 
-  // Helical rocket-to-orbit flight when user launches a new star
+  // Smooth comet-to-orbit flight when user launches a new star
   useEffect(() => {
     if (!launchRequest || !worldRef.current) return;
     const { star } = launchRequest;
     const w = worldRef.current;
-    w.starAngles.set(star.id, star.orbitAngle);
-    const destWorld = computeStarOrbitPos(
+    const nextLayout = buildGalaxyOrbitLayout([
+      ...starsRef.current.filter((s) => s.id !== star.id),
       star,
-      star.orbitAngle,
+    ]);
+    orbitLayoutRef.current = nextLayout;
+    const slot = nextLayout.placements.get(star.id) ?? {
+      ringIdx: 0,
+      orbitRadius: BASE_RING_RADIUS,
+      baseAngle: star.orbitAngle,
+      orbitSpeed: getRingOrbitSpeed(0),
+    };
+    const ringPhase = w.ringPhases.get(slot.ringIdx) ?? 0;
+    const destWorld = computeStarOrbitPos(
+      star.id,
+      slot.orbitRadius,
+      slot.baseAngle + ringPhase,
       performance.now(),
       reducedMotionRef.current
     );
@@ -639,26 +774,26 @@ export function GalaxyCanvas({
     const sinY = Math.sin(cam.yaw);
     const cosY = Math.cos(cam.yaw);
     const startWorld: Vec3 = {
-      x: sinY * 135 + cosY * 15,
-      y: -175,
-      z: cosY * 135 - sinY * 15,
+      x: sinY * 125 + cosY * 12,
+      y: -145,
+      z: cosY * 125 - sinY * 12,
     };
     const ctrl1: Vec3 = {
-      x: startWorld.x + cosY * 110,
-      y: startWorld.y + 210,
-      z: startWorld.z - sinY * 110,
+      x: startWorld.x + cosY * 85,
+      y: startWorld.y + 170,
+      z: startWorld.z - sinY * 85,
     };
     const ctrl2: Vec3 = {
-      x: destWorld.x - cosY * 70,
-      y: destWorld.y + 135,
-      z: destWorld.z + sinY * 70,
+      x: destWorld.x - cosY * 55,
+      y: destWorld.y + 105,
+      z: destWorld.z + sinY * 55,
     };
 
-    cam.targetZoom = 0.62;
+    cam.targetZoom = Math.min(0.56, Math.max(0.32, 340 / nextLayout.maxRadius));
     activeLaunchRef.current = {
       star,
       startedAt: performance.now(),
-      duration: 2350,
+      duration: 2150,
       startPos: startWorld,
       ctrl1,
       ctrl2,
@@ -669,21 +804,23 @@ export function GalaxyCanvas({
 
   useEffect(() => {
     if (resetViewNonce === 0) return;
+    const fitZoom = Math.min(0.56, Math.max(0.32, 340 / orbitLayoutRef.current.maxRadius));
     camRef.current.targetYaw = -Math.PI / 6;
-    camRef.current.targetPitch = -0.36;
-    camRef.current.targetZoom = 0.58;
+    camRef.current.targetPitch = -0.34;
+    camRef.current.targetZoom = fitZoom;
     camRef.current.velYaw = 0;
     camRef.current.velPitch = 0;
     if (reducedMotionRef.current) {
       camRef.current.yaw = -Math.PI / 6;
-      camRef.current.pitch = -0.36;
-      camRef.current.zoom = 0.58;
+      camRef.current.pitch = -0.34;
+      camRef.current.zoom = fitZoom;
     }
   }, [resetViewNonce]);
 
   useEffect(() => {
     if (zoomTarget === null) return;
-    camRef.current.targetZoom = Math.max(0.34, Math.min(2.0, zoomTarget));
+    const minZoom = Math.min(0.32, Math.max(0.15, 240 / orbitLayoutRef.current.maxRadius));
+    camRef.current.targetZoom = Math.max(minZoom, Math.min(1.65, zoomTarget));
     if (reducedMotionRef.current) {
       camRef.current.zoom = camRef.current.targetZoom;
     }
@@ -779,19 +916,22 @@ export function GalaxyCanvas({
       const width = canvas.width / dpr;
       const height = canvas.height / dpr;
       const isReduced = reducedMotionRef.current;
+      const dtSec = dt / 1000;
+      const layout = orbitLayoutRef.current;
 
-      // Advance every Dice Star continuously along its own concentric orbit
-      for (const star of starsRef.current) {
-        let angle = world.starAngles.get(star.id) ?? star.orbitAngle;
+      // Advance each concentric ring smoothly counter-clockwise in unison (no star overlap!)
+      for (let rIdx = 0; rIdx < layout.ringCount; rIdx++) {
+        const curPhase = world.ringPhases.get(rIdx) ?? 0;
         if (!isReduced) {
-          angle += star.orbitSpeed * dt * 0.82;
-          world.starAngles.set(star.id, angle);
+          world.ringPhases.set(rIdx, (curPhase + getRingOrbitSpeed(rIdx) * dt) % (Math.PI * 2));
+        } else if (!world.ringPhases.has(rIdx)) {
+          world.ringPhases.set(rIdx, 0);
         }
       }
 
       const cam = camRef.current;
 
-      // Evaluate helical comet launch flight
+      // Evaluate gentle comet launch flight
       let launchDrawState: {
         star: GalaxyMessageStar;
         pos: Vec3;
@@ -807,8 +947,12 @@ export function GalaxyCanvas({
         const rawT = Math.min(1, elapsed / fl.duration);
         const t =
           rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-        const angle = world.starAngles.get(fl.star.id) ?? fl.star.orbitAngle;
-        const destPos = computeStarOrbitPos(fl.star, angle, now, isReduced);
+        const slot = layout.placements.get(fl.star.id);
+        const slotRadius = slot?.orbitRadius ?? fl.star.orbitRadius;
+        const slotAngle = slot
+          ? slot.baseAngle + (world.ringPhases.get(slot.ringIdx) ?? 0)
+          : fl.star.orbitAngle;
+        const destPos = computeStarOrbitPos(fl.star.id, slotRadius, slotAngle, now, isReduced);
 
         const omt = 1 - t;
         const bx =
@@ -827,30 +971,30 @@ export function GalaxyCanvas({
           3 * omt * t * t * fl.ctrl2.z +
           t * t * t * destPos.z;
 
-        const swirlEnv = Math.sin(rawT * Math.PI) * 28;
-        const swirlAng = rawT * Math.PI * 5;
+        const swirlEnv = Math.sin(rawT * Math.PI) * 12;
+        const swirlAng = rawT * Math.PI * 2.5;
         const currentPos: Vec3 = {
           x: bx + Math.cos(swirlAng) * swirlEnv,
-          y: by + Math.sin(swirlAng) * swirlEnv * 0.55,
+          y: by + Math.sin(swirlAng) * swirlEnv * 0.45,
           z: bz + Math.sin(swirlAng) * swirlEnv,
         };
 
         fl.trail.push({ pos: currentPos, bornAt: now });
         fl.trail = fl.trail.filter((pt) => now - pt.bornAt < 1050);
 
-        if (fl.sparks.length < 48) {
+        if (fl.sparks.length < 40) {
           const sparkPalette = ['#FFFFFF', '#EDE9FE', '#FBCFE8', '#FDE68A'];
           const idx = fl.sparks.length;
           fl.sparks.push({
             pos: { ...currentPos },
             vel: {
-              x: (Math.random() - 0.5) * 0.08,
-              y: (Math.random() - 0.5) * 0.08,
-              z: (Math.random() - 0.5) * 0.08,
+              x: (Math.random() - 0.5) * 0.05,
+              y: (Math.random() - 0.5) * 0.05,
+              z: (Math.random() - 0.5) * 0.05,
             },
             bornAt: now,
-            life: 950,
-            size: 2.2 + (idx % 3) * 1.1,
+            life: 900,
+            size: 2.0 + (idx % 3) * 0.9,
             color: sparkPalette[idx % sparkPalette.length],
           });
         }
@@ -864,7 +1008,7 @@ export function GalaxyCanvas({
         if (rawT >= 1) {
           activeLaunchRef.current = null;
           triggerStarBurst(fl.star);
-          cam.targetZoom = 0.58;
+          cam.targetZoom = Math.min(0.56, Math.max(0.32, 340 / layout.maxRadius));
         } else {
           launchDrawState = {
             star: fl.star,
@@ -877,30 +1021,37 @@ export function GalaxyCanvas({
         }
       }
 
-      // Compute lookAt point:
-      // - Clicking/viewing a star carries the camera cleanly to that star along its orbit.
-      // - Closing/defaulting returns smoothly back to `(0, 0, 0)` orbital center.
+      // Compute smooth, grounded lookAt point
       let desiredLookAt: Vec3 = { x: 0, y: 0, z: 0 };
       if (activeStarIdRef.current) {
         const star = starsRef.current.find((s) => s.id === activeStarIdRef.current);
         if (star) {
-          const angle = world.starAngles.get(star.id) ?? star.orbitAngle;
-          desiredLookAt = computeStarOrbitPos(star, angle, now, isReduced);
+          const slot = layout.placements.get(star.id);
+          const angle = slot
+            ? slot.baseAngle + (world.ringPhases.get(slot.ringIdx) ?? 0)
+            : star.orbitAngle;
+          desiredLookAt = computeStarOrbitPos(
+            star.id,
+            slot?.orbitRadius ?? star.orbitRadius,
+            angle,
+            now,
+            isReduced
+          );
         }
       } else if (launchDrawState) {
         desiredLookAt = {
-          x: launchDrawState.pos.x * 0.65,
-          y: launchDrawState.pos.y * 0.65,
-          z: launchDrawState.pos.z * 0.65,
+          x: launchDrawState.pos.x * 0.35,
+          y: launchDrawState.pos.y * 0.35,
+          z: launchDrawState.pos.z * 0.35,
         };
       }
 
-      const lookEase = isReduced ? 1 : 0.072;
+      const lookEase = isReduced ? 1 : 1 - Math.exp(-4.2 * dtSec);
       cam.lookAt.x += (desiredLookAt.x - cam.lookAt.x) * lookEase;
       cam.lookAt.y += (desiredLookAt.y - cam.lookAt.y) * lookEase;
       cam.lookAt.z += (desiredLookAt.z - cam.lookAt.z) * lookEase;
 
-      // Smooth manual 360° camera rotation (no dizzying auto-spin)
+      // Smooth damped camera orientation + serene continuous counter-clockwise drift
       if (
         cam.targetYaw !== null &&
         cam.targetPitch !== null &&
@@ -908,25 +1059,31 @@ export function GalaxyCanvas({
       ) {
         const dy = shortestAngleDiff(cam.yaw, cam.targetYaw);
         const dp = cam.targetPitch - cam.pitch;
-        const ease = isReduced ? 1 : 0.065;
+        const ease = isReduced ? 1 : 1 - Math.exp(-4.6 * dtSec);
         cam.yaw += dy * ease;
         cam.pitch = clampPitch(cam.pitch + dp * ease);
-        if (Math.abs(dy) < 0.001 && Math.abs(dp) < 0.001) {
+        if (Math.abs(dy) < 0.0015 && Math.abs(dp) < 0.0015) {
           cam.yaw = cam.targetYaw;
           cam.pitch = cam.targetPitch;
           cam.targetYaw = null;
           cam.targetPitch = null;
         }
       } else if (!pointerStateRef.current.dragging) {
-        if (Math.abs(cam.velYaw) > 0.00005 || Math.abs(cam.velPitch) > 0.00005) {
+        if (Math.abs(cam.velYaw) > 0.00004 || Math.abs(cam.velPitch) > 0.00004) {
           cam.yaw += cam.velYaw;
           cam.pitch = clampPitch(cam.pitch + cam.velPitch);
-          cam.velYaw *= 0.84;
-          cam.velPitch *= 0.84;
+          const dragDecay = Math.exp(-9.5 * dtSec);
+          cam.velYaw *= dragDecay;
+          cam.velPitch *= dragDecay;
+        }
+        if (!isReduced) {
+          // Gentle continuous counter-clockwise camera drift
+          cam.yaw += CCW_CAMERA_DRIFT_SPEED * dt;
         }
       }
 
-      cam.zoom += (cam.targetZoom - cam.zoom) * (isReduced ? 0.5 : 0.075);
+      const zoomEase = isReduced ? 0.5 : 1 - Math.exp(-4.8 * dtSec);
+      cam.zoom += (cam.targetZoom - cam.zoom) * zoomEase;
 
       frameTick += 1;
       if (frameTick % 14 === 0) {
@@ -1112,13 +1269,14 @@ export function GalaxyCanvas({
         }
       };
 
-      // Draw clean concentric rings for standard bands plus every star's exact orbital radius
+      // Draw dynamically expanding concentric orbital rings (6 base rings + more as messages grow)
       const ringMap = new Map<number, boolean>();
-      for (const r of STANDARD_ORBIT_RADII) {
-        ringMap.set(r, false);
+      for (let rIdx = 0; rIdx < layout.ringCount; rIdx++) {
+        ringMap.set(getRingRadius(rIdx), false);
       }
       for (const st of starsRef.current) {
-        const r = Math.round(Math.max(185, st.orbitRadius));
+        const slot = layout.placements.get(st.id);
+        const r = Math.round(slot ? slot.orbitRadius : Math.max(185, st.orbitRadius));
         const isFocused =
           st.id === activeStarIdRef.current ||
           st.id === hoveredIdRef.current ||
@@ -1212,8 +1370,12 @@ export function GalaxyCanvas({
 
       for (const star of starsRef.current) {
         if (launchDrawState && launchDrawState.star.id === star.id) continue;
-        const angle = world.starAngles.get(star.id) ?? star.orbitAngle;
-        const pos = computeStarOrbitPos(star, angle, now, isReduced);
+        const slot = layout.placements.get(star.id);
+        const radius = slot ? slot.orbitRadius : star.orbitRadius;
+        const angle = slot
+          ? slot.baseAngle + (world.ringPhases.get(slot.ringIdx) ?? 0)
+          : star.orbitAngle;
+        const pos = computeStarOrbitPos(star.id, radius, angle, now, isReduced);
         const p = project(pos);
         if (!p || p.sx < -80 || p.sx > width + 80 || p.sy < -80 || p.sy > height + 80) continue;
         renderList.push({
@@ -1294,16 +1456,18 @@ export function GalaxyCanvas({
         const isHighlighted =
           highlightedRef.current === star.id || isHovered || isViewing || isOpeningBurst;
 
-        const sizeSeed = (hashString(star.id) % 5) * 0.16;
-        const effectiveScale =
-          star.starSize >= 0.94 && star.starSize <= 1.32
-            ? 0.7 + sizeSeed + (star.starSize - 1.0) * 0.55
-            : Math.pow(Math.max(0.62, star.starSize), 1.15);
-        const baseSize = 17.5 * effectiveScale * Math.max(0.66, Math.min(1.72, scale * 1.44));
-        const depthAlpha = Math.min(0.98, Math.max(0.42, 840 / cz));
+        const sizeSeed = (hashString(star.id) % 5) * 0.06;
+        const clampedStarSize = Math.max(0.75, Math.min(1.25, star.starSize || 1));
+        const effectiveScale = Math.max(
+          0.78,
+          Math.min(1.12, 0.8 + sizeSeed + (clampedStarSize - 1.0) * 0.22)
+        );
+        const perspFactor = Math.max(0.62, Math.min(1.18, scale * 1.08));
+        const baseSize = Math.min(18.5, Math.max(8.5, 11.8 * effectiveScale * perspFactor));
+        const depthAlpha = Math.min(0.98, Math.max(0.45, 840 / cz));
         const pulse = isReduced
           ? 0.92
-          : 0.84 + 0.14 * Math.sin(now * 0.002 + star.orbitAngle * 3);
+          : 0.88 + 0.1 * Math.sin(now * 0.0016 + star.orbitAngle * 3);
 
         let burstBoost = 1;
         if (burstRef.current && burstRef.current.starId === star.id) {
@@ -1410,7 +1574,7 @@ export function GalaxyCanvas({
           star,
           sx,
           sy,
-          hitRadius: Math.max(24, baseSize * 1.48),
+          hitRadius: Math.max(20, baseSize * 1.42),
           cz,
         });
       }
@@ -1480,14 +1644,16 @@ export function GalaxyCanvas({
 
         const pHead = project(pos);
         if (pHead) {
-          const flightSize =
-            21 * star.starSize * Math.max(0.82, Math.min(1.88, pHead.scale * 1.45));
+          const flightSize = Math.min(
+            19.5,
+            Math.max(10.5, 13.0 * Math.max(0.76, Math.min(1.18, pHead.scale * 1.08)))
+          );
           drawGlowingDice(
             ctx,
             pHead.sx,
             pHead.sy,
             flightSize,
-            progress * Math.PI * 2.4,
+            progress * Math.PI * 1.6,
             star.diceFace,
             TONE_PALETTE[star.colorTone] || TONE_PALETTE.starlight,
             1,
@@ -1500,7 +1666,7 @@ export function GalaxyCanvas({
             star,
             sx: pHead.sx,
             sy: pHead.sy,
-            hitRadius: Math.max(24, flightSize * 1.4),
+            hitRadius: Math.max(22, flightSize * 1.4),
             cz: pHead.cz,
           });
         }
@@ -1596,14 +1762,14 @@ export function GalaxyCanvas({
       ps.lastX = e.clientX;
       ps.lastY = e.clientY;
 
-      const sensitivity = 0.0036;
+      const sensitivity = 0.0028;
       const yawDelta = -dx * sensitivity;
-      const pitchDelta = dy * sensitivity * 0.85;
+      const pitchDelta = dy * sensitivity * 0.72;
 
       camRef.current.yaw += yawDelta;
       camRef.current.pitch = clampPitch(camRef.current.pitch + pitchDelta);
-      camRef.current.velYaw = yawDelta * 0.45;
-      camRef.current.velPitch = pitchDelta * 0.45;
+      camRef.current.velYaw = Math.max(-0.025, Math.min(0.025, yawDelta * 0.25));
+      camRef.current.velPitch = Math.max(-0.018, Math.min(0.018, pitchDelta * 0.25));
       return;
     }
 
@@ -1653,10 +1819,11 @@ export function GalaxyCanvas({
       const t1 = e.touches[1];
       const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
       if (pinchDistRef.current !== null) {
-        const delta = (dist - pinchDistRef.current) * 0.004;
+        const minZoom = Math.min(0.32, Math.max(0.15, 240 / orbitLayoutRef.current.maxRadius));
+        const delta = (dist - pinchDistRef.current) * 0.0032;
         camRef.current.targetZoom = Math.max(
-          0.34,
-          Math.min(2.0, camRef.current.targetZoom + delta)
+          minZoom,
+          Math.min(1.65, camRef.current.targetZoom + delta)
         );
       }
       pinchDistRef.current = dist;
@@ -1677,9 +1844,10 @@ export function GalaxyCanvas({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onWheel={(e) => {
+        const minZoom = Math.min(0.32, Math.max(0.15, 240 / orbitLayoutRef.current.maxRadius));
         camRef.current.targetZoom = Math.max(
-          0.34,
-          Math.min(2.0, camRef.current.targetZoom + (e.deltaY < 0 ? 0.09 : -0.09))
+          minZoom,
+          Math.min(1.65, camRef.current.targetZoom + (e.deltaY < 0 ? 0.07 : -0.07))
         );
       }}
       className="block w-full h-full touch-none select-none"

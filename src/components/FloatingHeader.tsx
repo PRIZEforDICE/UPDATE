@@ -598,32 +598,30 @@ export function FloatingHeader({
               className="hidden lg:block mt-2.5 rounded-2xl bg-white/98 dark:bg-[#15131E]/98 border border-[#E6E3EF] dark:border-[#282438] shadow-[0_22px_48px_-16px_rgba(34,33,42,0.12)] dark:shadow-[0_24px_48px_-16px_rgba(0,0,0,0.6)] px-8 py-7"
             >
               <div className="grid grid-cols-12 gap-6">
-                <div className="col-span-9 grid grid-cols-12 gap-5 pr-5 border-r border-[#EFEBF7] dark:border-[#242034]">
-                  {megaColumns.map((col, colIdx) => {
-                    const isWide = col.links.length > 6;
-                    return (
+                <div className="col-span-9 flex flex-col justify-between pr-6 border-r border-[#EFEBF7] dark:border-[#242034]">
+                  <div className="grid grid-cols-5 gap-4">
+                    {megaColumns.map((col, colIdx) => (
                       <motion.div
                         key={col.id}
                         initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.16, delay: colIdx * 0.02 }}
-                        className={`space-y-3 ${isWide ? 'col-span-4' : 'col-span-2'}`}
+                        className="space-y-2.5 min-w-0"
                       >
                         <div className="pb-1.5 border-b border-[#F2EFF9] dark:border-[#221E33]">
-                          <p className="text-[10px] uppercase tracking-[0.14em] text-[#8E89A3] dark:text-[#8E88A8] font-semibold">
+                          <p className="text-[10px] uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8] font-semibold truncate">
                             {col.englishHeading}
                           </p>
                           <button
                             type="button"
                             onClick={() => handleLinkClick(col.href)}
-                            className="text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] mt-0.5 cursor-pointer text-left transition-colors"
+                            className="text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] mt-0.5 cursor-pointer text-left transition-colors truncate block w-full"
                           >
                             {col.heading}
                           </button>
                         </div>
 
-                        {/* Calm, minimal unboxed links (2 sub-columns for wide lists) */}
-                        <div className={isWide ? 'grid grid-cols-2 gap-x-2 gap-y-0.5' : 'space-y-1'}>
+                        <div className="space-y-0.5">
                           {col.links
                             .filter((l) => l.isVisible)
                             .map((link) => {
@@ -635,7 +633,7 @@ export function FloatingHeader({
                                   target="_blank"
                                   rel="noreferrer"
                                   onClick={() => setIsMegaOpen(false)}
-                                  className="group w-full text-left px-2 py-1.5 -mx-1 rounded-lg text-[12px] font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors flex items-center justify-between gap-1 cursor-pointer min-w-0"
+                                  className="group w-full text-left px-2 py-1.5 -mx-2 rounded-lg text-[12.5px] font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors flex items-center justify-between gap-1 cursor-pointer min-w-0"
                                 >
                                   <span className="truncate">{link.label}</span>
                                   <ArrowUpRight className="w-3 h-3 text-[#6D4AFF] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
@@ -645,7 +643,7 @@ export function FloatingHeader({
                                   key={link.id}
                                   type="button"
                                   onClick={() => handleLinkClick(link.href)}
-                                  className="group w-full text-left px-2 py-1.5 -mx-1 rounded-lg text-[12px] font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors flex items-center justify-between gap-1 cursor-pointer min-w-0"
+                                  className="group w-full text-left px-2 py-1.5 -mx-2 rounded-lg text-[12.5px] font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors flex items-center justify-between gap-1 cursor-pointer min-w-0"
                                 >
                                   <span className="truncate">{link.label}</span>
                                   <ArrowUpRight className="w-3 h-3 text-[#6D4AFF] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
@@ -654,8 +652,38 @@ export function FloatingHeader({
                             })}
                         </div>
                       </motion.div>
-                    );
-                  })}
+                    ))}
+                  </div>
+
+                  {/* Clean Info & Support Utility Bar (Separated from main content columns) */}
+                  <div className="pt-4 mt-5 border-t border-[#F2EFF9] dark:border-[#221E33] flex items-center justify-between gap-4">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8]">
+                      {isEn ? 'Info & Support' : 'ข้อมูลเว็บไซต์และช่วยเหลือ'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLinkClick('/about')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors cursor-pointer"
+                      >
+                        {isEn ? 'About Website' : 'เกี่ยวกับเว็บ'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLinkClick('/contact')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors cursor-pointer"
+                      >
+                        {isEn ? 'Contact' : 'ติดต่อ'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLinkClick('/help')}
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium text-[#545066] dark:text-[#C5C0D8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] transition-colors cursor-pointer"
+                      >
+                        {isEn ? 'Help' : 'ช่วยเหลือ'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Right Spotlight */}
@@ -707,7 +735,7 @@ export function FloatingHeader({
           )}
         </AnimatePresence>
 
-        {/* Mobile Menu Drawer — Calm flat link list */}
+        {/* Mobile Menu Drawer — Categorized, clean & easy to scan */}
         <AnimatePresence>
           {isMobileOpen && (
             <motion.div
@@ -716,96 +744,75 @@ export function FloatingHeader({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:hidden mt-2 rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] shadow-xl p-3 max-h-[76vh] overflow-y-auto space-y-2.5"
+              className="lg:hidden mt-2 rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] shadow-xl p-3.5 max-h-[78vh] overflow-y-auto space-y-3"
             >
-              <div className="grid grid-cols-2 gap-1">
-                {menuItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleLinkClick(item.href)}
-                    className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer truncate"
+              <div className="space-y-3">
+                {megaColumns.map((col) => (
+                  <div
+                    key={col.id}
+                    className="space-y-1.5 pb-2.5 border-b border-[#F2EFF9] dark:border-[#221E33] last:border-b-0 last:pb-0"
                   >
-                    {item.label}
-                  </button>
+                    <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8]">
+                      {col.heading}
+                    </p>
+                    <div className="grid grid-cols-2 gap-1">
+                      {col.links
+                        .filter((l) => l.isVisible)
+                        .map((link) => {
+                          const isExternal = link.href.startsWith('http');
+                          const isGalaxy = link.href === '/little-galaxy';
+                          return (
+                            <button
+                              key={link.id}
+                              type="button"
+                              onClick={() => handleLinkClick(link.href)}
+                              className={`py-2 px-2.5 rounded-xl text-xs text-left transition-colors cursor-pointer flex items-center justify-between gap-1.5 min-w-0 ${
+                                isGalaxy
+                                  ? 'bg-[#F4F0FF] dark:bg-[#211A3D] hover:bg-[#EAE2FF] font-semibold text-[#4930A8] dark:text-[#D5C9FF]'
+                                  : 'hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF]'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5 truncate">
+                                {isGalaxy && <Dices className="w-3.5 h-3.5 text-[#6D4AFF] shrink-0" />}
+                                <span className="truncate">{link.label}</span>
+                              </span>
+                              {isExternal && <ArrowUpRight className="w-3.5 h-3.5 opacity-60 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
                 ))}
-                {!menuItems.some((m) => m.href === '/prize-guide') && (
-                  <button
-                    type="button"
-                    onClick={() => handleLinkClick('/prize-guide')}
-                    className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                  >
-                    {isEn ? "P'PRIZE Guide" : 'คู่มือพี่ไพรซ์'}
-                  </button>
-                )}
-                {!menuItems.some((m) => m.href === '/little-galaxy') && (
-                  <button
-                    type="button"
-                    onClick={() => handleLinkClick('/little-galaxy')}
-                    className="py-2 px-2.5 rounded-xl bg-[#F4F0FF] dark:bg-[#211A3D] hover:bg-[#EAE2FF] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] text-left transition-colors cursor-pointer inline-flex items-center gap-1.5 truncate"
-                  >
-                    <Dices className="w-3.5 h-3.5 text-[#6D4AFF] shrink-0" />
-                    <span className="truncate">Little Galaxy</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('https://dicetube.prizefordice.com')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer inline-flex items-center justify-between gap-1"
-                >
-                  <span>DICETUBE</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/fanbase')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                >
-                  {isEn ? 'Fanbase Info' : 'ข้อมูลแฟนเบส'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('https://documentary.prizefordice.com')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer inline-flex items-center justify-between gap-1"
-                >
-                  <span>{isEn ? 'DICE Documentary' : 'สารคดีน้องไดซ์'}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/roadmap')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                >
-                  ROADMAP
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/about')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                >
-                  {isEn ? 'About' : 'เกี่ยวกับ'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/contact')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#EFEAFF]/70 dark:hover:bg-[#2A214B]/70 text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                >
-                  {isEn ? 'Contact' : 'ติดต่อ'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/help')}
-                  className="py-2 px-2.5 rounded-xl hover:bg-[#EFEAFF]/70 dark:hover:bg-[#2A214B]/70 text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-left transition-colors cursor-pointer"
-                >
-                  {isEn ? 'Help' : 'ช่วยเหลือ'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLinkClick('/search')}
-                  className="py-2 px-2.5 rounded-xl bg-[#EFEAFF]/80 dark:bg-[#2A214B]/80 text-xs font-medium text-[#4930A8] dark:text-[#D5C9FF] text-left cursor-pointer"
-                >
-                  {isEn ? 'Search All' : 'ค้นหาข้อมูล'}
-                </button>
+
+                {/* Info & Support Section */}
+                <div className="space-y-1.5 pt-0.5">
+                  <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8]">
+                    {isEn ? 'Info & Support' : 'ข้อมูลเว็บไซต์'}
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleLinkClick('/about')}
+                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
+                    >
+                      {isEn ? 'About' : 'เกี่ยวกับ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLinkClick('/contact')}
+                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
+                    >
+                      {isEn ? 'Contact' : 'ติดต่อ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLinkClick('/help')}
+                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
+                    >
+                      {isEn ? 'Help' : 'ช่วยเหลือ'}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="pt-2 border-t border-[#E6E3EF] dark:border-[#282438] space-y-2.5">

@@ -1,34 +1,26 @@
-import { ArrowRight, Compass, Dices, MessageSquareHeart, Sparkles, Star } from 'lucide-react';
+import { ArrowRight, Dices, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { fetchGalaxyMessages } from '../services/galaxyApi';
-import type { GalaxyMessageStar } from '../types/galaxy';
 
 interface LittleGalaxyShowcaseProps {
   onEnterGalaxy: () => void;
 }
 
+const GALAXY_STARS_DECOR = [
+  { cx: 90, cy: 56, r: 2.4, opacity: 0.78 },
+  { cx: 210, cy: 96, r: 1.7, opacity: 0.52 },
+  { cx: 780, cy: 72, r: 2.5, opacity: 0.82 },
+  { cx: 880, cy: 136, r: 1.9, opacity: 0.55 },
+  { cx: 140, cy: 272, r: 1.9, opacity: 0.6 },
+  { cx: 280, cy: 312, r: 1.5, opacity: 0.45 },
+  { cx: 760, cy: 296, r: 2.4, opacity: 0.72 },
+  { cx: 890, cy: 328, r: 1.7, opacity: 0.5 },
+  { cx: 460, cy: 48, r: 1.7, opacity: 0.48 },
+  { cx: 540, cy: 344, r: 1.9, opacity: 0.5 },
+];
+
 export function LittleGalaxyShowcase({ onEnterGalaxy }: LittleGalaxyShowcaseProps) {
   const { isEn } = useLanguage();
-  const [recentStars, setRecentStars] = useState<GalaxyMessageStar[]>([]);
-  const [totalCount, setTotalCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetchGalaxyMessages({ limit: 4, offset: 0 })
-      .then((res) => {
-        if (!active) return;
-        setRecentStars(res.stars.slice(0, 3));
-        setTotalCount(res.totalCount);
-      })
-      .catch(() => {
-        // Keep graceful fallback UI if galaxy messages fail to load
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const preloadGalaxy = () => {
     void import('./galaxy/LittleGalaxyPage');
@@ -43,151 +35,72 @@ export function LittleGalaxyShowcase({ onEnterGalaxy }: LittleGalaxyShowcaseProp
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.1 }}
+          viewport={{ once: true, amount: 0.12 }}
           transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           onMouseEnter={preloadGalaxy}
           onFocusCapture={preloadGalaxy}
-          className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#0B061D] via-[#150E34] to-[#1E1448] border border-[#433185] text-white p-5 sm:p-9 lg:p-11 shadow-[0_26px_72px_-20px_rgba(37,20,96,0.62)]"
+          className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-[radial-gradient(ellipse_at_top,#1D1148_0%,#0E0728_52%,#050212_100%)] border border-[#433185]/80 text-white px-5 py-12 sm:px-10 sm:py-16 lg:py-20 shadow-[0_26px_72px_-20px_rgba(37,20,96,0.68)]"
         >
-          {/* Ambient radial glow & subtle orbital pattern */}
+          {/* Ambient Nebula Clouds */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-28 -right-24 w-[420px] h-[420px] rounded-full opacity-60"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(139,92,246,0.38) 0%, rgba(109,74,255,0.14) 45%, transparent 72%)',
-            }}
+            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[560px] h-[320px] rounded-full opacity-65 bg-[radial-gradient(circle,rgba(139,92,246,0.34)_0%,rgba(109,74,255,0.12)_48%,transparent_74%)]"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-32 -left-24 w-[380px] h-[380px] rounded-full opacity-50"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(109,74,255,0.12) 48%, transparent 72%)',
-            }}
+            className="pointer-events-none absolute -bottom-28 right-8 w-[340px] h-[340px] rounded-full opacity-45 bg-[radial-gradient(circle,rgba(56,189,248,0.2)_0%,rgba(167,139,250,0.08)_50%,transparent_72%)]"
           />
 
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center">
-            {/* Left Content & Primary CTA */}
-            <div className="lg:col-span-7 space-y-4 sm:space-y-5">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs font-semibold text-[#C9BAFF]">
-                <Compass className="w-4 h-4 text-[#A78BFA] shrink-0" />
-                <span>A Little Galaxy for DICE</span>
-                <span aria-hidden="true">·</span>
-                <span className="text-sky-300">
-                  {isEn ? 'Interactive 3D Message Space' : 'พื้นที่ส่งดาว 3 มิติให้น้องไดซ์'}
-                </span>
-              </div>
+          {/* Subtle Concentric Orbital Rings */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-35"
+          >
+            <div className="w-[340px] h-[160px] sm:w-[540px] sm:h-[230px] rounded-[100%] border border-[#DDD6FE]/25 -rotate-6" />
+            <div className="absolute w-[480px] h-[220px] sm:w-[760px] sm:h-[320px] rounded-[100%] border border-dashed border-[#C4B5FD]/20 -rotate-6" />
+          </div>
 
-              <h2 className="text-xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-white leading-snug [text-wrap:balance]">
-                {isEn
-                  ? 'Send Your Star Message to DICE in Our 3D Galaxy'
-                  : 'มาส่งดวงดาวและข้อความกำลังใจให้น้องไดซ์ในกาแล็กซีของเรา กันค้าบ'}
-              </h2>
+          {/* Static Twinkle Field */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 1000 400"
+            preserveAspectRatio="xMidYMid slice"
+            className="pointer-events-none absolute inset-0 w-full h-full"
+          >
+            {GALAXY_STARS_DECOR.map((st, idx) => (
+              <circle
+                key={idx}
+                cx={st.cx}
+                cy={st.cy}
+                r={st.r}
+                fill="#EDE9FE"
+                opacity={st.opacity}
+              />
+            ))}
+          </svg>
 
-              <p className="text-xs sm:text-base text-[#DDD6FE]/90 leading-relaxed max-w-2xl">
-                {isEn
-                  ? "Orbit through glowing messages shared by P'PRIZE everywhere, leave your own star note for DICE, and explore our interactive 3D constellation."
-                  : 'หมุนชมดวงดาวข้อความจากพี่ไพรซ์ทุกคน เขียนข้อความส่งความรักขึ้นสู่ท้องฟ้าจำลอง หรือกดตามดูลูกเต๋าและดาวแต่ละดวงในมุมมอง 3 มิติแบบเต็มจอได้เลยค้าบ'}
-              </p>
-
-              {/* Live real star count & feature line */}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5 text-xs text-[#C7BDF2]">
-                <span className="inline-flex items-center gap-1.5 tabular-nums">
-                  <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300 shrink-0" />
-                  <span>
-                    {totalCount !== null
-                      ? isEn
-                        ? `${totalCount.toLocaleString()} Stars Shining`
-                        : `มีดาวส่งถึงน้องไดซ์แล้ว ${totalCount.toLocaleString()} ดวง`
-                      : isEn
-                        ? 'Real-time 3D Orbit'
-                        : 'วงโคจร 3 มิติแบบเรียลไทม์'}
-                  </span>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Dices className="w-3.5 h-3.5 text-[#B9A7FF] shrink-0" />
-                  <span>
-                    {isEn
-                      ? 'Follow Stars & Orbit Cam'
-                      : 'กดส่งดาว + หมุนดูรอบวงโคจรได้ทุกอุปกรณ์'}
-                  </span>
-                </span>
-              </div>
-
-              <div className="pt-1 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onEnterGalaxy}
-                  className="inline-flex items-center gap-2.5 px-6 py-3 sm:px-7 sm:py-3.5 rounded-full bg-gradient-to-r from-[#7C5CFF] via-[#6D4AFF] to-[#5B35F0] hover:from-[#8C70FF] hover:to-[#6D4AFF] text-white text-xs sm:text-sm font-bold shadow-[0_14px_34px_-10px_rgba(124,92,255,0.75)] ring-1 ring-white/25 transition-all hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer whitespace-nowrap"
-                >
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isEn
-                      ? 'Enter A Little Galaxy for DICE'
-                      : 'เข้าสู่ A Little Galaxy for DICE'}
-                  </span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
-              </div>
+          {/* Centered Minimal Prompt & Galaxy CTA */}
+          <div className="relative z-10 max-w-2xl mx-auto text-center space-y-5 sm:space-y-6">
+            <div className="inline-flex items-center justify-center gap-2 text-[11px] sm:text-xs font-medium tracking-[0.22em] uppercase text-[#C9BAFF]/90">
+              <Dices className="w-4 h-4 text-[#C4B5FD] shrink-0" />
+              <span>A Little Galaxy for DICE</span>
             </div>
 
-            {/* Right Interactive Preview Visual + Real Fan Stars Preview */}
-            <div className="lg:col-span-5">
+            <h2 className="text-xl sm:text-3xl lg:text-4xl font-semibold tracking-tight text-white leading-snug [text-wrap:balance]">
+              {isEn
+                ? "Is there anything P'PRIZE would like to tell DICE?"
+                : 'พี่ไพรซ์มีอะไรอยากจะบอกน้องไดซ์ไหมคะ'}
+            </h2>
+
+            <div className="pt-1 flex justify-center">
               <button
                 type="button"
                 onClick={onEnterGalaxy}
-                className="w-full text-left group relative rounded-2xl border border-white/15 bg-[#120B2B]/85 hover:border-[#A78BFA]/70 p-4 sm:p-5 space-y-3.5 transition-all cursor-pointer overflow-hidden"
+                className="inline-flex items-center gap-2.5 px-6 py-3 sm:px-7 sm:py-3.5 rounded-full bg-gradient-to-r from-[#7C5CFF] via-[#6D4AFF] to-[#5B35F0] hover:from-[#8C70FF] hover:to-[#6D4AFF] text-white text-xs sm:text-sm font-semibold shadow-[0_14px_34px_-10px_rgba(124,92,255,0.8)] ring-1 ring-white/25 transition-all hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer whitespace-nowrap"
               >
-                {/* Stylized Mini Orbital Header */}
-                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#8B6FFF] to-[#4E2AD4] flex items-center justify-center shadow-sm">
-                      <Dices className="w-4 h-4 text-white" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-white">
-                        {isEn ? 'Live Star Orbit Preview' : 'ตัวอย่างดวงดาวล่าสุดในกาแล็กซี'}
-                      </p>
-                      <p className="text-[11px] text-[#BEB2F0]">
-                        {isEn ? 'Tap anywhere here to launch 3D view' : 'แตะตรงนี้เพื่อเปิดมุมมอง 3 มิติเต็มจอ'}
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#B9A7FF] group-hover:translate-x-1 transition-transform shrink-0" />
-                </div>
-
-                {/* Real Star Messages or Warm First-Star Invitation */}
-                {recentStars.length > 0 ? (
-                  <div className="space-y-2">
-                    {recentStars.map((star) => (
-                      <div
-                        key={star.id}
-                        className="rounded-xl bg-white/[0.06] border border-white/10 px-3.5 py-2.5 space-y-0.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#C9BAFF]">
-                          <span className="font-semibold truncate">{star.senderName}</span>
-                          <Star className="w-3 h-3 text-amber-300 fill-amber-300 shrink-0" />
-                        </div>
-                        <p className="text-xs text-white/90 line-clamp-1">{star.message}</p>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="rounded-xl bg-white/[0.05] border border-white/10 p-4 text-center space-y-1.5">
-                    <MessageSquareHeart className="w-6 h-6 text-[#C4B5FD] mx-auto" />
-                    <p className="text-xs font-semibold text-white">
-                      {isEn
-                        ? 'Write the next star in the DICE sky'
-                        : 'มาฝากข้อความดวงดาวดวงแรกให้น้องไดซ์กันค้าบ'}
-                    </p>
-                    <p className="text-[11px] text-[#BFB4EA]">
-                      {isEn
-                        ? 'Open the 3D galaxy to explore & launch your message'
-                        : 'กดเข้าไปหมุนดูลูกเต๋า 3 มิติและส่งดาวได้ทันที'}
-                    </p>
-                  </div>
-                )}
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Enter Little Galaxy' : 'เข้าสู่ Little Galaxy'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>

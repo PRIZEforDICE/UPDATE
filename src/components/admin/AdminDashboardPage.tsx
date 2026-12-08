@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BarChart3,
-  BookOpen,
   Calendar,
   Check,
   CheckCircle2,
@@ -53,7 +52,6 @@ import {
   AdminMenusManager,
   AdminNewsManager,
   AdminPageBlocksManager,
-  AdminPrizeGuideManager,
   AdminScheduleManager,
   AdminSiteSettingsManager,
   AdminSpotlightsManager,
@@ -100,7 +98,6 @@ type AdminSectionId =
   | 'works'
   | 'gallery'
   | 'artists'
-  | 'prize-guide'
   | 'little-galaxy'
   | 'contact-inbox'
   | 'letter-to-sonray'
@@ -216,12 +213,6 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         label: 'A Little Galaxy for DICE',
         hint: 'ตรวจสอบและดูแลข้อความดวงดาวที่แฟนคลับส่งเข้ามาในกาแล็กซี 3 มิติ',
         icon: Star,
-      },
-      {
-        id: 'prize-guide',
-        label: 'คู่มือพี่ไพรซ์',
-        hint: 'จัดการแบนเนอร์และข้อความแนะนำสำหรับแฟนคลับที่เพิ่งเข้ามาใช้งาน',
-        icon: BookOpen,
       },
       {
         id: 'letter-to-sonray',
@@ -1066,7 +1057,6 @@ function AdminDashboardShell({
           {activeSection === 'works' && <AdminWorksManager />}
           {activeSection === 'gallery' && <AdminGalleryManager />}
           {activeSection === 'artists' && <AdminArtistsManager />}
-          {activeSection === 'prize-guide' && <AdminPrizeGuideManager />}
           {activeSection === 'little-galaxy' && (
             <Suspense
               fallback={

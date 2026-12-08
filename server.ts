@@ -325,10 +325,16 @@ function getSupabaseConfig() {
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
     .trim()
     .replace(/^['"]+|['"]+$/g, '');
-  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || '')
+  const anonKey = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    ''
+  )
     .trim()
     .replace(/^['"]+|['"]+$/g, '');
-  const clientUrl = normalizeSupabaseUrl(process.env.VITE_SUPABASE_URL);
+  const clientUrl = normalizeSupabaseUrl(
+    process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+  );
   const serviceKeyKind = classifySupabaseKey(serviceRoleKey);
   const anonKeyKind = classifySupabaseKey(anonKey);
 
@@ -346,8 +352,14 @@ function getSupabaseConfig() {
     }
   }
 
+  const missingVars: string[] = [];
+  if (!url && !clientUrl) missingVars.push('VITE_SUPABASE_URL / SUPABASE_URL');
+  if (!anonKey) missingVars.push('VITE_SUPABASE_ANON_KEY');
+  if (!serviceRoleKey) missingVars.push('SUPABASE_SERVICE_ROLE_KEY');
+
   return {
     url,
+    clientUrl,
     urlHost,
     serverKey,
     anonKey,
@@ -357,6 +369,7 @@ function getSupabaseConfig() {
     hasClientConfig: Boolean(clientUrl && anonKey),
     hasServerConfig: Boolean(url && serverKey),
     usesServiceRole: hasPrivilegedServiceKey,
+    missingVars,
   };
 }
 
@@ -5018,6 +5031,7 @@ async function startServer() {
       }
     }
 
+    safeSetHeader(res, 'Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       configured: config.hasClientConfig && config.hasServerConfig,
       hasClientConfig: config.hasClientConfig,
@@ -5026,6 +5040,13 @@ async function startServer() {
       cloudStorageEnabled: config.hasServerConfig && config.usesServiceRole,
       profilesAccessible,
       profilesErrorCode,
+      missingVars: config.missingVars,
+      clientConfig: config.hasClientConfig
+        ? {
+            supabaseUrl: config.clientUrl,
+            supabaseAnonKey: config.anonKey,
+          }
+        : null,
     });
   });
 
@@ -5470,9 +5491,20 @@ async function startServer() {
           return;
         }
 
+        const sbRuntime = getSupabaseConfig();
+        const runtimeClientConfig = sbRuntime.hasClientConfig
+          ? { supabaseUrl: sbRuntime.clientUrl, supabaseAnonKey: sbRuntime.anonKey }
+          : null;
         const rawTemplate = await fs.readFile(path.resolve(__dirname, 'index.html'), 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
-        const html = injectSeoAndSsrIntoHtml(transformed, origin, pathname, cmsState, isNotFound);
+        const html = injectSeoAndSsrIntoHtml(
+          transformed,
+          origin,
+          pathname,
+          cmsState,
+          isNotFound,
+          runtimeClientConfig
+        );
         await sendTextOrHtmlWithGzip(req, res, statusCode, html, 'text/html; charset=utf-8');
       } catch (err) {
         if (!res.headersSent && !res.writableEnded) {
@@ -5671,11 +5703,12 @@ async function startServer() {
 
         const isNotFound = !isKnownSpaRoute(pathname) && pathname !== '/index.html';
         const effectivePath = pathname === '/index.html' ? '/' : pathname;
+        const isAdminPage = effectivePath === '/admin' || effectivePath.startsWith('/admin/');
         const statusCode = isNotFound ? 404 : 200;
         const wantsMd = acceptsMarkdown(req);
         const ssrKey = `${origin}|${effectivePath}|${wantsMd ? 'md' : 'html'}|${statusCode}`;
 
-        const cachedSsr = ssrHtmlCache.get(ssrKey);
+        const cachedSsr = !isAdminPage ? ssrHtmlCache.get(ssrKey) : undefined;
         if (cachedSsr && Date.now() - cachedSsr.builtAt < SSR_CACHE_TTL_MS) {
           safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
           safeSetHeader(res, 'Link', cachedSsr.linkHeader);
@@ -5694,13 +5727,24 @@ async function startServer() {
             if (!wantsMd && !templateHtml) {
               return null;
             }
+            const sbRuntime = getSupabaseConfig();
+            const runtimeClientConfig = sbRuntime.hasClientConfig
+              ? { supabaseUrl: sbRuntime.clientUrl, supabaseAnonKey: sbRuntime.anonKey }
+              : null;
             const linkHeader = buildLinkHeader(origin, effectivePath);
             const contentType = wantsMd
               ? 'text/markdown; charset=utf-8'
               : 'text/html; charset=utf-8';
             const body = wantsMd
               ? renderMarkdownForRoute(origin, effectivePath, cmsState, isNotFound)
-              : injectSeoAndSsrIntoHtml(templateHtml as string, origin, effectivePath, cmsState, isNotFound);
+              : injectSeoAndSsrIntoHtml(
+                  templateHtml as string,
+                  origin,
+                  effectivePath,
+                  cmsState,
+                  isNotFound,
+                  runtimeClientConfig
+                );
             const raw = Buffer.from(body, 'utf8');
             const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
             const { brotli, gzip } = await compressBufferBoth(raw, 5);
@@ -5714,11 +5758,13 @@ async function startServer() {
               contentType,
               linkHeader,
             };
-            if (ssrHtmlCache.size >= MAX_SSR_CACHE_ENTRIES) {
-              const oldestKey = ssrHtmlCache.keys().next().value;
-              if (oldestKey) ssrHtmlCache.delete(oldestKey);
+            if (!isAdminPage) {
+              if (ssrHtmlCache.size >= MAX_SSR_CACHE_ENTRIES) {
+                const oldestKey = ssrHtmlCache.keys().next().value;
+                if (oldestKey) ssrHtmlCache.delete(oldestKey);
+              }
+              ssrHtmlCache.set(ssrKey, entry);
             }
-            ssrHtmlCache.set(ssrKey, entry);
             return entry;
           })().finally(() => {
             inFlightSsrBuilds.delete(ssrKey);
@@ -5744,7 +5790,11 @@ async function startServer() {
 
         safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
         safeSetHeader(res, 'Link', builtSsr.linkHeader);
-        safeSetHeader(res, 'Cache-Control', 'no-cache');
+        safeSetHeader(
+          res,
+          'Cache-Control',
+          isAdminPage ? 'no-store, no-cache, must-revalidate' : 'no-cache'
+        );
         sendCachedBufferResponse(req, res, builtSsr, builtSsr.contentType, builtSsr.statusCode);
       } catch {
         if (!res.headersSent && !res.writableEnded) {

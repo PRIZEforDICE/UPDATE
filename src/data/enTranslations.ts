@@ -43,41 +43,42 @@ const NAV_LABELS_EN: Record<string, string> = {
 };
 
 const MEGA_COLUMN_EN: Record<string, { heading: string; links: Record<string, string> }> = {
-  'col-all-pages': {
-    heading: 'All Pages',
+  'col-explore': {
+    heading: 'Main & Updates',
     links: {
-      'mm-all-home': 'Home',
-      'mm-all-search': 'Search',
-      'mm-all-news': 'News',
-      'mm-all-schedule': 'Schedule',
-      'mm-all-prize-guide': "P'PRIZE Guide",
-      'mm-all-works': 'Works',
-      'mm-all-little-galaxy': 'A Little Galaxy for DICE',
-      'mm-all-dicetube': 'DICETUBE',
-      'mm-all-documentary': 'DICE Documentary',
-      'mm-all-dice': 'DICE',
-      'mm-all-fanbase': 'Fanbase Info',
-      'mm-all-roadmap': 'ROADMAP',
-      'mm-all-about': 'About',
-      'mm-all-contact': 'Contact',
-    },
-  },
-  'col-works': {
-    heading: 'Works',
-    links: {
-      'mm-w-music': 'All Song',
-      'mm-w-albums': 'Album',
-      'mm-w-dicetube': 'DICETUBE',
+      'mm-exp-home': 'Home',
+      'mm-exp-news': 'News',
+      'mm-exp-schedule': 'Schedule',
+      'mm-exp-roadmap': 'ROADMAP',
+      'mm-exp-search': 'Search',
     },
   },
   'col-dice': {
     heading: 'DICE',
     links: {
+      'mm-d-home': 'DICE Hub',
       'mm-d-members': 'Members',
       'mm-d-about': 'About DICE',
       'mm-d-info': 'Information',
-      'mm-d-fanbase': 'Fanbase Info',
       'mm-d-gallery': 'Gallery',
+    },
+  },
+  'col-prize': {
+    heading: 'PRIZE Space',
+    links: {
+      'mm-p-galaxy': 'Little Galaxy',
+      'mm-p-guide': "P'PRIZE Guide",
+      'mm-p-fanbase': 'Fanbase Info',
+    },
+  },
+  'col-works': {
+    heading: 'Works & Media',
+    links: {
+      'mm-w-all': 'All Works',
+      'mm-w-music': 'All Song',
+      'mm-w-albums': 'Album',
+      'mm-w-dicetube': 'DICETUBE',
+      'mm-w-documentary': 'DICE Documentary',
     },
   },
   'col-extension': {

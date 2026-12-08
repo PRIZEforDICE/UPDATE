@@ -1,10 +1,14 @@
 import {
   ArrowRight,
+  ArrowUpRight,
   Calendar,
+  Check,
   ChevronDown,
+  Copy,
   Dices,
   FileText,
   Film,
+  Headphones,
   Home,
   Image as ImageIcon,
   Mail,
@@ -15,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Users,
+  Youtube,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
@@ -185,6 +190,68 @@ const USAGE_STEPS: StepGuideItem[] = [
   },
 ];
 
+interface OfficialLinkItem {
+  label: string;
+  subtitle: string;
+  url: string;
+}
+
+interface SonrayEmailItem {
+  department: string;
+  email: string;
+}
+
+const YOUTUBE_CHANNELS: OfficialLinkItem[] = [
+  {
+    label: 'TADA Labels',
+    subtitle: 'youtube.com/@TADALabels',
+    url: 'https://www.youtube.com/@TADALabels',
+  },
+  {
+    label: 'DICE.SONRAY',
+    subtitle: 'youtube.com/@DICE.SONRAY',
+    url: 'https://www.youtube.com/@DICE.SONRAY',
+  },
+];
+
+const STREAMING_PLATFORMS: OfficialLinkItem[] = [
+  {
+    label: 'Spotify',
+    subtitle: 'ฟังเพลงและอัลบั้มของ DICE',
+    url: 'https://open.spotify.com/artist/4TowSWXul9J5jxTyntRJEv?si=xH0sY0chSISGHZcQTrGCoA',
+  },
+  {
+    label: 'Apple Music',
+    subtitle: 'DICE on Apple Music',
+    url: 'https://music.apple.com/th/artist/dice/1735958668',
+  },
+  {
+    label: 'YouTube Music',
+    subtitle: 'music.youtube.com/@DICE.SONRAY',
+    url: 'https://music.youtube.com/@DICE.SONRAY',
+  },
+  {
+    label: 'JOOX',
+    subtitle: 'ฟังเพลง DICE บน JOOX',
+    url: 'https://www.joox.com/th/artist/IDHRq1lQ+7rDUPVk7dUaRA==',
+  },
+];
+
+const SONRAY_EMAILS: SonrayEmailItem[] = [
+  {
+    department: 'Fan Project & Support',
+    email: 'fan.project@sonraymusic.co',
+  },
+  {
+    department: 'Artist Information',
+    email: 'artist.information@sonraymusic.co',
+  },
+  {
+    department: 'Marketing & Business',
+    email: 'marketing@sonraymusic.co',
+  },
+];
+
 export function PrizeGuidePage({ onNavigate }: PrizeGuidePageProps) {
   const { isEn } = useLanguage();
   const [openDiceFaqIds, setOpenDiceFaqIds] = useState<string[]>([
@@ -192,6 +259,19 @@ export function PrizeGuidePage({ onNavigate }: PrizeGuidePageProps) {
     'faq-dice-red-blue',
   ]);
   const [openWebFaqId, setOpenWebFaqId] = useState<string | null>(WEBSITE_FAQS[0].id);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+
+  const handleCopyEmail = (email: string) => {
+    try {
+      void navigator.clipboard?.writeText(email);
+    } catch {
+      // Ignore clipboard failure in restricted contexts
+    }
+    setCopiedEmail(email);
+    window.setTimeout(() => {
+      setCopiedEmail((curr) => (curr === email ? null : curr));
+    }, 1800);
+  };
 
   const toggleDiceFaq = (id: string) => {
     setOpenDiceFaqIds((prev) =>
@@ -246,6 +326,14 @@ export function PrizeGuidePage({ onNavigate }: PrizeGuidePageProps) {
                 >
                   <span>ดูแนะนำเมนูเว็บไซต์</span>
                   <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('guide-official-channels')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 sm:px-6 sm:py-3 rounded-full bg-white dark:bg-[#1E1930] border border-[#E2DAF5] dark:border-[#342C54] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                >
+                  <Headphones className="w-4 h-4" />
+                  <span>ติดตาม DICE & ค่าย SONRAY</span>
                 </button>
               </div>
 
@@ -523,7 +611,167 @@ export function PrizeGuidePage({ onNavigate }: PrizeGuidePageProps) {
           </div>
         </section>
 
-        {/* 6. ข้อกำหนดและการติดต่อ */}
+        {/* 6. ช่องทางติดตาม DICE & ติดต่อ SONRAY MUSIC */}
+        <section id="guide-official-channels" className="scroll-mt-24 space-y-6">
+          <div className="space-y-1.5">
+            <h2 className="text-xl sm:text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8]">
+              ช่องทางติดตาม DICE & ติดต่อ SONRAY MUSIC
+            </h2>
+            <p className="text-sm text-[#6B6780] dark:text-[#A8A3BD]">
+              รวมช่องทาง YouTube, แพลตฟอร์มสตรีมมิ่งหลักของน้องไดซ์ และอีเมลติดต่อค่าย SONRAY MUSIC
+              อย่างเป็นทางการค้าบ
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+            {/* YouTube Channels */}
+            <div className="rounded-2xl bg-[#FAF8FF] dark:bg-[#15131E] border border-[#E6E0F5] dark:border-[#282438] p-5 sm:p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Youtube className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                    YouTube Channels
+                  </h3>
+                  <p className="text-xs text-[#6B6780] dark:text-[#A8A3BD]">
+                    ช่อง YouTube ทางการสำหรับติดตาม MV และคอนเทนต์ของ DICE
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {YOUTUBE_CHANNELS.map((ch) => (
+                  <a
+                    key={ch.label}
+                    href={ch.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group flex items-center justify-between gap-3 rounded-xl bg-white dark:bg-[#100E18] border border-[#E6E3EF] dark:border-[#282438] px-4 py-3 hover:border-[#6D4AFF] dark:hover:border-[#8B6EFF] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] transition-colors">
+                        {ch.label}
+                      </p>
+                      <p className="text-xs text-[#777584] dark:text-[#A19DB2] truncate">
+                        {ch.subtitle}
+                      </p>
+                    </div>
+                    <ArrowUpRight className="w-4 h-4 text-[#777584] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            {/* Streaming Platforms */}
+            <div className="rounded-2xl bg-[#FAF8FF] dark:bg-[#15131E] border border-[#E6E0F5] dark:border-[#282438] p-5 sm:p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#EFEAFF] dark:bg-[#241C42] text-[#6D4AFF] dark:text-[#B9A7FF] flex items-center justify-center shrink-0">
+                  <Headphones className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                    Streaming Platforms
+                  </h3>
+                  <p className="text-xs text-[#6B6780] dark:text-[#A8A3BD]">
+                    ฟังเพลงและสนับสนุนยอดสตรีมของน้องไดซ์ได้ทุกแพลตฟอร์ม
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {STREAMING_PLATFORMS.map((platform) => (
+                  <a
+                    key={platform.label}
+                    href={platform.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group flex items-center justify-between gap-2.5 rounded-xl bg-white dark:bg-[#100E18] border border-[#E6E3EF] dark:border-[#282438] px-3.5 py-3 hover:border-[#6D4AFF] dark:hover:border-[#8B6EFF] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] transition-colors">
+                        {platform.label}
+                      </p>
+                      <p className="text-[11px] text-[#777584] dark:text-[#A19DB2] truncate">
+                        {platform.subtitle}
+                      </p>
+                    </div>
+                    <ArrowUpRight className="w-4 h-4 text-[#777584] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* SONRAY MUSIC Emails */}
+          <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#F2ECFF] dark:bg-[#231B3F] text-[#4930A8] dark:text-[#D5C9FF] flex items-center justify-center shrink-0">
+                <Mail className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                  SONRAY MUSIC Emails
+                </h3>
+                <p className="text-xs text-[#6B6780] dark:text-[#A8A3BD]">
+                  อีเมลสำหรับติดต่อโปรเจกต์แฟนคลับ ข้อมูลศิลปิน และงานธุรกิจกับค่าย SONRAY MUSIC
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {SONRAY_EMAILS.map((item) => {
+                const isCopied = copiedEmail === item.email;
+                return (
+                  <div
+                    key={item.email}
+                    className="rounded-xl bg-[#FAF8FF] dark:bg-[#100E18] border border-[#E6E0F5] dark:border-[#282438] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-bold text-[#4930A8] dark:text-[#C5B6FF]">
+                        {item.department}
+                      </p>
+                      <a
+                        href={`mailto:${item.email}`}
+                        className="block font-mono text-xs text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] break-all underline decoration-[#DFD6FF] dark:decoration-[#3A305E] underline-offset-4"
+                      >
+                        {item.email}
+                      </a>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <a
+                        href={`mailto:${item.email}`}
+                        className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline whitespace-nowrap"
+                      >
+                        ส่งอีเมล
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyEmail(item.email)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#1A1628] border border-[#E2DAF5] dark:border-[#342C54] text-[11px] font-medium text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                            <span>คัดลอกแล้ว</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>คัดลอก</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 7. ข้อกำหนดและการติดต่อ */}
         <section className="rounded-2xl bg-[#FAF8FF] dark:bg-[#15131E] border border-[#E6E0F5] dark:border-[#282438] p-6 sm:p-7 space-y-5">
           <div className="space-y-1.5">
             <h2 className="text-lg sm:text-xl font-bold text-[#22212A] dark:text-[#F4F3F8]">

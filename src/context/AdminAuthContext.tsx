@@ -95,20 +95,25 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       token: string | null
     ): Promise<{ ok: boolean; status: AdminAuthStatus; error?: string }> => {
       const seq = ++verifySeqRef.current;
-      const { isSupabaseClientConfigured } = await loadSupabaseClientModule();
+      const { isSupabaseClientConfigured, setRuntimeSupabaseConfig } =
+        await loadSupabaseClientModule();
       try {
         const configRes = await fetch('/api/admin/config-status', { cache: 'no-store' });
         const configData = (await configRes.json()) as {
           configured: boolean;
           hasClientConfig: boolean;
           hasServerConfig: boolean;
+          clientConfig?: { supabaseUrl?: string; supabaseAnonKey?: string } | null;
         };
         if (seq !== verifySeqRef.current) {
           return { ok: false, status: 'loading' };
         }
+        if (configData.clientConfig) {
+          setRuntimeSupabaseConfig(configData.clientConfig);
+        }
         setServerConfigured(configData.configured);
 
-        if (!isSupabaseClientConfigured || !configData.hasServerConfig) {
+        if (!isSupabaseClientConfigured() || !configData.hasServerConfig) {
           cmsStore.setAuthToken(null);
           setAdminUser(null);
           setAccessToken(null);
@@ -127,7 +132,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
         if (seq !== verifySeqRef.current) {
           return { ok: false, status: 'loading' };
         }
-        if (!isSupabaseClientConfigured) {
+        if (!isSupabaseClientConfigured()) {
           cmsStore.setAuthToken(null);
           setStatus('not_configured');
           return {
@@ -263,8 +268,8 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   );
 
   const ensureAuthListenerBound = useCallback(async () => {
-    const { getSupabaseClient } = await loadSupabaseClientModule();
-    const supabase = getSupabaseClient();
+    const { ensureSupabaseClient } = await loadSupabaseClientModule();
+    const supabase = await ensureSupabaseClient();
     if (!supabase || authSubscriptionRef.current || !mountedRef.current) return supabase;
     const {
       data: { subscription },
@@ -403,7 +408,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     setDeniedUserId(null);
     setDeniedDetail(null);
     setErrorMessage(null);
-    setStatus(isSupabaseClientConfigured ? 'unauthenticated' : 'not_configured');
+    setStatus(isSupabaseClientConfigured() ? 'unauthenticated' : 'not_configured');
   }, []);
 
   const value = useMemo<AdminAuthContextValue>(

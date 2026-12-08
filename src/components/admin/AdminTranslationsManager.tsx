@@ -30,7 +30,6 @@ type TranslationCategoryId =
   | 'news'
   | 'schedule'
   | 'works'
-  | 'prize-guide'
   | 'gallery-artists'
   | 'extensions'
   | 'site-settings'
@@ -51,7 +50,6 @@ const CATEGORY_TABS: { id: TranslationCategoryId; label: string }[] = [
   { id: 'news', label: 'ข่าวสาร' },
   { id: 'schedule', label: 'ตารางงาน' },
   { id: 'works', label: 'ผลงาน & อัลบั้ม' },
-  { id: 'prize-guide', label: 'คู่มือพี่ไพรซ์' },
   { id: 'gallery-artists', label: 'คลังภาพ & ศิลปิน' },
   { id: 'extensions', label: 'Extension Tools' },
   { id: 'site-settings', label: 'ข้อมูลเว็บไซต์' },
@@ -192,24 +190,7 @@ export function AdminTranslationsManager() {
       push(w.durationOrFormat, 'works', `รูปแบบ · ${w.title}`);
     }
 
-    // 8. Prize Guide
-    const pg = cmsStore.getPrizeGuideConfig();
-    push(pg.documentaryButtonLabel, 'prize-guide', 'ปุ่ม Documentary of DICE');
-    for (const b of pg.banners ?? []) {
-      push(b.title, 'prize-guide', `แบนเนอร์คู่มือ (${b.href})`);
-      push(b.cta, 'prize-guide', `ปุ่มแบนเนอร์ (${b.title})`);
-    }
-    if (pg.directory) {
-      push(pg.directory.membersHeading, 'prize-guide', 'หัวข้อช่องทางเมมเบอร์');
-      push(pg.directory.channelsHeading, 'prize-guide', 'หัวข้อช่องทางสตรีมมิ่ง');
-      push(pg.directory.sonrayHeading, 'prize-guide', 'หัวข้ออีเมลติดต่อค่าย');
-      for (const em of pg.directory.sonrayEmails ?? []) {
-        push(em.department, 'prize-guide', `ฝ่ายติดต่อ (${em.email})`);
-        push(em.note, 'prize-guide', `หมายเหตุฝ่าย (${em.department})`);
-      }
-    }
-
-    // 9. Gallery & Artists
+    // 8. Gallery & Artists
     for (const g of cmsStore.getGalleryItems()) {
       push(g.title, 'gallery-artists', `คลังภาพ · ${g.albumTitle}`);
       push(g.caption, 'gallery-artists', `คำบรรยายภาพ · ${g.title}`);

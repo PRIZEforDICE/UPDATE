@@ -157,7 +157,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const handleStartJourney = () => {
     setHasStartedJourney(true);
     setEntrySeqNonce((n) => n + 1);
-    setZoomTarget(0.6);
+    setZoomTarget(0.56);
     if (!userMutedRef.current && !soundEnabled) {
       void galaxyAudio.start().then((ok) => {
         if (ok) setSoundEnabled(true);
@@ -172,7 +172,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     setIsComposeOpen(false);
     setHighlightedStarId(null);
     setIsExiting(true);
-    setZoomTarget(0.34);
+    setZoomTarget(0.32);
     galaxyAudio.stop();
 
     const waitMs = reducedMotion ? 80 : 560;
@@ -195,7 +195,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   };
 
   const handleZoomStep = (delta: number) => {
-    const nextZoom = Math.max(0.34, Math.min(2.0, Number((liveZoom + delta).toFixed(2))));
+    const nextZoom = Math.max(0.18, Math.min(1.65, Number((liveZoom + delta).toFixed(2))));
     setZoomTarget(nextZoom);
   };
 
@@ -228,7 +228,9 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   return (
     <div
       className={`relative w-screen h-[100dvh] overflow-hidden bg-[#04020D] text-[#F8F6FF] select-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-        isExiting ? 'opacity-0 scale-105 blur-[4px] pointer-events-none' : 'opacity-100 scale-100'
+        isExiting
+          ? 'opacity-0 scale-105 blur-[4px] pointer-events-none'
+          : 'galaxy-page-enter opacity-100 scale-100'
       }`}
     >
       {/* Fullscreen 360-Degree Wide Galaxy Canvas */}
@@ -459,7 +461,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
                 clearOpenTimer();
                 setSelectedStar(null);
                 setHighlightedStarId(null);
-                setZoomTarget(0.6);
+                setZoomTarget(0.56);
                 setResetViewNonce((n) => n + 1);
               }}
               aria-label={isEn ? 'Return to center orbit view' : 'กลับมากึ่งกลางวงโคจร'}

@@ -146,13 +146,12 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
           </div>
 
           {/* Sitemap Columns */}
-          <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-6">
             {columns.map((col) => {
-              const isWide = col.links.length > 6;
               return (
                 <div
                   key={col.id}
-                  className={`space-y-3 ${isWide ? 'lg:col-span-4' : 'lg:col-span-2'}`}
+                  className="space-y-3 min-w-0"
                 >
                   {col.href.startsWith('http') ? (
                     <a
@@ -172,13 +171,7 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
                       {col.heading}
                     </button>
                   )}
-                  <ul
-                    className={
-                      isWide
-                        ? 'grid grid-cols-2 gap-x-3 gap-y-2'
-                        : 'space-y-2'
-                    }
-                  >
+                  <ul className="space-y-2">
                       {col.links
                         .filter((l) => l.isVisible && l.id !== 'mm-all-correspondence')
                         .map((link) => {

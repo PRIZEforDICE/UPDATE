@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { Dices } from 'lucide-react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   Component,
@@ -317,6 +318,9 @@ function AppContent() {
   const [isDark, setIsDark] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [cmsVersion, setCmsVersion] = useState(0);
+  const [galaxyPortalPhase, setGalaxyPortalPhase] = useState<'idle' | 'entering' | 'revealing'>('idle');
+  const galaxyPortalTimersRef = useRef<number[]>([]);
+  const galaxyPortalSeqRef = useRef(0);
   const [adminPreviewPref, setAdminPreviewPref] = useState<'preview' | 'maintenance' | null>(() => {
     try {
       const stored = window.sessionStorage.getItem('pfd_admin_preview_pref');
@@ -647,6 +651,15 @@ function AppContent() {
     [pathname]
   );
 
+  useEffect(() => {
+    return () => {
+      for (const timerId of galaxyPortalTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      galaxyPortalTimersRef.current = [];
+    };
+  }, []);
+
   const navigateTo = useCallback(
     (nextTarget: string, targetItemId?: string) => {
       const trimmed = nextTarget.trim();
@@ -684,27 +697,66 @@ function AppContent() {
             ? `${browserPath}?${targetSearchRaw}`
             : browserPath;
 
-      if (`${window.location.pathname}${window.location.search}` !== nextUrlWithQuery) {
-        window.history.pushState({}, '', nextUrlWithQuery);
-      }
-      setPathname((prev) => (prev === normalized ? prev : normalized));
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-
-      if (effectiveItemId) {
-        const matchedNews = news.find((n) => n.id === effectiveItemId);
-        if (matchedNews) setSelectedArticle(matchedNews);
-        const matchedEvent = schedules.find((s) => s.id === effectiveItemId);
-        if (matchedEvent) setSelectedEvent(matchedEvent);
-        const matchedWork = works.find((w) => w.id === effectiveItemId);
-        if (matchedWork) setSelectedWork(matchedWork);
-        const matchedPhoto = gallery.items.find((g) => g.id === effectiveItemId);
-        if (matchedPhoto) {
-          setSelectedPhoto(matchedPhoto);
-          setPendingGalleryItemId(null);
-        } else if (normalized === '/gallery' || normalized === '/dice/gallery') {
-          setPendingGalleryItemId(effectiveItemId);
+      const commitNavigation = () => {
+        if (`${window.location.pathname}${window.location.search}` !== nextUrlWithQuery) {
+          window.history.pushState({}, '', nextUrlWithQuery);
         }
+        setPathname((prev) => (prev === normalized ? prev : normalized));
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+
+        if (effectiveItemId) {
+          const matchedNews = news.find((n) => n.id === effectiveItemId);
+          if (matchedNews) setSelectedArticle(matchedNews);
+          const matchedEvent = schedules.find((s) => s.id === effectiveItemId);
+          if (matchedEvent) setSelectedEvent(matchedEvent);
+          const matchedWork = works.find((w) => w.id === effectiveItemId);
+          if (matchedWork) setSelectedWork(matchedWork);
+          const matchedPhoto = gallery.items.find((g) => g.id === effectiveItemId);
+          if (matchedPhoto) {
+            setSelectedPhoto(matchedPhoto);
+            setPendingGalleryItemId(null);
+          } else if (normalized === '/gallery' || normalized === '/dice/gallery') {
+            setPendingGalleryItemId(effectiveItemId);
+          }
+        }
+      };
+
+      const isEnteringGalaxy =
+        normalized === '/little-galaxy' && normalizePath(window.location.pathname) !== '/little-galaxy';
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (isEnteringGalaxy && !prefersReducedMotion) {
+        const seq = ++galaxyPortalSeqRef.current;
+        for (const timerId of galaxyPortalTimersRef.current) {
+          window.clearTimeout(timerId);
+        }
+        galaxyPortalTimersRef.current = [];
+
+        setGalaxyPortalPhase('entering');
+
+        const preloadPromise = import('./components/galaxy/LittleGalaxyPage').catch(() => null);
+        const minDelayPromise = new Promise<void>((resolve) => {
+          const t = window.setTimeout(resolve, 360);
+          galaxyPortalTimersRef.current.push(t);
+        });
+
+        void Promise.all([preloadPromise, minDelayPromise]).then(() => {
+          if (seq !== galaxyPortalSeqRef.current) return;
+          commitNavigation();
+          setGalaxyPortalPhase('revealing');
+          const doneTimer = window.setTimeout(() => {
+            if (seq === galaxyPortalSeqRef.current) {
+              setGalaxyPortalPhase('idle');
+            }
+          }, 420);
+          galaxyPortalTimersRef.current.push(doneTimer);
+        });
+        return;
       }
+
+      commitNavigation();
     },
     [news, schedules, works, gallery.items]
   );
@@ -1198,6 +1250,35 @@ function AppContent() {
           onShowMaintenanceScreen={() => updateAdminPreviewPref('maintenance')}
           onNavigateAdmin={handleNavigateAdmin}
         />
+      )}
+
+      {galaxyPortalPhase !== 'idle' && (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-0 z-[120] flex items-center justify-center bg-[radial-gradient(circle_at_center,#1E1148_0%,#09041D_56%,#04020D_100%)] text-white transition-all duration-400 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            galaxyPortalPhase === 'revealing'
+              ? 'opacity-0 scale-105 pointer-events-none'
+              : 'opacity-100 scale-100'
+          }`}
+        >
+          <div className="relative flex flex-col items-center justify-center gap-4 px-6 text-center">
+            <div className="relative flex items-center justify-center w-24 h-24">
+              <span className="galaxy-portal-ring-a absolute inset-0 rounded-full border border-[#C4B5FD]/55 shadow-[0_0_28px_rgba(167,139,250,0.45)]" />
+              <span className="galaxy-portal-ring-b absolute inset-2 rounded-full border border-dashed border-[#DDD6FE]/40" />
+              <div className="galaxy-portal-core relative w-14 h-14 rounded-2xl border border-[#DDD6FE]/45 bg-gradient-to-br from-[#7C5CFF]/60 to-[#2D1A66]/85 flex items-center justify-center shadow-[0_0_40px_rgba(109,74,255,0.68)]">
+                <Dices className="w-7 h-7 text-[#F8F6FF]" />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium tracking-[0.26em] uppercase text-[#C4B5FD]/90">
+                A Little Galaxy for DICE
+              </p>
+              <p className="text-xs sm:text-sm text-[#EDE9FE]/85">
+                {lang === 'en' ? 'Entering Little Galaxy...' : 'กำลังพาเข้าสู่ Little Galaxy...'}
+              </p>
+            </div>
+          </div>
+        </div>
       )}
 
       <OfflineIndicator />

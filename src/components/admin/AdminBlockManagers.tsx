@@ -7280,7 +7280,6 @@ const EDITABLE_PAGE_OPTIONS: { key: EditablePageKey; label: string; route: strin
   { key: 'works', label: 'ผลงานเพลง & อัลบั้ม (Works)', route: '/works' },
   { key: 'dice', label: 'ข้อมูลวง DICE (/dice)', route: '/dice' },
   { key: 'information', label: 'ข้อมูลศิลปิน (Artist Profile)', route: '/information' },
-  { key: 'prize-guide', label: 'คู่มือพี่ไพรซ์ (Prize Guide)', route: '/prize-guide' },
   { key: 'gallery', label: 'คลังสื่อ (Gallery)', route: '/gallery' },
   { key: 'extension', label: 'เครื่องมือติดตาม (Extension)', route: '/extension' },
   { key: 'about', label: 'เกี่ยวกับเว็บไซต์ (About)', route: '/about' },

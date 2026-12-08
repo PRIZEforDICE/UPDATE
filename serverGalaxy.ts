@@ -50,6 +50,115 @@ export interface RegisterGalaxyDeps {
 
 const VALID_TONES: GalaxyColorTone[] = ['lavender', 'violet', 'starlight', 'amethyst'];
 
+const BASE_RING_RADIUS = 215;
+const RING_RADIUS_STEP = 78;
+
+function getRingCapacity(ringIdx: number): number {
+  return Math.max(3, Math.floor(3 + ringIdx * 1.6));
+}
+
+function getRingRadius(ringIdx: number): number {
+  return BASE_RING_RADIUS + ringIdx * RING_RADIUS_STEP;
+}
+
+function getRingOrbitSpeed(ringIdx: number): number {
+  const r = getRingRadius(ringIdx);
+  // Uniform counter-clockwise angular velocity per ring
+  return Number((0.000056 * Math.pow(BASE_RING_RADIUS / r, 0.45)).toFixed(6));
+}
+
+function pickSpreadSlotOrder(capacity: number): number[] {
+  const order: number[] = [];
+  const used = new Set<number>();
+  if (capacity <= 0) return [0];
+  order.push(0);
+  used.add(0);
+
+  while (order.length < capacity) {
+    let bestSlot = 0;
+    let bestDist = -1;
+    for (let s = 0; s < capacity; s++) {
+      if (used.has(s)) continue;
+      let minDist = capacity;
+      for (const u of used) {
+        const raw = Math.abs(s - u);
+        const circ = Math.min(raw, capacity - raw);
+        if (circ < minDist) minDist = circ;
+      }
+      if (minDist > bestDist) {
+        bestDist = minDist;
+        bestSlot = s;
+      }
+    }
+    order.push(bestSlot);
+    used.add(bestSlot);
+  }
+  return order;
+}
+
+const SIZE_VARIETY_CURVE = [0.88, 0.98, 1.08, 0.92, 1.04, 0.95, 1.1, 0.9, 1.01];
+
+function generateOrbitalPlacement(index: number) {
+  const minInitialRings = 6;
+  const counts: number[] = Array(minInitialRings).fill(0);
+  let assignedRing = 0;
+  let assignedSlot = 0;
+
+  for (let i = 0; i <= index; i++) {
+    // Expand outer ring whenever existing rings pass ~65% capacity
+    const totalCap = counts.reduce((acc, _c, rIdx) => acc + getRingCapacity(rIdx), 0);
+    const totalUsed = i;
+    if (totalUsed >= Math.floor(totalCap * 0.65)) {
+      counts.push(0);
+    }
+
+    // Round-robin across available rings preferring least-filled relative ratio
+    let chosenRing = 0;
+    let lowestFillRatio = Infinity;
+    for (let r = 0; r < counts.length; r++) {
+      const cap = getRingCapacity(r);
+      if (counts[r] >= cap) continue;
+      const ratio = counts[r] / cap;
+      if (ratio < lowestFillRatio - 1e-6) {
+        lowestFillRatio = ratio;
+        chosenRing = r;
+      }
+    }
+
+    // If every ring happened to be full, open one more outer ring
+    if (lowestFillRatio === Infinity) {
+      counts.push(0);
+      chosenRing = counts.length - 1;
+    }
+
+    const slotOrder = pickSpreadSlotOrder(getRingCapacity(chosenRing));
+    const slotWithinRing = slotOrder[counts[chosenRing]] ?? 0;
+    counts[chosenRing] += 1;
+    assignedRing = chosenRing;
+    assignedSlot = slotWithinRing;
+  }
+
+  const cap = getRingCapacity(assignedRing);
+  const phaseOffset = (assignedRing * 2.399963) % (Math.PI * 2);
+  const orbitRadius = getRingRadius(assignedRing);
+  const orbitAngle = Number(
+    ((phaseOffset + (assignedSlot / cap) * Math.PI * 2) % (Math.PI * 2)).toFixed(4)
+  );
+  const orbitSpeed = getRingOrbitSpeed(assignedRing);
+  const diceFace = (((index % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6);
+  const starSize = SIZE_VARIETY_CURVE[index % SIZE_VARIETY_CURVE.length];
+  const colorTone = VALID_TONES[index % VALID_TONES.length];
+
+  return {
+    diceFace,
+    orbitRadius,
+    orbitAngle,
+    orbitSpeed,
+    starSize,
+    colorTone,
+  };
+}
+
 const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
   {
     id: 'gal-sample-1',
@@ -57,10 +166,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'ถึงน้องไดซ์...\n\nขอบคุณที่ทำให้ทุกวันของพี่มีเรื่องให้ยิ้มได้เสมอ\nดีใจมาก ๆ ที่ได้รู้จักพวกหนูนะ',
     diceFace: 6,
-    orbitRadius: 210,
-    orbitAngle: 0.42,
-    orbitSpeed: 0.00022,
-    starSize: 1.54,
+    orbitRadius: getRingRadius(0),
+    orbitAngle: 0,
+    orbitSpeed: getRingOrbitSpeed(0),
+    starSize: 1.06,
     colorTone: 'starlight',
     memberId: null,
     isSample: true,
@@ -73,10 +182,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'ในวันที่เหนื่อยล้า แค่เปิดเพลงของ DICE ฟังก็เหมือนมีเพื่อนเดินข้าง ๆ อยู่ตลอดเลย\nโตไปด้วยกันอย่างมีความสุขนะทั้ง 10 คน',
     diceFace: 5,
-    orbitRadius: 295,
-    orbitAngle: 1.85,
-    orbitSpeed: -0.00016,
-    starSize: 0.74,
+    orbitRadius: getRingRadius(1),
+    orbitAngle: 2.4,
+    orbitSpeed: getRingOrbitSpeed(1),
+    starSize: 0.9,
     colorTone: 'lavender',
     memberId: null,
     isSample: true,
@@ -89,10 +198,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'ถึงมิน อเล็กซ์ เจย์ อาโป จีซัง โอโบ ชีส แมดด็อค อ๊อตโต้ และเฟรม\nดูแลสุขภาพกันดี ๆ นะคะ พวกหนูเก่งมาก ๆ แล้วจริง ๆ',
     diceFace: 4,
-    orbitRadius: 385,
-    orbitAngle: 3.12,
-    orbitSpeed: 0.00014,
-    starSize: 1.26,
+    orbitRadius: getRingRadius(2),
+    orbitAngle: 4.8,
+    orbitSpeed: getRingOrbitSpeed(2),
+    starSize: 1.02,
     colorTone: 'violet',
     memberId: null,
     isSample: true,
@@ -105,10 +214,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'ไม่รู้ว่าโลกหมุนพาให้เรามาเจอกันได้ยังไง แต่ดีใจที่สุดเลยที่ได้มาเป็น PRIZE ของ DICE ในชีวิตนี้',
     diceFace: 3,
-    orbitRadius: 465,
-    orbitAngle: 4.55,
-    orbitSpeed: -0.00012,
-    starSize: 0.86,
+    orbitRadius: getRingRadius(3),
+    orbitAngle: 0.92,
+    orbitSpeed: getRingOrbitSpeed(3),
+    starSize: 0.92,
     colorTone: 'amethyst',
     memberId: null,
     isSample: true,
@@ -121,10 +230,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'ขอให้ทุกก้าวของลูกเต๋ากลิ้งไปเจอกับความฝันที่สวยงามเสมอนะคะ พวกเราจะคอยส่งเสียงเชียร์อยู่ตรงนี้ไม่ไปไหน',
     diceFace: 2,
-    orbitRadius: 545,
-    orbitAngle: 5.7,
-    orbitSpeed: 0.00011,
-    starSize: 1.42,
+    orbitRadius: getRingRadius(4),
+    orbitAngle: 3.32,
+    orbitSpeed: getRingOrbitSpeed(4),
+    starSize: 1.08,
     colorTone: 'lavender',
     memberId: null,
     isSample: true,
@@ -137,10 +246,10 @@ const STARTER_SAMPLE_STARS: StoredGalaxyMessage[] = [
     message:
       'คิดถึงรอยยิ้มและเสียงหัวเราะของน้องไดซ์ทั้ง 10 คนจังเลย ขอให้คืนนี้เป็นคืนที่อบอุ่นและหลับฝันดีนะทุกคน',
     diceFace: 1,
-    orbitRadius: 630,
-    orbitAngle: 2.55,
-    orbitSpeed: -0.00009,
-    starSize: 0.98,
+    orbitRadius: getRingRadius(5),
+    orbitAngle: 5.71,
+    orbitSpeed: getRingOrbitSpeed(5),
+    starSize: 0.96,
     colorTone: 'starlight',
     memberId: null,
     isSample: true,
@@ -170,37 +279,15 @@ function hashIp(ip: string): string {
   return crypto.createHash('sha256').update(`galaxy:${ip}`).digest('hex').slice(0, 16);
 }
 
-const SIZE_VARIETY_CURVE = [0.72, 1.12, 1.54, 0.84, 1.36, 0.96, 1.62, 0.78, 1.24];
-
-function generateOrbitalPlacement(index: number) {
-  const bands = [210, 295, 385, 465, 545, 630, 715];
-  const orbitRadius = bands[index % bands.length];
-  const orbitAngle = Number((((index * 2.399963) % (Math.PI * 2))).toFixed(4));
-  const direction = index % 2 === 0 ? 1 : -1;
-  const speedMag = 0.00009 + 0.00014 * (220 / orbitRadius);
-  const orbitSpeed = Number((direction * speedMag).toFixed(5));
-  const diceFace = (((index % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6);
-  const starSize = SIZE_VARIETY_CURVE[index % SIZE_VARIETY_CURVE.length];
-  const colorTone = VALID_TONES[index % VALID_TONES.length];
-  return {
-    diceFace,
-    orbitRadius,
-    orbitAngle,
-    orbitSpeed,
-    starSize,
-    colorTone,
-  };
-}
-
 function toPublicStar(row: StoredGalaxyMessage): GalaxyMessageStar {
   return {
     id: row.id,
     senderName: row.senderName,
     message: row.message,
     diceFace: row.diceFace,
-    orbitRadius: Number(row.orbitRadius) || 260,
+    orbitRadius: Number(row.orbitRadius) || BASE_RING_RADIUS,
     orbitAngle: Number(row.orbitAngle) || 0,
-    orbitSpeed: Number(row.orbitSpeed) || 0.00015,
+    orbitSpeed: Math.abs(Number(row.orbitSpeed) || 0.00005),
     starSize: Number(row.starSize) || 1,
     colorTone: VALID_TONES.includes(row.colorTone) ? row.colorTone : 'lavender',
     isSample: Boolean(row.isSample),

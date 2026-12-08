@@ -712,12 +712,18 @@ ${mainSectionHtml}
 </div>`;
 }
 
+export interface PublicRuntimeClientConfig {
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+}
+
 export function injectSeoAndSsrIntoHtml(
   templateHtml: string,
   origin: string,
   pathname: string,
   cmsState?: Record<string, unknown>,
-  isNotFound = false
+  isNotFound = false,
+  runtimeClientConfig?: PublicRuntimeClientConfig | null
 ): string {
   const meta = getRouteMeta(pathname, isNotFound);
   const canonicalUrl = `${origin}${meta.canonicalPath}`;
@@ -725,6 +731,17 @@ export function injectSeoAndSsrIntoHtml(
   const ogImageUrl = `${origin}${websiteLogoPath}`;
   const jsonLd = safeJsonLdStringify(buildStructuredDataGraph(origin, pathname, cmsState, isNotFound));
   const ssrBody = renderCompactSsrBody(origin, pathname, cmsState, isNotFound);
+
+  const runtimeConfigScript =
+    runtimeClientConfig?.supabaseUrl && runtimeClientConfig?.supabaseAnonKey
+      ? `<script>window.__PFD_RUNTIME_CONFIG__=${JSON.stringify({
+          supabaseUrl: runtimeClientConfig.supabaseUrl,
+          supabaseAnonKey: runtimeClientConfig.supabaseAnonKey,
+        })
+          .replace(/</g, '\\u003c')
+          .replace(/>/g, '\\u003e')
+          .replace(/&/g, '\\u0026')};</script>`
+      : '';
 
   const headTags = [
     `<title>${escapeHtml(meta.title)}</title>`,
@@ -750,6 +767,7 @@ export function injectSeoAndSsrIntoHtml(
     `<link rel="alternate" type="text/plain" title="LLMs.txt" href="/llms.txt" />`,
     `<link rel="alternate" type="text/markdown" title="Markdown" href="${escapeHtml(meta.canonicalPath)}" />`,
     `<link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />`,
+    runtimeConfigScript,
     `<script type="application/ld+json">${jsonLd}</script>`,
   ]
     .filter(Boolean)
