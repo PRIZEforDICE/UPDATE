@@ -117,7 +117,7 @@ const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 const ARTIST_FILTERS = [
   'ALL',
-  'ALL MEMBERS',
+  'DICE',
   'DICERED',
   'DICEBLUE',
   'MIN',
@@ -348,7 +348,12 @@ export function ScheduleSection({
   // Filter by artist + Online/Onsite mode + Personal Reminders for /schedule
   const filteredByMemberAndType = useMemo(() => {
     return events.filter((ev) => {
-      const matchArtist = artistFilter === 'ALL' || ev.artistTokens.includes(artistFilter);
+      const matchArtist =
+        artistFilter === 'ALL'
+          ? true
+          : artistFilter === 'DICE'
+            ? resolveScheduleUnit(ev) === 'DICE' || ev.artistTokens.includes('DICE')
+            : ev.artistTokens.includes(artistFilter);
       const mode = normalizeScheduleMode(ev.eventType);
       const matchType = typeFilter === 'ALL' || mode === typeFilter;
       const matchReminder = !onlyMyAppointments || Boolean(savedReminders[ev.id]);
@@ -1038,24 +1043,34 @@ export function ScheduleSection({
               {ARTIST_FILTERS.map((token) => {
                 const isSelected = artistFilter === token;
                 const unitDotClass =
-                  token === 'DICERED'
-                    ? 'bg-rose-500'
-                    : token === 'DICEBLUE'
-                      ? 'bg-sky-500'
-                      : token === 'ALL'
-                        ? 'bg-[#6D4AFF]'
+                  token === 'DICE'
+                    ? 'bg-[#6D4AFF]'
+                    : token === 'DICERED'
+                      ? 'bg-rose-500'
+                      : token === 'DICEBLUE'
+                        ? 'bg-sky-500'
                         : null;
+
+                const chipColorClass = isSelected
+                  ? token === 'DICERED'
+                    ? 'bg-rose-500 border-rose-500 text-white shadow-xs'
+                    : token === 'DICEBLUE'
+                      ? 'bg-sky-500 border-sky-500 text-white shadow-xs'
+                      : 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
+                  : token === 'DICE'
+                    ? 'bg-[#EFEAFF] dark:bg-[#231B3E] border-[#C9B8FF] dark:border-[#4D3B94] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]'
+                    : token === 'DICERED'
+                      ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 hover:border-rose-500'
+                      : token === 'DICEBLUE'
+                        ? 'bg-sky-50 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:border-sky-500'
+                        : 'bg-white/90 dark:bg-[#1C172E] border-[#DFD6FF]/85 dark:border-[#342A5B] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]';
 
                 return (
                   <button
                     key={token}
                     type="button"
                     onClick={() => setArtistFilter(token)}
-                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 snap-start inline-flex items-center gap-1.5 cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
-                        : 'bg-white/90 dark:bg-[#1C172E] border-[#DFD6FF]/85 dark:border-[#342A5B] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]'
-                    }`}
+                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 snap-start inline-flex items-center gap-1.5 cursor-pointer ${chipColorClass}`}
                   >
                     {unitDotClass && (
                       <span

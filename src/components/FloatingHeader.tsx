@@ -1,22 +1,32 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
+  BookOpen,
+  Calendar,
   Check,
   ChevronDown,
+  Compass,
   Dices,
+  Disc3,
   Globe,
   HelpCircle,
+  Home,
+  Image as ImageIcon,
+  Info,
   LayoutDashboard,
   LogIn,
   LogOut,
   Mail,
   Menu,
   Moon,
+  Newspaper,
+  Puzzle,
   Search,
   Sparkles,
   Sun,
   Upload,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -96,11 +106,25 @@ export function FloatingHeader({
   const { memberUser, signOut } = useMemberAuth();
   const [isMegaOpen, setIsMegaOpen] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [isMobileLangOpen, setIsMobileLangOpen] = useState(false);
+  const [openMobileCategory, setOpenMobileCategory] = useState<string | null>(null);
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const headerWrapperRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isMobileOpen) {
+      setIsMobileLangOpen(false);
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isMobileOpen]);
 
   useEffect(() => {
     let rafId = 0;
@@ -187,11 +211,27 @@ export function FloatingHeader({
       className="fixed top-0 inset-x-0 z-40 px-2.5 sm:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-[max(1rem,env(safe-area-inset-top))] pointer-events-none"
       onMouseLeave={scheduleCloseMegaMenu}
     >
-      <div className="max-w-7xl mx-auto pointer-events-auto">
+      {/* Mobile Drawer Dimmed Backdrop */}
+      <AnimatePresence>
+        {isMobileOpen && (
+          <motion.div
+            key="header-mobile-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setIsMobileOpen(false)}
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-[#110F19]/45 backdrop-blur-xs lg:hidden pointer-events-auto"
+          />
+        )}
+      </AnimatePresence>
+
+      <div className="relative z-50 max-w-7xl mx-auto pointer-events-auto">
         <header
-          className={`relative flex items-center justify-between gap-1.5 sm:gap-4 h-[52px] sm:h-[66px] px-2.5 sm:px-5 rounded-2xl sm:rounded-3xl border transition-[background-color,border-color,box-shadow] duration-200 backdrop-blur-md ${
-            isScrolled || isMegaOpen
-              ? 'bg-white/88 dark:bg-[#15131E]/88 border-[#E2DCFF] dark:border-[#2F274B] shadow-[0_12px_34px_-12px_rgba(109,74,255,0.2)] dark:shadow-[0_14px_34px_-12px_rgba(0,0,0,0.55)]'
+          className={`relative flex items-center justify-between gap-1.5 sm:gap-4 h-[54px] sm:h-[66px] px-2.5 sm:px-5 rounded-2xl sm:rounded-3xl border transition-[background-color,border-color,box-shadow] duration-200 backdrop-blur-md ${
+            isScrolled || isMegaOpen || isMobileOpen
+              ? 'bg-white/92 dark:bg-[#15131E]/92 border-[#E2DCFF] dark:border-[#2F274B] shadow-[0_12px_34px_-12px_rgba(109,74,255,0.2)] dark:shadow-[0_14px_34px_-12px_rgba(0,0,0,0.55)]'
               : 'bg-white/80 dark:bg-[#15131E]/80 border-[#E6E3EF]/85 dark:border-[#282438]/85 shadow-[0_6px_22px_-8px_rgba(109,74,255,0.12)]'
           }`}
         >
@@ -304,18 +344,19 @@ export function FloatingHeader({
           </nav>
 
           {/* Zone 3: Globe-only Language Switcher + Search-icon to /search + Always-open Profile Dropdown */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="relative flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => {
+                  setIsMobileOpen(false);
                   setIsProfileMenuOpen(false);
                   setIsLangMenuOpen((prev) => !prev);
                 }}
                 aria-expanded={isLangMenuOpen}
                 aria-label={isEn ? `Change language (${lang.toUpperCase()})` : `เปลี่ยนภาษา (${lang.toUpperCase()})`}
                 title={isEn ? 'Switch language' : 'สลับภาษาเว็บไซต์'}
-                className={`flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                className={`flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors cursor-pointer shrink-0 ${
                   isLangMenuOpen
                     ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
                     : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF]'
@@ -365,13 +406,14 @@ export function FloatingHeader({
             <button
               type="button"
               onClick={() => {
+                setIsMobileOpen(false);
                 setIsLangMenuOpen(false);
                 setIsProfileMenuOpen(false);
                 onOpenSearch();
               }}
               aria-label={isEn ? 'Search' : 'ค้นหา'}
               title={isEn ? 'Search' : 'ค้นหา'}
-              className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full border border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF] transition-colors shrink-0 cursor-pointer"
+              className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF] transition-colors shrink-0 cursor-pointer"
             >
               <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
             </button>
@@ -381,6 +423,7 @@ export function FloatingHeader({
               <button
                 type="button"
                 onClick={() => {
+                  setIsMobileOpen(false);
                   setIsLangMenuOpen(false);
                   setIsProfileMenuOpen((prev) => !prev);
                 }}
@@ -401,7 +444,7 @@ export function FloatingHeader({
                       ? 'Menu: Sign In · Theme · Help'
                       : 'เข้าสู่ระบบ · ธีม · ช่วยเหลือ'
                 }
-                className={`relative flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer overflow-hidden p-0 ${
+                className={`relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer overflow-hidden p-0 ${
                   isProfileMenuOpen
                     ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
                     : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF]'
@@ -578,7 +621,11 @@ export function FloatingHeader({
 
             <button
               type="button"
-              onClick={() => setIsMobileOpen((prev) => !prev)}
+              onClick={() => {
+                setIsLangMenuOpen(false);
+                setIsProfileMenuOpen(false);
+                setIsMobileOpen((prev) => !prev);
+              }}
               aria-label={
                 isEn
                   ? isMobileOpen
@@ -589,7 +636,11 @@ export function FloatingHeader({
                     : 'เปิดเมนู'
               }
               aria-expanded={isMobileOpen}
-              className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] text-[#4930A8] dark:text-[#EFEAFF] transition-colors cursor-pointer"
+              className={`lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer ${
+                isMobileOpen
+                  ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
+                  : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] text-[#4930A8] dark:text-[#EFEAFF]'
+              }`}
             >
               {isMobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -746,110 +797,241 @@ export function FloatingHeader({
           )}
         </AnimatePresence>
 
-        {/* Mobile Menu Drawer — Categorized, clean & easy to scan */}
+        {/* Mobile Menu Sheet — Clean 3-Zone Hierarchy (Quick Nav · Collapsible Categories · Settings) */}
         <AnimatePresence>
           {isMobileOpen && (
             <motion.div
               key="header-mobile-drawer"
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:hidden mt-2 rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] shadow-xl p-3.5 max-h-[78vh] overflow-y-auto space-y-3"
+              initial={{ opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:hidden mt-2 rounded-3xl bg-white dark:bg-[#15131E] border border-[#E2DCFF] dark:border-[#2F274B] shadow-[0_24px_60px_-16px_rgba(17,15,25,0.38)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain p-4 space-y-5"
             >
-              <div className="space-y-3">
-                {megaColumns.map((col) => (
-                  <div
-                    key={col.id}
-                    className="space-y-1.5 pb-2.5 border-b border-[#F2EFF9] dark:border-[#221E33] last:border-b-0 last:pb-0"
-                  >
-                    <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8]">
-                      {col.heading}
-                    </p>
-                    <div className="grid grid-cols-2 gap-1">
-                      {col.links
-                        .filter((l) => l.isVisible)
-                        .map((link) => {
-                          const isExternal = link.href.startsWith('http');
-                          const isGalaxy = link.href === '/little-galaxy';
-                          return (
-                            <button
-                              key={link.id}
-                              type="button"
-                              onClick={() => handleLinkClick(link.href)}
-                              className={`py-2 px-2.5 rounded-xl text-xs text-left transition-colors cursor-pointer flex items-center justify-between gap-1.5 min-w-0 ${
-                                isGalaxy
-                                  ? 'bg-[#F4F0FF] dark:bg-[#211A3D] hover:bg-[#EAE2FF] font-semibold text-[#4930A8] dark:text-[#D5C9FF]'
-                                  : 'hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF]'
-                              }`}
-                            >
-                              <span className="inline-flex items-center gap-1.5 truncate">
-                                {isGalaxy && <Dices className="w-3.5 h-3.5 text-[#6D4AFF] shrink-0" />}
-                                <span className="truncate">{link.label}</span>
-                              </span>
-                              {isExternal && <ArrowUpRight className="w-3.5 h-3.5 opacity-60 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Info & Support Section */}
-                <div className="space-y-1.5 pt-0.5">
-                  <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8E89A3] dark:text-[#8E88A8]">
-                    {isEn ? 'Info & Support' : 'ข้อมูลเว็บไซต์'}
+              {/* Section 1: Main Quick Navigation (2-col clean icon cards with active highlight) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6D4AFF] dark:text-[#B9A7FF]">
+                    {isEn ? 'Main Menu' : 'เมนูหลัก'}
                   </p>
-                  <div className="grid grid-cols-3 gap-1">
+                  <span className="text-[11px] text-[#777584] dark:text-[#A19DB2]">
+                    {isEn ? 'Tap to go' : 'เลือกหน้าที่ต้องการ'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {menuItems.map((item) => {
+                    const isExternal = item.href.startsWith('http');
+                    const isActive =
+                      !isExternal &&
+                      (item.href === '/'
+                        ? currentPath === '/'
+                        : currentPath === item.href || currentPath.startsWith(`${item.href}/`));
+
+                    const getNavIcon = () => {
+                      if (item.href === '/') return <Home className="w-4 h-4 shrink-0" />;
+                      if (item.href === '/news') return <Newspaper className="w-4 h-4 shrink-0" />;
+                      if (item.href === '/schedule') return <Calendar className="w-4 h-4 shrink-0" />;
+                      if (item.href === '/prize-guide') return <BookOpen className="w-4 h-4 shrink-0" />;
+                      if (item.href.startsWith('/works')) return <Disc3 className="w-4 h-4 shrink-0" />;
+                      if (item.href.startsWith('/dice')) return <Sparkles className="w-4 h-4 shrink-0" />;
+                      if (item.href === '/gallery') return <ImageIcon className="w-4 h-4 shrink-0" />;
+                      if (item.href === '/little-galaxy') return <Dices className="w-4 h-4 shrink-0" />;
+                      return <Compass className="w-4 h-4 shrink-0" />;
+                    };
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleLinkClick(item.href)}
+                        className={`min-h-[46px] px-3 py-2 rounded-2xl border text-left text-xs font-semibold transition-colors flex items-center gap-2.5 min-w-0 cursor-pointer ${
+                          isActive
+                            ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-[0_8px_20px_-8px_rgba(109,74,255,0.6)]'
+                            : 'bg-[#F8F6FF] dark:bg-[#1C182B] border-[#EAE4FC] dark:border-[#2A2442] text-[#22212A] dark:text-[#F4F3F8] hover:border-[#6D4AFF]/50'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-xl inline-flex items-center justify-center shrink-0 ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-white dark:bg-[#251F3A] text-[#6D4AFF] dark:text-[#B9A7FF]'
+                          }`}
+                        >
+                          {getNavIcon()}
+                        </span>
+                        <span className="truncate flex-1">{item.label}</span>
+                        {isExternal && <ArrowUpRight className="w-3.5 h-3.5 opacity-65 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 2: Organized Category Accordions (Prevents clutter from 20+ links at once) */}
+              <div className="space-y-2">
+                <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-[#777584] dark:text-[#A19DB2]">
+                  {isEn ? 'All Categories' : 'หมวดหมู่ทั้งหมด'}
+                </p>
+
+                <div className="rounded-2xl border border-[#EAE4FC] dark:border-[#2A2442] bg-[#FAF9FD] dark:bg-[#191527] divide-y divide-[#EAE4FC] dark:divide-[#27223B] overflow-hidden">
+                  {megaColumns.map((col) => {
+                    const visibleLinks = col.links.filter((l) => l.isVisible);
+                    if (visibleLinks.length === 0) return null;
+                    const isExpanded = openMobileCategory === col.id;
+
+                    const getCatIcon = () => {
+                      if (col.href.startsWith('/dice')) return <Users className="w-4 h-4 text-[#6D4AFF] shrink-0" />;
+                      if (col.href.startsWith('/works')) return <Disc3 className="w-4 h-4 text-[#6D4AFF] shrink-0" />;
+                      if (col.href.startsWith('/extension')) return <Puzzle className="w-4 h-4 text-[#6D4AFF] shrink-0" />;
+                      if (col.href.startsWith('/little-galaxy')) return <Dices className="w-4 h-4 text-[#6D4AFF] shrink-0" />;
+                      return <Compass className="w-4 h-4 text-[#6D4AFF] shrink-0" />;
+                    };
+
+                    return (
+                      <div key={col.id}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenMobileCategory((prev) => (prev === col.id ? null : col.id))
+                          }
+                          aria-expanded={isExpanded}
+                          className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#F3EFFF]/65 dark:hover:bg-[#221C38]/65 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-7 h-7 rounded-xl bg-white dark:bg-[#231D38] border border-[#EAE4FC] dark:border-[#322B4E] inline-flex items-center justify-center shrink-0">
+                              {getCatIcon()}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8] truncate">
+                                {col.heading}
+                              </p>
+                              <p className="text-[10px] text-[#777584] dark:text-[#A19DB2] truncate">
+                                {col.englishHeading} · {visibleLinks.length}{' '}
+                                {isEn ? 'pages' : 'หน้า'}
+                              </p>
+                            </div>
+                          </div>
+                          <ChevronDown
+                            className={`w-4 h-4 text-[#777584] dark:text-[#A19DB2] transition-transform duration-200 shrink-0 ${
+                              isExpanded ? 'rotate-180 text-[#6D4AFF]' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {isExpanded && (
+                          <div className="px-3 pb-3 pt-1 bg-white/75 dark:bg-[#14111F]/70 grid grid-cols-2 gap-1.5">
+                            {visibleLinks.map((link) => {
+                              const isExternal = link.href.startsWith('http');
+                              const isLinkActive =
+                                !isExternal &&
+                                (link.href === '/'
+                                  ? currentPath === '/'
+                                  : currentPath === link.href || currentPath.startsWith(`${link.href}/`));
+                              return (
+                                <button
+                                  key={link.id}
+                                  type="button"
+                                  onClick={() => handleLinkClick(link.href)}
+                                  className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center justify-between gap-1.5 min-w-0 transition-colors cursor-pointer ${
+                                    isLinkActive
+                                      ? 'bg-[#EFEAFF] dark:bg-[#271F47] text-[#4930A8] dark:text-[#D5C9FF] font-semibold'
+                                      : 'bg-[#F8F6FC] dark:bg-[#1D192B] text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF]'
+                                  }`}
+                                >
+                                  <span className="truncate">{link.label}</span>
+                                  {isExternal && (
+                                    <ArrowUpRight className="w-3.5 h-3.5 opacity-65 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Info & Support Accordion */}
+                  <div>
                     <button
                       type="button"
-                      onClick={() => handleLinkClick('/about')}
-                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
+                      onClick={() =>
+                        setOpenMobileCategory((prev) =>
+                          prev === 'info-support' ? null : 'info-support'
+                        )
+                      }
+                      aria-expanded={openMobileCategory === 'info-support'}
+                      className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#F3EFFF]/65 dark:hover:bg-[#221C38]/65 transition-colors cursor-pointer"
                     >
-                      {isEn ? 'About' : 'เกี่ยวกับ'}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-7 h-7 rounded-xl bg-white dark:bg-[#231D38] border border-[#EAE4FC] dark:border-[#322B4E] inline-flex items-center justify-center shrink-0">
+                          <Info className="w-4 h-4 text-[#6D4AFF] shrink-0" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8] truncate">
+                            {isEn ? 'Info & Support' : 'ข้อมูลเว็บและช่วยเหลือ'}
+                          </p>
+                          <p className="text-[10px] text-[#777584] dark:text-[#A19DB2] truncate">
+                            {isEn ? 'About · Contact · Help' : 'เกี่ยวกับเว็บ · ติดต่อ · คู่มือช่วยเหลือ'}
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#777584] dark:text-[#A19DB2] transition-transform duration-200 shrink-0 ${
+                          openMobileCategory === 'info-support' ? 'rotate-180 text-[#6D4AFF]' : ''
+                        }`}
+                      />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleLinkClick('/contact')}
-                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
-                    >
-                      {isEn ? 'Contact' : 'ติดต่อ'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleLinkClick('/help')}
-                      className="py-2 px-2 rounded-xl hover:bg-[#F6F4FC] dark:hover:bg-[#1E1933] text-xs font-medium text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#D5C9FF] text-center transition-colors cursor-pointer truncate"
-                    >
-                      {isEn ? 'Help' : 'ช่วยเหลือ'}
-                    </button>
+
+                    {openMobileCategory === 'info-support' && (
+                      <div className="px-3 pb-3 pt-1 bg-white/75 dark:bg-[#14111F]/70 grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleLinkClick('/about')}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        >
+                          {isEn ? 'About' : 'เกี่ยวกับ'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLinkClick('/contact')}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        >
+                          {isEn ? 'Contact' : 'ติดต่อ'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLinkClick('/help')}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        >
+                          {isEn ? 'Help' : 'ช่วยเหลือ'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-[#E6E3EF] dark:border-[#282438] space-y-2.5">
+              {/* Section 3: Account & Preferences Card */}
+              <div className="pt-3 border-t border-[#E6E3EF] dark:border-[#282438] space-y-2.5">
                 {memberUser ? (
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => handleLinkClick('/dashboard')}
-                      className="py-2.5 px-3 rounded-full bg-[#EFEAFF]/80 dark:bg-[#241C42]/80 text-[#4930A8] dark:text-[#DFD5FF] border border-[#6D4AFF]/25 text-xs font-semibold flex items-center justify-between cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-2xl bg-[#EFEAFF] dark:bg-[#241C42] text-[#4930A8] dark:text-[#DFD5FF] border border-[#DFD6FF] dark:border-[#392E63] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <UserCheck className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{isEn ? 'Dashboard' : 'แดชบอร์ด'}</span>
-                      </span>
-                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                      <UserCheck className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{isEn ? 'Dashboard' : 'แดชบอร์ด'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleLinkClick('/gallery/upload')}
-                      className="py-2.5 px-3 rounded-full bg-[#6D4AFF]/88 hover:bg-[#6D4AFF] text-white text-xs font-semibold flex items-center justify-between cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-2xl bg-[#6D4AFF] hover:bg-[#5B3DF5] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <Upload className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{isEn ? 'Share Media' : 'แบ่งปันสื่อ'}</span>
-                      </span>
-                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                      <Upload className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{isEn ? 'Share Media' : 'แบ่งปันสื่อ'}</span>
                     </button>
                   </div>
                 ) : (
@@ -863,17 +1045,17 @@ export function FloatingHeader({
                       }
                       handleLinkClick('/login');
                     }}
-                    className="w-full py-2.5 px-4 rounded-full bg-[#6D4AFF]/88 hover:bg-[#6D4AFF] text-white text-xs font-semibold flex items-center justify-between cursor-pointer"
+                    className="w-full min-h-[44px] px-4 rounded-2xl bg-[#6D4AFF] hover:bg-[#5B3DF5] text-white text-xs font-semibold flex items-center justify-between cursor-pointer shadow-xs"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <LogIn className="w-4 h-4" />
+                      <LogIn className="w-4 h-4 shrink-0" />
                       <span>
                         {isEn
                           ? 'PRIZE Sign In / Sign Up'
                           : 'เข้าสู่ระบบ / สมัครสมาชิก พี่ไพรซ์'}
                       </span>
                     </span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <ArrowUpRight className="w-4 h-4 shrink-0" />
                   </button>
                 )}
 
@@ -882,35 +1064,66 @@ export function FloatingHeader({
                   onAfterClick={() => setIsMobileOpen(false)}
                 />
 
-                <div className="flex items-center justify-between gap-2">
+                {/* Clean Theme + Language Row */}
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={onToggleTheme}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EFEAFF]/80 dark:bg-[#2A214B]/75 border border-[#6D4AFF]/25 text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] cursor-pointer"
+                    className="min-h-[42px] px-3 rounded-2xl bg-[#F8F6FC] dark:bg-[#1D192B] border border-[#E6E3EF] dark:border-[#2E2845] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {isDark ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5" />}
+                    {isDark ? (
+                      <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-[#6D4AFF] shrink-0" />
+                    )}
                     <span>{isDark ? (isEn ? 'Light Mode' : 'ธีมสว่าง') : (isEn ? 'Dark Mode' : 'ธีมมืด')}</span>
                   </button>
 
-                  <div className="flex flex-wrap items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileLangOpen((prev) => !prev)}
+                    aria-expanded={isMobileLangOpen}
+                    className={`min-h-[42px] px-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                      isMobileLangOpen
+                        ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white'
+                        : 'bg-[#F8F6FC] dark:bg-[#1D192B] border-[#E6E3EF] dark:border-[#2E2845] text-[#22212A] dark:text-[#F4F3F8]'
+                    }`}
+                  >
+                    <Globe className="w-4 h-4 shrink-0" />
+                    <span>
+                      {LANGUAGE_OPTIONS.find((opt) => opt.code === lang)?.nativeLabel ||
+                        lang.toUpperCase()}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform shrink-0 ${
+                        isMobileLangOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {isMobileLangOpen && (
+                  <div className="grid grid-cols-2 gap-1.5 p-2 rounded-2xl bg-[#F8F6FC] dark:bg-[#1B1729] border border-[#EAE4FC] dark:border-[#2A2442]">
                     {LANGUAGE_OPTIONS.map((opt) => (
                       <button
                         key={opt.code}
                         type="button"
-                        onClick={() => setLang(opt.code)}
-                        aria-label={opt.nativeLabel}
-                        title={opt.nativeLabel}
-                        className={`px-2 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                        onClick={() => {
+                          setLang(opt.code);
+                          setIsMobileLangOpen(false);
+                        }}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                           lang === opt.code
                             ? 'bg-[#6D4AFF] text-white'
-                            : 'bg-[#EFEAFF]/70 dark:bg-[#1E1933] text-[#4930A8] dark:text-[#A19DB2] hover:text-[#6D4AFF]'
+                            : 'bg-white dark:bg-[#231E36] text-[#22212A] dark:text-[#F4F3F8]'
                         }`}
                       >
-                        {opt.shortLabel}
+                        <span className="truncate">{opt.nativeLabel}</span>
+                        <span className="text-[10px] opacity-75">{opt.shortLabel}</span>
                       </button>
                     ))}
                   </div>
-                </div>
+                )}
               </div>
             </motion.div>
           )}
