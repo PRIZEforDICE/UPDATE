@@ -64,27 +64,29 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
   const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
   const currentSlideId = items[safeIndex]?.id;
 
-  // Preload only current & adjacent slides at viewport-appropriate resolution
+  // Defer adjacent slide preloading so initial hero LCP & interaction finish first
   useEffect(() => {
     if (typeof Image === 'undefined' || items.length === 0) return;
-    const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 800 : 1280;
-    const indices = [
-      safeIndex,
-      (safeIndex + 1) % items.length,
-      (safeIndex - 1 + items.length) % items.length,
-    ];
-    const seen = new Set<string>();
-    indices.forEach((idx) => {
-      const item = items[idx];
-      if (!item || isAnyVideoUrl(item.image)) return;
-      const url = resolveOptimizedImageUrl(item.image, targetW);
-      if (url && !seen.has(url)) {
-        seen.add(url);
-        const preloader = new Image();
-        preloader.decoding = 'async';
-        preloader.src = url;
-      }
-    });
+    const timer = window.setTimeout(() => {
+      const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 800 : 1280;
+      const indices = [
+        (safeIndex + 1) % items.length,
+        (safeIndex - 1 + items.length) % items.length,
+      ];
+      const seen = new Set<string>();
+      indices.forEach((idx) => {
+        const item = items[idx];
+        if (!item || isAnyVideoUrl(item.image)) return;
+        const url = resolveOptimizedImageUrl(item.image, targetW);
+        if (url && !seen.has(url)) {
+          seen.add(url);
+          const preloader = new Image();
+          preloader.decoding = 'async';
+          preloader.src = url;
+        }
+      });
+    }, 1400);
+    return () => window.clearTimeout(timer);
   }, [items, safeIndex]);
 
   useEffect(() => {
@@ -311,7 +313,7 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                       autoPlay={!isLightboxOpen}
                       loop
                       playsInline
-                      preload="auto"
+                      preload="metadata"
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}

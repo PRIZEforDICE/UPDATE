@@ -14,7 +14,7 @@ class GalaxySeasonAudioPlayer {
     if (!this.audio) {
       const el = new Audio(SEASON_AUDIO_SRC);
       el.loop = true;
-      el.preload = 'auto';
+      el.preload = 'none';
       el.volume = 0;
       this.audio = el;
     }

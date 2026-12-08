@@ -717,6 +717,74 @@ export interface PublicRuntimeClientConfig {
   supabaseAnonKey?: string;
 }
 
+function buildCompactBootstrapCms(cmsState?: Record<string, unknown>): Record<string, unknown> | null {
+  if (!cmsState || typeof cmsState !== 'object') return null;
+  const keys = [
+    '_updatedAt',
+    '_meta',
+    'siteSettings',
+    'menus',
+    'spotlights',
+    'homepageSections',
+    'banners',
+    'todayUpdates',
+    'dicePicks',
+    'news',
+    'schedules',
+    'artists',
+    'artistFacts',
+    'diceCategoryBlocks',
+    'works',
+    'workCategoryBlocks',
+    'prizeGuide',
+    'engagementMetrics',
+  ];
+  const out: Record<string, unknown> = {};
+  let hasAny = false;
+  for (const k of keys) {
+    if (k in cmsState && cmsState[k] !== undefined) {
+      out[k] = cmsState[k];
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : null;
+}
+
+function resolveHeroPreloadHref(cmsState?: Record<string, unknown>): string | null {
+  const banners = Array.isArray(cmsState?.banners)
+    ? (cmsState.banners as Array<{ image?: string; isActive?: boolean; order?: number }>)
+    : [];
+  const active = banners
+    .filter((b) => b && b.isActive !== false && typeof b.image === 'string' && b.image.trim())
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  if (active.length === 0) return null;
+  const raw = active[0].image!.trim();
+  const clean = raw.split('?')[0].split('#')[0].toLowerCase();
+  if (
+    clean.endsWith('.mp4') ||
+    clean.endsWith('.webm') ||
+    clean.endsWith('.mov') ||
+    clean.endsWith('.m4v')
+  ) {
+    return null;
+  }
+  if (
+    clean.startsWith('/assets/aistudio/') ||
+    clean.startsWith('/uploads/') ||
+    clean.startsWith('/src/assets/images/')
+  ) {
+    if (
+      clean.endsWith('.png') ||
+      clean.endsWith('.jpg') ||
+      clean.endsWith('.jpeg') ||
+      clean.endsWith('.webp')
+    ) {
+      return `/api/media/opt?src=${encodeURIComponent(raw.split('#')[0])}&w=1280`;
+    }
+  }
+  return raw;
+}
+
 export function injectSeoAndSsrIntoHtml(
   templateHtml: string,
   origin: string,
@@ -743,6 +811,16 @@ export function injectSeoAndSsrIntoHtml(
           .replace(/&/g, '\\u0026')};</script>`
       : '';
 
+  const isAdminPath = pathname === '/admin' || pathname.startsWith('/admin/');
+  const compactBootstrap = !isAdminPath ? buildCompactBootstrapCms(cmsState) : null;
+  const bootstrapCmsScript = compactBootstrap
+    ? `<script>window.__PFD_BOOTSTRAP_CMS__=${JSON.stringify(compactBootstrap)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')};</script>`
+    : '';
+  const heroPreloadHref = pathname === '/' ? resolveHeroPreloadHref(cmsState) : null;
+
   const headTags = [
     `<title>${escapeHtml(meta.title)}</title>`,
     `<meta name="description" content="${escapeHtml(meta.description)}" />`,
@@ -753,6 +831,9 @@ export function injectSeoAndSsrIntoHtml(
     `<link rel="shortcut icon" href="/favicon.ico" />`,
     `<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />`,
     `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+    heroPreloadHref
+      ? `<link rel="preload" as="image" href="${escapeHtml(heroPreloadHref)}" fetchpriority="high" />`
+      : '',
     `<meta name="application-name" content="PRIZE FOR DICE" />`,
     `<meta property="og:site_name" content="PRIZE FOR DICE" />`,
     `<meta property="og:title" content="${escapeHtml(meta.title)}" />`,
@@ -768,6 +849,7 @@ export function injectSeoAndSsrIntoHtml(
     `<link rel="alternate" type="text/markdown" title="Markdown" href="${escapeHtml(meta.canonicalPath)}" />`,
     `<link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />`,
     runtimeConfigScript,
+    bootstrapCmsScript,
     `<script type="application/ld+json">${jsonLd}</script>`,
   ]
     .filter(Boolean)

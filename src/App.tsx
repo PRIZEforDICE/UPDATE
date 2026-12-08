@@ -142,25 +142,13 @@ const LittleGalaxyPage = lazy(() =>
 import { AdminAuthProvider } from './context/AdminAuthContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { MemberAuthProvider } from './context/MemberAuthContext';
-import {
-  localizeDiceBlocks,
-  localizeDicePicks,
-  localizeFacts,
-  localizeGallery,
-  localizeMegaColumns,
-  localizeMembers,
-  localizeMenuItems,
-  localizeNewsItems,
-  localizeSchedules,
-  localizeSiteSettings,
-  localizeSpotlights,
-  localizeTodayUpdates,
-  localizeWorkBlocks,
-  localizeWorkItems,
-} from './data/enTranslations';
 import { OFFICIAL_DICE_SOCIAL_LINKS } from './data/artists';
 import { cmsStore } from './services/cmsStore';
-import { contentRepository } from './services/contentRepository';
+import {
+  contentRepository,
+  getLoadedEnTranslations,
+  loadEnTranslationsModule,
+} from './services/contentRepository';
 import { GalleryItem, NewsItem, ScheduleEvent, WorkItem, WorkSectionSlug } from './types/cms';
 
 const WORK_SECTION_SLUGS: WorkSectionSlug[] = ['music', 'albums'];
@@ -344,6 +332,25 @@ function AppContent() {
     }
   });
 
+  const [enTranslatorMod, setEnTranslatorMod] = useState<Awaited<
+    ReturnType<typeof loadEnTranslationsModule>
+  > | null>(() => getLoadedEnTranslations());
+
+  // Lazy-load non-Thai translations only when a non-Thai language is active
+  useEffect(() => {
+    if (lang === 'th') return;
+    let active = true;
+    if (!enTranslatorMod) {
+      void loadEnTranslationsModule().then((mod) => {
+        if (active) setEnTranslatorMod(mod);
+      });
+    }
+    void cmsStore.hydrateTranslations();
+    return () => {
+      active = false;
+    };
+  }, [lang, enTranslatorMod]);
+
   // Trigger re-read whenever Admin CMS updates, hydrate server state on mount, and re-sync when switching tabs/windows
   useEffect(() => {
     let lastTabSyncAt = Date.now();
@@ -365,7 +372,9 @@ function AppContent() {
     window.addEventListener('pfd-cms-updated', onCmsUpdated);
     window.addEventListener('focus', onWindowFocus);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    void cmsStore.hydrateFromServer();
+    if (!cmsStore.wasBootstrapped()) {
+      void cmsStore.hydrateFromServer();
+    }
     const unsubscribeRealtime = cmsStore.subscribeRealtimeSync();
     return () => {
       unsubscribeRealtime();
@@ -390,10 +399,10 @@ function AppContent() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(warmHomepageChunks, { timeout: 1400 });
+      const idleId = w.requestIdleCallback(warmHomepageChunks, { timeout: 2400 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(warmHomepageChunks, 900);
+    const timer = window.setTimeout(warmHomepageChunks, 1800);
     return () => window.clearTimeout(timer);
   }, [pathname]);
 
@@ -401,69 +410,6 @@ function AppContent() {
     if (pathname === '/admin' || pathname.startsWith('/admin/')) {
       void cmsStore.hydrateFromServer({ force: true });
     }
-  }, [pathname]);
-
-  const visitorSessionIdRef = useRef<string | null>(null);
-  if (!visitorSessionIdRef.current) {
-    visitorSessionIdRef.current =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  useEffect(() => {
-    const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
-    if (isAdminRoute) return;
-
-    const sessionId = visitorSessionIdRef.current;
-    if (!sessionId) return;
-
-    const sendHeartbeat = () => {
-      if (document.visibilityState === 'hidden') return;
-      fetch('/api/analytics/presence', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, path: pathname }),
-        keepalive: true,
-      }).catch(() => {});
-    };
-
-    const sendLeavingBeacon = () => {
-      try {
-        const payload = JSON.stringify({ sessionId, path: pathname, leaving: true });
-        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-          const blob = new Blob([payload], { type: 'application/json' });
-          navigator.sendBeacon('/api/analytics/presence', blob);
-        } else {
-          fetch('/api/analytics/presence', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: payload,
-            keepalive: true,
-          }).catch(() => {});
-        }
-      } catch {
-        // Ignore offline/unload errors
-      }
-    };
-
-    sendHeartbeat();
-    const intervalId = window.setInterval(sendHeartbeat, 20_000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        sendHeartbeat();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', sendLeavingBeacon);
-    window.addEventListener('beforeunload', sendLeavingBeacon);
-
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', sendLeavingBeacon);
-      window.removeEventListener('beforeunload', sendLeavingBeacon);
-    };
   }, [pathname]);
 
   useEffect(() => {
@@ -529,36 +475,57 @@ function AppContent() {
     artistInfo,
   } = useMemo(() => {
     void cmsVersion;
-    const localizedSettings = localizeSiteSettings(contentRepository.getSiteSettings(), lang);
+    const rawSettings = contentRepository.getSiteSettings();
     const rawNavigation = contentRepository.getNavigation();
-    const localizedNavigation = {
-      menuItems: localizeMenuItems(rawNavigation.menuItems, lang),
-      megaMenuColumns: localizeMegaColumns(rawNavigation.megaMenuColumns, lang),
-      megaMenuSpotlights: localizeSpotlights(rawNavigation.megaMenuSpotlights, lang),
-    };
     const rawHomepage = contentRepository.getHomepageConfig();
-    const localizedHomepage = {
-      ...rawHomepage,
-      todayUpdates: localizeTodayUpdates(rawHomepage.todayUpdates, lang),
-      dicePicks: localizeDicePicks(rawHomepage.dicePicks, lang),
-    };
+    const rawNews = contentRepository.getPublishedNews();
+    const rawSchedules = contentRepository.getSchedules();
+    const rawWorkBlocks = contentRepository.getWorkCategoryBlocks();
+    const rawWorks = contentRepository.getWorks();
+    const rawGallery = contentRepository.getGallery();
+    const rawDiceBlocks = contentRepository.getDiceCategoryBlocks();
     const rawArtistInfo = contentRepository.getArtistInformation();
+
+    if (lang === 'th' || !enTranslatorMod) {
+      return {
+        siteSettings: rawSettings,
+        navigation: rawNavigation,
+        homepage: rawHomepage,
+        news: rawNews,
+        schedules: rawSchedules,
+        workBlocks: rawWorkBlocks,
+        works: rawWorks,
+        gallery: rawGallery,
+        diceBlocks: rawDiceBlocks,
+        artistInfo: rawArtistInfo,
+      };
+    }
+
+    const tr = enTranslatorMod;
     return {
-      siteSettings: localizedSettings,
-      navigation: localizedNavigation,
-      homepage: localizedHomepage,
-      news: localizeNewsItems(contentRepository.getPublishedNews(), lang),
-      schedules: localizeSchedules(contentRepository.getSchedules(), lang),
-      workBlocks: localizeWorkBlocks(contentRepository.getWorkCategoryBlocks(), lang),
-      works: localizeWorkItems(contentRepository.getWorks(), lang),
-      gallery: localizeGallery(contentRepository.getGallery(), lang),
-      diceBlocks: localizeDiceBlocks(contentRepository.getDiceCategoryBlocks(), lang),
+      siteSettings: tr.localizeSiteSettings(rawSettings, lang),
+      navigation: {
+        menuItems: tr.localizeMenuItems(rawNavigation.menuItems, lang),
+        megaMenuColumns: tr.localizeMegaColumns(rawNavigation.megaMenuColumns, lang),
+        megaMenuSpotlights: tr.localizeSpotlights(rawNavigation.megaMenuSpotlights, lang),
+      },
+      homepage: {
+        ...rawHomepage,
+        todayUpdates: tr.localizeTodayUpdates(rawHomepage.todayUpdates, lang),
+        dicePicks: tr.localizeDicePicks(rawHomepage.dicePicks, lang),
+      },
+      news: tr.localizeNewsItems(rawNews, lang),
+      schedules: tr.localizeSchedules(rawSchedules, lang),
+      workBlocks: tr.localizeWorkBlocks(rawWorkBlocks, lang),
+      works: tr.localizeWorkItems(rawWorks, lang),
+      gallery: tr.localizeGallery(rawGallery, lang),
+      diceBlocks: tr.localizeDiceBlocks(rawDiceBlocks, lang),
       artistInfo: {
-        members: localizeMembers(rawArtistInfo.members, lang),
-        facts: localizeFacts(rawArtistInfo.facts, lang),
+        members: tr.localizeMembers(rawArtistInfo.members, lang),
+        facts: tr.localizeFacts(rawArtistInfo.facts, lang),
       },
     };
-  }, [cmsVersion, lang]);
+  }, [cmsVersion, lang, enTranslatorMod]);
 
   // Title, OpenGraph, Twitter, canonical, and robots meta are kept synced in the pathname effect above.
 

@@ -1,12 +1,24 @@
 import { Language } from '../context/LanguageContext';
-import {
-  localizeGallery,
-  localizeMembers,
-  localizeNewsItems,
-  localizeSchedules,
-  localizeWorkItems,
-} from '../data/enTranslations';
 import { megaMenuColumns } from '../data/navigation';
+
+type EnTranslationsModule = typeof import('../data/enTranslations');
+let enTranslationsCache: EnTranslationsModule | null = null;
+let enTranslationsPromise: Promise<EnTranslationsModule> | null = null;
+
+export function getLoadedEnTranslations(): EnTranslationsModule | null {
+  return enTranslationsCache;
+}
+
+export async function loadEnTranslationsModule(): Promise<EnTranslationsModule> {
+  if (enTranslationsCache) return enTranslationsCache;
+  if (!enTranslationsPromise) {
+    enTranslationsPromise = import('../data/enTranslations').then((mod) => {
+      enTranslationsCache = mod;
+      return mod;
+    });
+  }
+  return enTranslationsPromise;
+}
 import {
   ArtistMember,
   EventType,
@@ -146,17 +158,20 @@ export const contentRepository = {
     const rawGallery = cmsStore.getGalleryItems();
     const rawArtists = cmsStore.getArtists();
 
-    const enNews = localizeNewsItems(rawNews, 'en');
-    const enSchedules = localizeSchedules(rawSchedules, 'en');
-    const enWorks = localizeWorkItems(rawWorks, 'en');
-    const enGallery = localizeGallery({ albums: [], items: rawGallery }, 'en').items;
-    const enArtists = localizeMembers(rawArtists, 'en');
+    const tr = enTranslationsCache;
+    const enNews = tr ? tr.localizeNewsItems(rawNews, 'en') : rawNews;
+    const enSchedules = tr ? tr.localizeSchedules(rawSchedules, 'en') : rawSchedules;
+    const enWorks = tr ? tr.localizeWorkItems(rawWorks, 'en') : rawWorks;
+    const enGallery = tr
+      ? tr.localizeGallery({ albums: [], items: rawGallery }, 'en').items
+      : rawGallery;
+    const enArtists = tr ? tr.localizeMembers(rawArtists, 'en') : rawArtists;
 
-    const newsList = lang === 'en' ? enNews : rawNews;
-    const schedulesList = lang === 'en' ? enSchedules : rawSchedules;
-    const worksList = lang === 'en' ? enWorks : rawWorks;
-    const galleryList = lang === 'en' ? enGallery : rawGallery;
-    const artistsList = lang === 'en' ? enArtists : rawArtists;
+    const newsList = lang !== 'th' ? enNews : rawNews;
+    const schedulesList = lang !== 'th' ? enSchedules : rawSchedules;
+    const worksList = lang !== 'th' ? enWorks : rawWorks;
+    const galleryList = lang !== 'th' ? enGallery : rawGallery;
+    const artistsList = lang !== 'th' ? enArtists : rawArtists;
 
     const q = query.trim().toLowerCase();
     if (!q) {

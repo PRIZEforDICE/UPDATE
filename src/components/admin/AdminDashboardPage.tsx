@@ -20,8 +20,6 @@ import {
   Menu,
   Moon,
   Newspaper,
-  Radio,
-  RefreshCw,
   Search,
   Settings,
   SlidersHorizontal,
@@ -312,14 +310,6 @@ function AdminDashboardShell({
   const [justSaved, setJustSaved] = useState(false);
   const [syncWarning, setSyncWarning] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
-  const [liveVisitors, setLiveVisitors] = useState<{
-    activeVisitors: number;
-    peakToday: number;
-    todayVisitors: number;
-    activeRoutes: Array<{ path: string; count: number }>;
-    updatedAt: number;
-  } | null>(null);
-  const [loadingVisitors, setLoadingVisitors] = useState(false);
   const [contactStats, setContactStats] = useState<{ total: number; newCount: number } | null>(null);
   const [galaxyStarCount, setGalaxyStarCount] = useState<number | null>(null);
 
@@ -353,51 +343,10 @@ function AdminDashboardShell({
     }
   }, [accessToken]);
 
-  const fetchLiveVisitors = useCallback(async () => {
-    if (!accessToken) return;
-    setLoadingVisitors(true);
-    try {
-      const res = await fetch('/api/admin/live-visitors', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        activeVisitors?: number;
-        peakToday?: number;
-        todayVisitors?: number;
-        activeRoutes?: Array<{ path: string; count: number }>;
-        updatedAt?: number;
-      };
-      if (data.ok) {
-        setLiveVisitors({
-          activeVisitors: typeof data.activeVisitors === 'number' ? data.activeVisitors : 0,
-          peakToday: typeof data.peakToday === 'number' ? data.peakToday : 0,
-          todayVisitors: typeof data.todayVisitors === 'number' ? data.todayVisitors : 0,
-          activeRoutes: Array.isArray(data.activeRoutes) ? data.activeRoutes : [],
-          updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
-        });
-      }
-    } catch {
-      // Ignore transient network errors
-    } finally {
-      setLoadingVisitors(false);
-    }
-  }, [accessToken]);
-
   useEffect(() => {
     if (!accessToken) return;
-    void fetchLiveVisitors();
     void fetchOverviewStats();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void fetchLiveVisitors();
-      }
-    }, 10_000);
-    return () => window.clearInterval(timer);
-  }, [accessToken, fetchLiveVisitors, fetchOverviewStats]);
+  }, [accessToken, fetchOverviewStats]);
 
   useEffect(() => {
     if (activeSection === 'overview' || activeSection === 'contact-inbox') {
@@ -965,66 +914,6 @@ function AdminDashboardShell({
         )}
 
         <main className="flex-1 p-4 sm:p-8 lg:p-10 max-w-5xl w-full mx-auto space-y-5">
-          {/* Compact Real-Time Visitor Monitor */}
-          <section
-            aria-label="จำนวนผู้เข้าชมเว็บไซต์ ณ ขณะนี้ (เฉพาะแอดมิน)"
-            className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#14121C] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-4"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                <Radio className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8]">
-                    ผู้เข้าชมเว็บไซต์ ณ ขณะนี้
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-[#F1ECFF] dark:bg-[#241D3D] text-[#4930A8] dark:text-[#D5C9FF] text-[10px] font-semibold">
-                    เฉพาะแอดมิน
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#777584] dark:text-[#A19DB2] mt-0.5 tabular-nums">
-                  <span>สูงสุดวันนี้: {liveVisitors?.peakToday ?? 0} คน</span>
-                  <span>·</span>
-                  <span>ผู้เข้าชมวันนี้: {liveVisitors?.todayVisitors ?? 0} คน</span>
-                  {liveVisitors && liveVisitors.activeRoutes.length > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="truncate">
-                        กำลังดู:{' '}
-                        {liveVisitors.activeRoutes
-                          .slice(0, 3)
-                          .map((r) => `${r.path} (${r.count})`)
-                          .join(', ')}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 shrink-0 ml-auto">
-              <div className="text-right tabular-nums">
-                <span className="text-2xl font-bold text-[#6D4AFF] dark:text-[#B9A7FF] leading-none">
-                  {liveVisitors ? liveVisitors.activeVisitors : '—'}
-                </span>
-                <span className="text-xs font-medium text-[#777584] dark:text-[#A19DB2] ml-1">
-                  คน
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void fetchLiveVisitors()}
-                disabled={loadingVisitors}
-                title="รีเฟรชจำนวนผู้เข้าชม"
-                aria-label="รีเฟรชจำนวนผู้เข้าชม"
-                className="w-8 h-8 rounded-xl border border-[#E8E5F1] dark:border-[#242033] inline-flex items-center justify-center text-[#777584] dark:text-[#A19DB2] hover:border-[#6D4AFF] hover:text-[#6D4AFF] transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingVisitors ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          </section>
-
           {/* Active Section Context Strip */}
           {activeSection !== 'overview' && activeItem && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F2EEFF] dark:bg-[#1B162D] border border-[#E2DAFF] dark:border-[#2F274F] px-4 py-3">

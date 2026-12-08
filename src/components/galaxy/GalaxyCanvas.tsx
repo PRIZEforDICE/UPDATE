@@ -1,4 +1,4 @@
-import { PointerEvent, TouchEvent, useCallback, useEffect, useRef } from 'react';
+import { PointerEvent, TouchEvent, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { GalaxyColorTone, GalaxyMessageStar } from '../../types/galaxy';
 
 export interface GalaxyLaunchRequest {
@@ -368,6 +368,28 @@ const PIP_MAP: Record<1 | 2 | 3 | 4 | 5 | 6, [number, number][]> = {
   ],
 };
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.arcTo(x + w, y, x + w, y + radius, radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+  ctx.lineTo(x + radius, y + h);
+  ctx.arcTo(x, y + h, x, y + h - radius, radius);
+  ctx.lineTo(x, y + radius);
+  ctx.arcTo(x, y, x + radius, y, radius);
+  ctx.closePath();
+}
+
 function drawFourPointStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x, y - r);
@@ -478,8 +500,7 @@ function drawGlowingDice(
   glassGrad.addColorStop(0.55, colors.midFill);
   glassGrad.addColorStop(1, colors.outerFill);
 
-  ctx.beginPath();
-  ctx.roundRect(-half, -half, half * 2, half * 2, radius);
+  drawRoundedRectPath(ctx, -half, -half, half * 2, half * 2, radius);
   ctx.fillStyle = glassGrad;
   ctx.fill();
 
@@ -492,8 +513,7 @@ function drawGlowingDice(
   ctx.stroke();
 
   // Subtle top prism shine
-  ctx.beginPath();
-  ctx.roundRect(-half + 2, -half + 1.8, half * 2 - 4, half * 0.7, radius * 0.7);
+  drawRoundedRectPath(ctx, -half + 2, -half + 1.8, half * 2 - 4, half * 0.7, radius * 0.7);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.fill();
 
@@ -543,6 +563,11 @@ export function GalaxyCanvas({
   const activeStarIdRef = useRef(activeStarId);
   activeStarIdRef.current = activeStarId;
 
+  const onCameraZoomReportRef = useRef(onCameraZoomReport);
+  onCameraZoomReportRef.current = onCameraZoomReport;
+  const onOrientationReportRef = useRef(onOrientationReport);
+  onOrientationReportRef.current = onOrientationReport;
+
   const hoveredIdRef = useRef<string | null>(null);
   const burstRef = useRef<StarBurstEffect | null>(null);
   const activeLaunchRef = useRef<ActiveLaunchFlight | null>(null);
@@ -565,8 +590,9 @@ export function GalaxyCanvas({
     lookAt: { x: 0, y: 0, z: 0 } as Vec3,
   });
 
-  const orbitLayoutRef = useRef<GalaxyOrbitLayout>(buildGalaxyOrbitLayout(stars));
-  orbitLayoutRef.current = buildGalaxyOrbitLayout(stars);
+  const computedOrbitLayout = useMemo(() => buildGalaxyOrbitLayout(stars), [stars]);
+  const orbitLayoutRef = useRef<GalaxyOrbitLayout>(computedOrbitLayout);
+  orbitLayoutRef.current = computedOrbitLayout;
 
   const worldRef = useRef<{
     fixedStars: FixedStar2D[];
@@ -891,15 +917,25 @@ export function GalaxyCanvas({
     let rafId = 0;
     let lastTs = performance.now();
     let frameTick = 0;
+    let lastReportedZoom = -1;
+    let lastReportedYawDeg = -1;
+    let disposed = false;
     nextShootAtRef.current = lastTs + 3000;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
+      if (w <= 0 || h <= 0) return;
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        lastTs = performance.now();
       }
     };
 
@@ -908,13 +944,25 @@ export function GalaxyCanvas({
     ro?.observe(canvas);
     window.addEventListener('resize', resize);
     window.visualViewport?.addEventListener('resize', resize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const frame = (now: number) => {
+      if (disposed) return;
+      if (document.visibilityState === 'hidden') {
+        lastTs = now;
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
+
       const dt = Math.min(48, Math.max(8, now - lastTs));
       lastTs = now;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const width = canvas.width / dpr;
       const height = canvas.height / dpr;
+      if (width <= 0 || height <= 0) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
       const isReduced = reducedMotionRef.current;
       const dtSec = dt / 1000;
       const layout = orbitLayoutRef.current;
@@ -1086,12 +1134,19 @@ export function GalaxyCanvas({
       cam.zoom += (cam.targetZoom - cam.zoom) * zoomEase;
 
       frameTick += 1;
-      if (frameTick % 14 === 0) {
-        onCameraZoomReport?.(cam.zoom);
-        if (onOrientationReport) {
+      if (frameTick % 16 === 0) {
+        const roundedZoom = Math.round(cam.zoom * 100) / 100;
+        if (roundedZoom !== lastReportedZoom) {
+          lastReportedZoom = roundedZoom;
+          onCameraZoomReportRef.current?.(roundedZoom);
+        }
+        if (onOrientationReportRef.current) {
           let deg = Math.round((cam.yaw * 180) / Math.PI) % 360;
           if (deg < 0) deg += 360;
-          onOrientationReport(deg);
+          if (deg !== lastReportedYawDeg) {
+            lastReportedYawDeg = deg;
+            onOrientationReportRef.current(deg);
+          }
         }
       }
 
@@ -1127,6 +1182,7 @@ export function GalaxyCanvas({
       };
 
       ctx.save();
+      try {
       ctx.scale(dpr, dpr);
 
       // 1. EMBEDDED FIXED COSMIC WALLPAPER (never moves with camera)
@@ -1697,19 +1753,26 @@ export function GalaxyCanvas({
       }
 
       world.screenPositions = nextScreenPositions;
-
-      ctx.restore();
-      rafId = requestAnimationFrame(frame);
+      } catch (renderErr) {
+        console.error('Galaxy canvas frame error:', renderErr);
+      } finally {
+        ctx.restore();
+      }
+      if (!disposed) {
+        rafId = requestAnimationFrame(frame);
+      }
     };
 
     rafId = requestAnimationFrame(frame);
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [onCameraZoomReport, onOrientationReport, triggerStarBurst]);
+  }, [triggerStarBurst]);
 
   const findHitStar = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;

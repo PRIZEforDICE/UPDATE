@@ -10,7 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useMemberAuth } from '../../context/MemberAuthContext';
 import { fetchGalaxyMessages, subscribeGalaxyStream } from '../../services/galaxyApi';
@@ -24,6 +24,49 @@ interface LittleGalaxyPageProps {
   onNavigateHome: () => void;
 }
 
+class GalaxyCanvasErrorBoundary extends Component<
+  { isEn: boolean; onRetry: () => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { isEn: boolean; onRetry: () => void; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Galaxy canvas error boundary:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04020D] text-[#F8F6FF] px-6 text-center gap-3 z-10">
+          <p className="text-sm text-[#DDD6FE]/85">
+            {this.props.isEn
+              ? 'The starfield paused briefly. Tap below to restore the view.'
+              : 'ท้องฟ้าจำลองสะดุดเล็กน้อย กดปุ่มด้านล่างเพื่อโหลดมุมมองใหม่อีกครั้งนะคะ'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false });
+              this.props.onRetry();
+            }}
+            className="px-4 py-2 rounded-full bg-[#6D4AFF]/80 hover:bg-[#7E5FFF] text-xs font-medium text-white cursor-pointer"
+          >
+            {this.props.isEn ? 'Reload Starfield' : 'โหลดกาแล็กซีใหม่'}
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const { memberUser, memberToken } = useMemberAuth();
   const { lang, setLang, isEn } = useLanguage();
@@ -31,6 +74,10 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const [stars, setStars] = useState<GalaxyMessageStar[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const starsLengthRef = useRef(0);
+  starsLengthRef.current = stars.length;
 
   const [hasStartedJourney, setHasStartedJourney] = useState(false);
   const [selectedStar, setSelectedStar] = useState<GalaxyMessageStar | null>(null);
@@ -57,16 +104,17 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const openDelayTimerRef = useRef<number | null>(null);
   const exitTimerRef = useRef<number | null>(null);
 
-  const clearOpenTimer = () => {
+  const clearOpenTimer = useCallback(() => {
     if (openDelayTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(openDelayTimerRef.current);
       openDelayTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const loadStars = useCallback(async (limit = 120) => {
+  const loadStars = useCallback(async (limit = 150) => {
     try {
       const data = await fetchGalaxyMessages({ limit, offset: 0 });
+      setLoadError(false);
       setStars(data.stars);
       setTotalCount(data.totalCount);
       setHasMore(data.hasMore);
@@ -77,20 +125,23 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
         prev && !data.stars.some((s) => s.id === prev) ? null : prev
       );
     } catch {
-      // Keep visible stars if transient error occurs
+      if (starsLengthRef.current === 0) {
+        setLoadError(true);
+      }
+      // Keep visible stars intact if transient error occurs
     }
   }, []);
 
   useEffect(() => {
-    void loadStars(120);
+    void loadStars(150);
   }, [loadStars]);
 
   useEffect(() => {
     const unsubscribe = subscribeGalaxyStream(() => {
-      void loadStars(Math.max(120, stars.length));
+      void loadStars(Math.max(150, starsLengthRef.current));
     });
     return unsubscribe;
-  }, [loadStars, stars.length]);
+  }, [loadStars]);
 
   useEffect(() => {
     let cancelled = false;
@@ -199,19 +250,22 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     setZoomTarget(nextZoom);
   };
 
-  const handleSelectStar = (star: GalaxyMessageStar) => {
-    clearOpenTimer();
-    setHighlightedStarId(star.id);
+  const handleSelectStar = useCallback(
+    (star: GalaxyMessageStar) => {
+      clearOpenTimer();
+      setHighlightedStarId(star.id);
 
-    if (reducedMotion) {
-      setSelectedStar(star);
-      return;
-    }
+      if (reducedMotion) {
+        setSelectedStar(star);
+        return;
+      }
 
-    openDelayTimerRef.current = window.setTimeout(() => {
-      setSelectedStar(star);
-    }, 340);
-  };
+      openDelayTimerRef.current = window.setTimeout(() => {
+        setSelectedStar(star);
+      }, 340);
+    },
+    [clearOpenTimer, reducedMotion]
+  );
 
   const handleCloseStarModal = () => {
     clearOpenTimer();
@@ -219,8 +273,29 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     setHighlightedStarId(null);
   };
 
-  const handleLoadMoreStars = () => {
-    void loadStars(Math.min(360, stars.length + 100));
+  const handleLoadMoreStars = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchGalaxyMessages({ limit: 150, offset: stars.length });
+      setStars((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        const merged = [...prev];
+        for (const s of data.stars) {
+          if (!seen.has(s.id)) {
+            seen.add(s.id);
+            merged.push(s);
+          }
+        }
+        return merged;
+      });
+      setTotalCount(data.totalCount);
+      setHasMore(data.hasMore);
+    } catch {
+      // Keep current stars visible on transient load-more failure
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   const activeStarId = selectedStar?.id ?? highlightedStarId;
@@ -234,19 +309,21 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
       }`}
     >
       {/* Fullscreen 360-Degree Wide Galaxy Canvas */}
-      <GalaxyCanvas
-        stars={stars}
-        activeStarId={activeStarId}
-        launchRequest={launchRequest}
-        entrySeqNonce={entrySeqNonce}
-        resetViewNonce={resetViewNonce}
-        zoomTarget={zoomTarget}
-        highlightedStarId={highlightedStarId}
-        reducedMotion={reducedMotion}
-        onCameraZoomReport={setLiveZoom}
-        onOrientationReport={setYawDeg}
-        onSelectStar={handleSelectStar}
-      />
+      <GalaxyCanvasErrorBoundary isEn={isEn} onRetry={() => void loadStars(150)}>
+        <GalaxyCanvas
+          stars={stars}
+          activeStarId={activeStarId}
+          launchRequest={launchRequest}
+          entrySeqNonce={entrySeqNonce}
+          resetViewNonce={resetViewNonce}
+          zoomTarget={zoomTarget}
+          highlightedStarId={highlightedStarId}
+          reducedMotion={reducedMotion}
+          onCameraZoomReport={setLiveZoom}
+          onOrientationReport={setYawDeg}
+          onSelectStar={handleSelectStar}
+        />
+      </GalaxyCanvasErrorBoundary>
 
       {/* Top-Left Standalone "Back to Home" Button (triggers confirmation + smooth exit transition) */}
       <div className="fixed top-[max(1rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] sm:top-5 sm:left-5 z-30">
@@ -418,15 +495,30 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           </div>
 
           <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 w-auto max-w-[calc(100vw-2rem)] pointer-events-none">
+            {loadError && stars.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void loadStars(150)}
+                className="pointer-events-auto px-3.5 py-1 rounded-full border border-rose-300/30 bg-[#1B0D2E]/75 backdrop-blur-md text-[11px] text-rose-100 hover:text-white cursor-pointer"
+              >
+                {isEn ? 'Unable to load stars — Tap to retry' : 'โหลดดวงดาวยังไม่สำเร็จ กดเพื่อลองใหม่'}
+              </button>
+            )}
+
             {hasMore && (
               <button
                 type="button"
-                onClick={handleLoadMoreStars}
-                className="pointer-events-auto px-3 py-1 rounded-full border border-white/10 bg-[#0D0721]/45 backdrop-blur-md text-[11px] text-[#DDD6FE]/80 hover:text-white cursor-pointer"
+                disabled={loadingMore}
+                onClick={() => void handleLoadMoreStars()}
+                className="pointer-events-auto px-3 py-1 rounded-full border border-white/10 bg-[#0D0721]/45 backdrop-blur-md text-[11px] text-[#DDD6FE]/80 hover:text-white disabled:opacity-60 cursor-pointer"
               >
-                {isEn
-                  ? `Load more stars (${stars.length}/${totalCount})`
-                  : `โหลดดาวเพิ่มเติม (${stars.length}/${totalCount})`}
+                {loadingMore
+                  ? isEn
+                    ? 'Loading stars...'
+                    : 'กำลังโหลดดวงดาว...'
+                  : isEn
+                    ? `Load more stars (${stars.length}/${totalCount})`
+                    : `โหลดดาวเพิ่มเติม (${stars.length}/${totalCount})`}
               </button>
             )}
 

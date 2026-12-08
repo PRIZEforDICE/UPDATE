@@ -987,13 +987,15 @@ function clearMemberSessionCookie(req: Request, res: Response): void {
 }
 
 const SYSTEM_CLOUD_BUCKET = 'pfd-system';
-const CLOUD_CACHE_TTL_MS = 30_000;
-const SSR_CACHE_TTL_MS = 60_000;
+const CLOUD_CACHE_TTL_MS = 120_000;
+const CLOUD_STALE_TTL_MS = 3_600_000;
+const SSR_CACHE_TTL_MS = 300_000;
 const MAX_SSR_CACHE_ENTRIES = 250;
 const MAX_SSE_CLIENTS = 1000;
 let systemBucketReady = false;
 const cloudJsonCache = new Map<string, { data: unknown; fetchedAt: number }>();
 const inFlightCloudReads = new Map<string, Promise<unknown>>();
+const inFlightCloudBgRefresh = new Set<string>();
 const fileWriteQueues = new Map<string, Promise<unknown>>();
 const cmsSseClients = new Set<Response>();
 
@@ -1004,9 +1006,13 @@ interface SsrHtmlCacheEntry extends SerializedPayloadCache {
 }
 
 let cmsResponseCache: SerializedPayloadCache | null = null;
+let cmsLiteResponseCache: SerializedPayloadCache | null = null;
+let cmsTranslationsResponseCache: SerializedPayloadCache | null = null;
 let cmsVersionResponseCache: SerializedPayloadCache | null = null;
 let galleryResponseCache: SerializedPayloadCache | null = null;
 let inFlightCmsBuild: Promise<SerializedPayloadCache> | null = null;
+let inFlightCmsLiteBuild: Promise<SerializedPayloadCache> | null = null;
+let inFlightCmsTranslationsBuild: Promise<SerializedPayloadCache> | null = null;
 let inFlightCmsVersionBuild: Promise<SerializedPayloadCache> | null = null;
 let inFlightGalleryBuild: Promise<SerializedPayloadCache> | null = null;
 const ssrHtmlCache = new Map<string, SsrHtmlCacheEntry>();
@@ -1014,6 +1020,8 @@ const inFlightSsrBuilds = new Map<string, Promise<SsrHtmlCacheEntry | null>>();
 
 function invalidateCmsResponseCaches(): void {
   cmsResponseCache = null;
+  cmsLiteResponseCache = null;
+  cmsTranslationsResponseCache = null;
   cmsVersionResponseCache = null;
   galleryResponseCache = null;
   ssrHtmlCache.clear();
@@ -1236,6 +1244,85 @@ async function readLocalJsonFallback<T>(filePath: string, fallback: T): Promise<
   }
 }
 
+async function fetchCloudJsonFromStorage<T>(
+  filePath: string,
+  fallback: T,
+  options?: { syncToLocal?: boolean }
+): Promise<T> {
+  const cloudKey = path.basename(filePath);
+  const sbConfig = getSupabaseConfig();
+  if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+    const sb = createServerSupabaseClient();
+    if (sb) {
+      try {
+        await ensureSystemCloudBucket(sb);
+        const dl = await withTimeout(
+          sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
+          3500,
+          `Supabase download timeout (${cloudKey})`
+        );
+        if (!dl.error && dl.data) {
+          const text = await dl.data.text();
+          const parsed = JSON.parse(text) as T;
+          const prev = cloudJsonCache.get(cloudKey);
+          cloudJsonCache.set(cloudKey, { data: parsed, fetchedAt: Date.now() });
+          if (
+            prev &&
+            (cloudKey === 'cms-state.json' || cloudKey === 'fan-gallery-backup.json')
+          ) {
+            const prevUpdated =
+              prev.data && typeof prev.data === 'object' && !Array.isArray(prev.data)
+                ? (prev.data as Record<string, unknown>)._updatedAt
+                : undefined;
+            const nextUpdated =
+              parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)._updatedAt
+                : undefined;
+            if (prevUpdated !== nextUpdated || cloudKey === 'fan-gallery-backup.json') {
+              invalidateCmsResponseCaches();
+            }
+          }
+          if (options?.syncToLocal) {
+            writeLocalJsonOnly(filePath, parsed).catch(() => {});
+          }
+          return parsed;
+        }
+
+        const localData = await readLocalJsonFallback<T>(filePath, fallback);
+        const hasSeedData = Array.isArray(localData)
+          ? localData.length > 0
+          : Boolean(
+              localData &&
+                typeof localData === 'object' &&
+                Object.keys(localData as Record<string, unknown>).length > 0
+            );
+        if (hasSeedData) {
+          const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
+          await withTimeout(
+            sb.storage
+              .from(SYSTEM_CLOUD_BUCKET)
+              .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
+            3500,
+            'Supabase seed timeout'
+          ).catch(() => {});
+        }
+        cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
+        return localData;
+      } catch {
+        const prev = cloudJsonCache.get(cloudKey);
+        if (prev) {
+          cloudJsonCache.set(cloudKey, { data: prev.data, fetchedAt: Date.now() });
+          return prev.data as T;
+        }
+      }
+    }
+  }
+
+  const localData = await readLocalJsonFallback<T>(filePath, fallback);
+  cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
+  return localData;
+}
+
 async function readCloudBackedJson<T>(
   filePath: string,
   fallback: T,
@@ -1244,8 +1331,20 @@ async function readCloudBackedJson<T>(
   const cloudKey = path.basename(filePath);
   const now = Date.now();
   const cached = cloudJsonCache.get(cloudKey);
-  if (!options?.bypassCache && cached && now - cached.fetchedAt < CLOUD_CACHE_TTL_MS) {
-    return cached.data as T;
+  if (!options?.bypassCache && cached) {
+    const age = now - cached.fetchedAt;
+    if (age < CLOUD_CACHE_TTL_MS) {
+      return cached.data as T;
+    }
+    if (age < CLOUD_STALE_TTL_MS) {
+      if (!inFlightCloudBgRefresh.has(cloudKey)) {
+        inFlightCloudBgRefresh.add(cloudKey);
+        void fetchCloudJsonFromStorage<T>(filePath, fallback, { syncToLocal: true }).finally(() => {
+          inFlightCloudBgRefresh.delete(cloudKey);
+        });
+      }
+      return cached.data as T;
+    }
   }
 
   const inflightKey = `${cloudKey}:${options?.bypassCache ? 'fresh' : 'cached'}`;
@@ -1254,56 +1353,9 @@ async function readCloudBackedJson<T>(
     return existingPromise as Promise<T>;
   }
 
-  const task = (async (): Promise<T> => {
-    const sbConfig = getSupabaseConfig();
-    if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
-      const sb = createServerSupabaseClient();
-      if (sb) {
-        try {
-          await ensureSystemCloudBucket(sb);
-          const dl = await withTimeout(
-            sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
-            3500,
-            `Supabase download timeout (${cloudKey})`
-          );
-          if (!dl.error && dl.data) {
-            const text = await dl.data.text();
-            const parsed = JSON.parse(text) as T;
-            cloudJsonCache.set(cloudKey, { data: parsed, fetchedAt: Date.now() });
-            if (options?.bypassCache) {
-              writeLocalJsonOnly(filePath, parsed).catch(() => {});
-            }
-            return parsed;
-          }
-
-          const localData = await readLocalJsonFallback<T>(filePath, fallback);
-          const hasSeedData = Array.isArray(localData)
-            ? localData.length > 0
-            : Boolean(localData && typeof localData === 'object' && Object.keys(localData as Record<string, unknown>).length > 0);
-          if (hasSeedData) {
-            const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
-            await withTimeout(
-              sb.storage.from(SYSTEM_CLOUD_BUCKET).upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-              3500,
-              'Supabase seed timeout'
-            ).catch(() => {});
-          }
-          cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
-          return localData;
-        } catch {
-          // Fall through cleanly to cached or local file
-          if (cached) {
-            cloudJsonCache.set(cloudKey, { data: cached.data, fetchedAt: Date.now() });
-            return cached.data as T;
-          }
-        }
-      }
-    }
-
-    const localData = await readLocalJsonFallback<T>(filePath, fallback);
-    cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
-    return localData;
-  })().finally(() => {
+  const task = fetchCloudJsonFromStorage<T>(filePath, fallback, {
+    syncToLocal: Boolean(options?.bypassCache),
+  }).finally(() => {
     inFlightCloudReads.delete(inflightKey);
   });
 
@@ -2638,31 +2690,122 @@ async function startServer() {
     }
   });
 
-  // Public CMS read endpoint with pre-serialized Brotli/Gzip RAM cache, ETag & stampede protection
+  // Public CMS read endpoint with pre-serialized Brotli/Gzip RAM cache, ETag, lite mode & stampede protection
+  const buildCmsPayload = async (options: {
+    bypassCache: boolean;
+    lite: boolean;
+  }): Promise<SerializedPayloadCache> => {
+    const [state, backupFanItems, commentsMap] = await Promise.all([
+      readCmsStateFile(cmsStateFile, { bypassCache: options.bypassCache }),
+      readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: options.bypassCache }),
+      readGalleryCommentsMap({ bypassCache: options.bypassCache }),
+    ]);
+    const combinedFan = mergeFanGalleryArrays(state.fanGalleryItems, backupFanItems);
+    const enrichedFan = enrichGalleryItemsWithMetrics(combinedFan, state, commentsMap);
+    if (options.lite) {
+      const liteState: Record<string, unknown> = { ...state, fanGalleryItems: enrichedFan };
+      delete liteState.cmsTranslations;
+      return buildSerializedPayload(liteState);
+    }
+    state.fanGalleryItems = enrichedFan;
+    return buildSerializedPayload(state);
+  };
+
+  app.get('/api/cms/translations', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.fresh === '1';
+      if (
+        !bypassCache &&
+        cmsTranslationsResponseCache &&
+        Date.now() - cmsTranslationsResponseCache.builtAt < CLOUD_CACHE_TTL_MS
+      ) {
+        safeSetHeader(res, 'Cache-Control', 'no-cache');
+        sendCachedBufferResponse(req, res, cmsTranslationsResponseCache);
+        return;
+      }
+
+      const buildTranslations = async (): Promise<SerializedPayloadCache> => {
+        const state = await readCmsStateFile(cmsStateFile, { bypassCache });
+        return buildSerializedPayload({
+          ok: true,
+          _updatedAt: state._updatedAt ?? 0,
+          _meta: state._meta ?? {},
+          cmsTranslations:
+            state.cmsTranslations && typeof state.cmsTranslations === 'object'
+              ? state.cmsTranslations
+              : {},
+        });
+      };
+
+      let payload: SerializedPayloadCache;
+      if (!bypassCache) {
+        if (!inFlightCmsTranslationsBuild) {
+          inFlightCmsTranslationsBuild = buildTranslations()
+            .then((built) => {
+              cmsTranslationsResponseCache = built;
+              return built;
+            })
+            .finally(() => {
+              inFlightCmsTranslationsBuild = null;
+            });
+        }
+        payload = await inFlightCmsTranslationsBuild;
+      } else {
+        payload = await buildTranslations();
+      }
+      safeSetHeader(res, 'Cache-Control', bypassCache ? 'no-store' : 'no-cache');
+      sendCachedBufferResponse(req, res, payload);
+    } catch {
+      if (!res.headersSent) res.status(500).json({ error: 'CMS_TRANSLATIONS_FAILED' });
+    }
+  });
+
   app.get('/api/cms', async (req: Request, res: Response) => {
     try {
       const bypassCache = req.query.fresh === '1';
+      const isLite = req.query.lite === '1';
+
+      if (isLite) {
+        if (
+          !bypassCache &&
+          cmsLiteResponseCache &&
+          Date.now() - cmsLiteResponseCache.builtAt < CLOUD_CACHE_TTL_MS
+        ) {
+          safeSetHeader(res, 'Cache-Control', 'no-cache');
+          sendCachedBufferResponse(req, res, cmsLiteResponseCache);
+          return;
+        }
+        let payload: SerializedPayloadCache;
+        if (!bypassCache) {
+          if (!inFlightCmsLiteBuild) {
+            inFlightCmsLiteBuild = buildCmsPayload({ bypassCache: false, lite: true })
+              .then((built) => {
+                cmsLiteResponseCache = built;
+                return built;
+              })
+              .finally(() => {
+                inFlightCmsLiteBuild = null;
+              });
+          }
+          payload = await inFlightCmsLiteBuild;
+        } else {
+          payload = await buildCmsPayload({ bypassCache: true, lite: true });
+        }
+        safeSetHeader(res, 'Cache-Control', bypassCache ? 'no-store' : 'no-cache');
+        sendCachedBufferResponse(req, res, payload);
+        return;
+      }
+
       if (!bypassCache && cmsResponseCache && Date.now() - cmsResponseCache.builtAt < CLOUD_CACHE_TTL_MS) {
         safeSetHeader(res, 'Cache-Control', 'no-cache');
         sendCachedBufferResponse(req, res, cmsResponseCache);
         return;
       }
 
-      const buildPayload = async (): Promise<SerializedPayloadCache> => {
-        const [state, backupFanItems, commentsMap] = await Promise.all([
-          readCmsStateFile(cmsStateFile, { bypassCache }),
-          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache }),
-          readGalleryCommentsMap({ bypassCache }),
-        ]);
-        const combinedFan = mergeFanGalleryArrays(state.fanGalleryItems, backupFanItems);
-        state.fanGalleryItems = enrichGalleryItemsWithMetrics(combinedFan, state, commentsMap);
-        return buildSerializedPayload(state);
-      };
-
       let payload: SerializedPayloadCache;
       if (!bypassCache) {
         if (!inFlightCmsBuild) {
-          inFlightCmsBuild = buildPayload()
+          inFlightCmsBuild = buildCmsPayload({ bypassCache: false, lite: false })
             .then((built) => {
               cmsResponseCache = built;
               return built;
@@ -2673,7 +2816,7 @@ async function startServer() {
         }
         payload = await inFlightCmsBuild;
       } else {
-        payload = await buildPayload();
+        payload = await buildCmsPayload({ bypassCache: true, lite: false });
       }
       safeSetHeader(res, 'Cache-Control', bypassCache ? 'no-store' : 'no-cache');
       sendCachedBufferResponse(req, res, payload);
@@ -3603,9 +3746,20 @@ async function startServer() {
     }
   });
 
-  app.get('/api/member-auth/me', requireMemberSession, (req: MemberRequest, res: Response) => {
-    res.json({ ok: true, user: req.memberUser, token: req.memberToken });
-  });
+  app.get(
+    '/api/member-auth/me',
+    (req: Request, res: Response, next: NextFunction) => {
+      if (req.query.optional === '1' && !extractMemberToken(req)) {
+        res.json({ ok: false, authenticated: false, user: null });
+        return;
+      }
+      next();
+    },
+    requireMemberSession,
+    (req: MemberRequest, res: Response) => {
+      res.json({ ok: true, authenticated: true, user: req.memberUser, token: req.memberToken });
+    }
+  );
 
   // Member Auth: Link Google Account to Current Authenticated Member (e.g. signed in via X or Email)
   app.post('/api/member-auth/link-google', requireMemberSession, async (req: MemberRequest, res: Response) => {
@@ -5303,120 +5457,6 @@ async function startServer() {
     });
   });
 
-  // Real-time website visitor presence (strictly admin-readable only)
-  const VISITOR_PRESENCE_TTL_MS = 45_000;
-  const MAX_TRACKED_VISITORS = 50_000;
-  const MAX_DAILY_VISITORS = 100_000;
-  const getBangkokDateKey = (): string =>
-    new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-  const activeVisitorSessions = new Map<string, { lastSeenAt: number; path: string }>();
-  let todayVisitorDateKey = getBangkokDateKey();
-  const todayUniqueVisitorSessions = new Set<string>();
-  let todayPeakVisitors = 0;
-
-  const pruneExpiredVisitors = (now: number) => {
-    const currentDateKey = getBangkokDateKey();
-    if (currentDateKey !== todayVisitorDateKey) {
-      todayVisitorDateKey = currentDateKey;
-      todayUniqueVisitorSessions.clear();
-      todayPeakVisitors = 0;
-    }
-    for (const [sid, entry] of activeVisitorSessions.entries()) {
-      if (now - entry.lastSeenAt > VISITOR_PRESENCE_TTL_MS) {
-        activeVisitorSessions.delete(sid);
-      }
-    }
-  };
-
-  app.post('/api/analytics/presence', (req: Request, res: Response) => {
-    try {
-      let bodyObj: Record<string, unknown> = {};
-      if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-        bodyObj = req.body as Record<string, unknown>;
-      } else if (typeof req.body === 'string') {
-        try {
-          const parsed = JSON.parse(req.body);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            bodyObj = parsed as Record<string, unknown>;
-          }
-        } catch {
-          // Ignore malformed payload
-        }
-      }
-
-      const rawSessionId = typeof bodyObj.sessionId === 'string' ? bodyObj.sessionId.trim() : '';
-      if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawSessionId)) {
-        res.status(400).json({ ok: false });
-        return;
-      }
-
-      const now = Date.now();
-      pruneExpiredVisitors(now);
-
-      if (bodyObj.leaving === true) {
-        activeVisitorSessions.delete(rawSessionId);
-        res.json({ ok: true });
-        return;
-      }
-
-      const rawPath = typeof bodyObj.path === 'string' ? bodyObj.path.trim() : '/';
-      const safePath = rawPath.startsWith('/')
-        ? rawPath.replace(/[\r\n\t\0<>]/g, '').slice(0, 120) || '/'
-        : '/';
-
-      // Do not count internal Admin portal tabs as public website visitors
-      if (safePath === '/admin' || safePath.startsWith('/admin/')) {
-        res.json({ ok: true });
-        return;
-      }
-
-      if (
-        !activeVisitorSessions.has(rawSessionId) &&
-        activeVisitorSessions.size >= MAX_TRACKED_VISITORS
-      ) {
-        const oldestKey = activeVisitorSessions.keys().next().value;
-        if (oldestKey) activeVisitorSessions.delete(oldestKey);
-      }
-
-      activeVisitorSessions.set(rawSessionId, { lastSeenAt: now, path: safePath });
-      if (todayUniqueVisitorSessions.size < MAX_DAILY_VISITORS) {
-        todayUniqueVisitorSessions.add(rawSessionId);
-      }
-      if (activeVisitorSessions.size > todayPeakVisitors) {
-        todayPeakVisitors = activeVisitorSessions.size;
-      }
-
-      res.json({ ok: true });
-    } catch {
-      res.json({ ok: true });
-    }
-  });
-
-  app.get('/api/admin/live-visitors', requireAdminRole, (_req: AuthenticatedRequest, res: Response) => {
-    const now = Date.now();
-    pruneExpiredVisitors(now);
-
-    const routeCounts = new Map<string, number>();
-    for (const entry of activeVisitorSessions.values()) {
-      routeCounts.set(entry.path, (routeCounts.get(entry.path) ?? 0) + 1);
-    }
-
-    const activeRoutes = Array.from(routeCounts.entries())
-      .map(([routePath, count]) => ({ path: routePath, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 8);
-
-    res.json({
-      ok: true,
-      activeVisitors: activeVisitorSessions.size,
-      peakToday: todayPeakVisitors,
-      todayVisitors: todayUniqueVisitorSessions.size,
-      activeRoutes,
-      updatedAt: now,
-    });
-  });
-
   // Agent-ready & Machine-Readable Endpoints (mounted before Vite & static catch-all)
   app.get('/favicon.ico', async (_req: Request, res: Response) => {
     const logoCandidates = [
@@ -5937,6 +5977,26 @@ async function startServer() {
   httpServer.headersTimeout = 65_000;
   httpServer.listen(PORT, HOST, () => {
     console.log(`PRIZE FOR DICE server running on http://${HOST}:${PORT}`);
+    // Pre-warm CMS, Lite & Galaxy caches in background right on boot so initial visitor TTFB is <5ms
+    void (async () => {
+      try {
+        const [builtLite, builtFull, state] = await Promise.all([
+          buildCmsPayload({ bypassCache: false, lite: true }),
+          buildCmsPayload({ bypassCache: false, lite: false }),
+          readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
+          readCloudBackedJson(galaxyFile, null).catch(() => null),
+        ]);
+        cmsLiteResponseCache = builtLite;
+        cmsResponseCache = builtFull;
+        cmsVersionResponseCache = await buildSerializedPayload({
+          ok: true,
+          _updatedAt: state._updatedAt ?? 0,
+          _meta: state._meta ?? {},
+        });
+      } catch {
+        // Non-fatal background warm-up
+      }
+    })();
   });
 }
 

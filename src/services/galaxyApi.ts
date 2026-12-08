@@ -28,10 +28,28 @@ export async function fetchGalaxyMessages(params?: {
   if (params?.limit) qs.set('limit', String(params.limit));
   if (params?.offset) qs.set('offset', String(params.offset));
   const q = qs.toString();
-  const res = await fetch(`/api/galaxy/messages${q ? `?${q}` : ''}`, {
-    cache: 'no-store',
-  });
-  return parseJsonOrThrow<GalaxyMessagesResponse>(res);
+  const url = `/api/galaxy/messages${q ? `?${q}` : ''}`;
+
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 9000) : null;
+    try {
+      const res = await fetch(url, {
+        cache: 'no-store',
+        signal: controller?.signal,
+      });
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      return await parseJsonOrThrow<GalaxyMessagesResponse>(res);
+    } catch (err) {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      lastError = err;
+      if (attempt < 2) {
+        await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('FAILED_TO_LOAD_GALAXY_MESSAGES');
 }
 
 export async function submitGalaxyMessage(
@@ -64,30 +82,65 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
     return () => {};
   }
   let es: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+  let retryDelayMs = 2000;
   let closed = false;
-  try {
-    es = new EventSource('/api/galaxy/stream');
-    es.addEventListener('galaxy-update', (msg) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse((msg as MessageEvent).data) as GalaxyStreamEvent;
-        if (parsed && parsed.type !== 'connected') {
-          onEvent(parsed);
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      es?.close();
+      es = new EventSource('/api/galaxy/stream');
+      es.addEventListener('open', () => {
+        retryDelayMs = 2000;
+      });
+      es.addEventListener('galaxy-update', (msg) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse((msg as MessageEvent).data) as GalaxyStreamEvent;
+          if (parsed && parsed.type !== 'connected') {
+            onEvent(parsed);
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
-    });
-  } catch {
-    // ignore
-  }
+      });
+      es.onerror = () => {
+        if (closed) return;
+        try {
+          es?.close();
+        } catch {
+          // ignore
+        }
+        es = null;
+        if (reconnectTimer === null) {
+          const wait = retryDelayMs;
+          retryDelayMs = Math.min(20_000, Math.round(retryDelayMs * 1.6));
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, wait);
+        }
+      };
+    } catch {
+      es = null;
+    }
+  };
+
+  connect();
+
   return () => {
     closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     try {
       es?.close();
     } catch {
       // ignore
     }
+    es = null;
   };
 }
 

@@ -370,9 +370,8 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     );
 
     if (!raw || !Array.isArray(raw.messages)) {
-      const initial = createInitialStore();
-      await writeJsonAtomic(galaxyFile, initial).catch(() => {});
-      return initial;
+      // Never overwrite disk/cloud state during read paths; return read-only fallback in memory
+      return createInitialStore();
     }
 
     const reports = Array.isArray(raw.reports) ? raw.reports : [];
@@ -381,6 +380,168 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       messages: raw.messages,
       reports,
     };
+  };
+
+  const mapSupabaseMessageRows = (rows: Record<string, unknown>[]): StoredGalaxyMessage[] =>
+    rows.map((r) => ({
+      id: String(r.id),
+      senderName: String(r.sender_name || 'PRIZE'),
+      message: String(r.message || ''),
+      diceFace: Math.min(6, Math.max(1, Number(r.dice_face) || 6)) as 1 | 2 | 3 | 4 | 5 | 6,
+      orbitRadius: Number(r.orbit_radius) || 260,
+      orbitAngle: Number(r.orbit_angle) || 0,
+      orbitSpeed: Number(r.orbit_speed) || 0.00015,
+      starSize: Number(r.star_size) || 1,
+      colorTone: VALID_TONES.includes(r.color_tone as GalaxyColorTone)
+        ? (r.color_tone as GalaxyColorTone)
+        : 'lavender',
+      memberId: r.member_id ? String(r.member_id) : null,
+      isSample: Boolean(r.is_sample),
+      isHidden: Boolean(r.is_hidden),
+      createdAt: String(r.created_at || new Date().toISOString()),
+    }));
+
+  const fetchAllSupabaseMessages = async (sb: SupabaseClient): Promise<StoredGalaxyMessage[]> => {
+    const PAGE_SIZE = 1000;
+    const allRows: Record<string, unknown>[] = [];
+    for (let from = 0; from < 20_000; from += PAGE_SIZE) {
+      const { data, error } = await sb
+        .from('galaxy_messages')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      allRows.push(...(data as Record<string, unknown>[]));
+      if (data.length < PAGE_SIZE) break;
+    }
+    return mapSupabaseMessageRows(allRows);
+  };
+
+  const GALAXY_MESSAGES_CACHE_TTL_MS = 20_000;
+  let messagesCache: {
+    messages: StoredGalaxyMessage[];
+    storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
+    builtAt: number;
+  } | null = null;
+  let lastKnownGoodSupabaseMessages: StoredGalaxyMessage[] | null = null;
+  let lastKnownGoodFallbackMessages: StoredGalaxyMessage[] | null = null;
+  let inFlightPublicMessages: Promise<{
+    messages: StoredGalaxyMessage[];
+    storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
+  }> | null = null;
+
+  const invalidateGalaxyCache = () => {
+    messagesCache = null;
+  };
+
+  const loadPublicMessages = async (
+    bypassCache = false
+  ): Promise<{
+    messages: StoredGalaxyMessage[];
+    storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
+  }> => {
+    const now = Date.now();
+    if (!bypassCache && messagesCache && now - messagesCache.builtAt < GALAXY_MESSAGES_CACHE_TTL_MS) {
+      return {
+        messages: messagesCache.messages,
+        storageMode: messagesCache.storageMode,
+      };
+    }
+    if (!bypassCache && inFlightPublicMessages) {
+      return inFlightPublicMessages;
+    }
+
+    const loader = async (): Promise<{
+      messages: StoredGalaxyMessage[];
+      storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
+    }> => {
+      const sbClient = getSupabaseAdminClient();
+      const skipPostgresProbe =
+        sbReadyCache.checkedAt > 0 &&
+        !sbReadyCache.ready &&
+        Date.now() - sbReadyCache.checkedAt < 300_000;
+
+      if (sbClient && !skipPostgresProbe) {
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const messages = await fetchAllSupabaseMessages(sbClient);
+            sbReadyCache = { checkedAt: Date.now(), ready: true };
+            lastKnownGoodSupabaseMessages = messages;
+            messagesCache = {
+              messages,
+              storageMode: 'supabase-postgres',
+              builtAt: Date.now(),
+            };
+            return { messages, storageMode: 'supabase-postgres' };
+          } catch (err) {
+            lastErr = err;
+            const code =
+              err && typeof err === 'object' && 'code' in err
+                ? String((err as { code?: unknown }).code || '')
+                : '';
+            const msg =
+              err && typeof err === 'object' && 'message' in err
+                ? String((err as { message?: unknown }).message || '')
+                : String(err || '');
+            // If Postgres table is not provisioned, use Supabase Storage cloud-backed JSON immediately
+            if (
+              code === 'PGRST205' ||
+              code === '42P01' ||
+              msg.includes('Could not find the table') ||
+              msg.includes('does not exist')
+            ) {
+              sbReadyCache = { checkedAt: Date.now(), ready: false };
+              break;
+            }
+            if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 220));
+            }
+          }
+        }
+        if (lastErr && sbReadyCache.ready) {
+          console.error('[Galaxy] Supabase read warning:', lastErr);
+        }
+        // If Postgres table was previously confirmed working and only failed transiently, NEVER drop to 6-star fallback
+        if (lastKnownGoodSupabaseMessages) {
+          return {
+            messages: lastKnownGoodSupabaseMessages,
+            storageMode: 'supabase-postgres',
+          };
+        }
+        if (sbReadyCache.ready) {
+          throw new Error('GALAXY_SUPABASE_TEMPORARILY_UNAVAILABLE');
+        }
+        // If table isn't provisioned yet, read Supabase Storage cloud-backed JSON (readFallbackStore)
+      }
+
+      const fallback = await readFallbackStore(bypassCache);
+      const safeMessages =
+        fallback.messages.length > 0
+          ? fallback.messages
+          : lastKnownGoodFallbackMessages ?? fallback.messages;
+      if (fallback.messages.length > 0) {
+        lastKnownGoodFallbackMessages = fallback.messages;
+      }
+      messagesCache = {
+        messages: safeMessages,
+        storageMode: 'cloud-storage-fallback',
+        builtAt: Date.now(),
+      };
+      return {
+        messages: safeMessages,
+        storageMode: 'cloud-storage-fallback',
+      };
+    };
+
+    if (!bypassCache) {
+      inFlightPublicMessages = loader().finally(() => {
+        inFlightPublicMessages = null;
+      });
+      return inFlightPublicMessages;
+    }
+    return loader();
   };
 
   const loadStore = async (
@@ -393,6 +554,17 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
   }> => {
     const sb = await checkSupabaseReady(forceProbe);
     if (!sb) {
+      if (getSupabaseAdminClient() && lastKnownGoodSupabaseMessages) {
+        return {
+          store: {
+            seededSamples: true,
+            messages: lastKnownGoodSupabaseMessages,
+            reports: [],
+          },
+          storageMode: 'supabase-postgres',
+          sb: null,
+        };
+      }
       return {
         store: await readFallbackStore(bypassFallbackCache),
         storageMode: 'cloud-storage-fallback',
@@ -401,78 +573,20 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     }
 
     try {
-      const [msgRes, repRes] = await Promise.all([
-        sb.from('galaxy_messages').select('*').order('created_at', { ascending: false }),
+      const [messages, repRes] = await Promise.all([
+        fetchAllSupabaseMessages(sb),
         sb.from('galaxy_reports').select('*').order('created_at', { ascending: false }),
       ]);
-      if (msgRes.error || repRes.error) {
-        return {
-          store: await readFallbackStore(bypassFallbackCache),
-          storageMode: 'cloud-storage-fallback',
-          sb: null,
-        };
+      if (repRes.error) {
+        throw repRes.error;
       }
 
-      let rows = msgRes.data || [];
-
-      // Seed starter sample stars into Supabase ONLY once if table is brand-new & unseeded
-      if (rows.length === 0) {
-        const metaCheck = await readCloudBackedJson<Partial<GalaxyStoreData> | null>(
-          galaxyFile,
-          null as unknown as Partial<GalaxyStoreData>,
-          { bypassCache: true }
-        );
-        if (!metaCheck?.seededSamples) {
-          await sb.from('galaxy_messages').upsert(
-            STARTER_SAMPLE_STARS.map((s) => ({
-              id: s.id,
-              sender_name: s.senderName,
-              message: s.message,
-              dice_face: s.diceFace,
-              orbit_radius: s.orbitRadius,
-              orbit_angle: s.orbitAngle,
-              orbit_speed: s.orbitSpeed,
-              star_size: s.starSize,
-              color_tone: s.colorTone,
-              member_id: s.memberId || null,
-              is_sample: true,
-              is_hidden: false,
-              created_at: s.createdAt,
-            })),
-            { onConflict: 'id' }
-          );
-          await writeJsonAtomic(galaxyFile, {
-            seededSamples: true,
-            messages: metaCheck?.messages ?? [],
-            reports: metaCheck?.reports ?? [],
-          }).catch(() => {});
-          const seededRes = await sb
-            .from('galaxy_messages')
-            .select('*')
-            .order('created_at', { ascending: false });
-          if (!seededRes.error && seededRes.data) {
-            rows = seededRes.data;
-          }
-        }
-      }
-
-      const messages: StoredGalaxyMessage[] = rows.map((r: Record<string, unknown>) => ({
-        id: String(r.id),
-        senderName: String(r.sender_name || 'PRIZE'),
-        message: String(r.message || ''),
-        diceFace: Math.min(6, Math.max(1, Number(r.dice_face) || 6)) as 1 | 2 | 3 | 4 | 5 | 6,
-        orbitRadius: Number(r.orbit_radius) || 260,
-        orbitAngle: Number(r.orbit_angle) || 0,
-        orbitSpeed: Number(r.orbit_speed) || 0.00015,
-        starSize: Number(r.star_size) || 1,
-        colorTone: VALID_TONES.includes(r.color_tone as GalaxyColorTone)
-          ? (r.color_tone as GalaxyColorTone)
-          : 'lavender',
-        memberId: r.member_id ? String(r.member_id) : null,
-        isSample: Boolean(r.is_sample),
-        isHidden: Boolean(r.is_hidden),
-        createdAt: String(r.created_at || new Date().toISOString()),
-      }));
+      lastKnownGoodSupabaseMessages = messages;
+      messagesCache = {
+        messages,
+        storageMode: 'supabase-postgres',
+        builtAt: Date.now(),
+      };
 
       const reports: StoredGalaxyReport[] = (repRes.data || []).map(
         (r: Record<string, unknown>) => ({
@@ -498,6 +612,17 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         sb,
       };
     } catch {
+      if (lastKnownGoodSupabaseMessages) {
+        return {
+          store: {
+            seededSamples: true,
+            messages: lastKnownGoodSupabaseMessages,
+            reports: [],
+          },
+          storageMode: 'supabase-postgres',
+          sb: null,
+        };
+      }
       return {
         store: await readFallbackStore(bypassFallbackCache),
         storageMode: 'cloud-storage-fallback',
@@ -531,7 +656,10 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       return;
     }
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       clearInterval(heartbeat);
       sseClients.delete(res);
     };
@@ -548,17 +676,19 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     }, 25_000);
 
     req.on('close', cleanup);
+    req.on('aborted', cleanup);
     res.on('close', cleanup);
     res.on('error', cleanup);
   });
 
-  // Public GET paginated message stars
+  // Public GET paginated message stars (RAM-cached + last-known-good resilient)
   app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
     try {
-      const limit = Math.min(180, Math.max(12, Number(req.query.limit) || 120));
+      const limit = Math.min(500, Math.max(12, Number(req.query.limit) || 120));
       const offset = Math.max(0, Number(req.query.offset) || 0);
-      const { store, storageMode } = await loadStore(false, true);
-      const visible = store.messages
+      const bypassCache = req.query.fresh === '1';
+      const { messages, storageMode } = await loadPublicMessages(bypassCache);
+      const visible = messages
         .filter((m) => !m.isHidden)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -571,8 +701,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       };
       res.setHeader('Cache-Control', 'no-store');
       res.json(payload);
-    } catch {
-      res.status(500).json({ error: 'FAILED_TO_LOAD_GALAXY_MESSAGES' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      res.status(msg === 'GALAXY_SUPABASE_TEMPORARILY_UNAVAILABLE' ? 503 : 500).json({
+        error: msg || 'FAILED_TO_LOAD_GALAXY_MESSAGES',
+      });
     }
   });
 
@@ -659,6 +792,13 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         });
       }
 
+      invalidateGalaxyCache();
+      if (lastKnownGoodSupabaseMessages) {
+        lastKnownGoodSupabaseMessages = [
+          newStar,
+          ...lastKnownGoodSupabaseMessages.filter((s) => s.id !== newStar.id),
+        ];
+      }
       broadcastEvent({ type: 'star_created', starId: newStar.id });
       res.status(201).json({ star: toPublicStar(newStar) });
     } catch {
@@ -812,6 +952,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       });
     }
 
+    invalidateGalaxyCache();
     broadcastEvent({ type: 'moderation_updated', starId: messageId });
     return { notFound: false };
   };
@@ -898,6 +1039,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           await writeJsonAtomic(galaxyFile, current);
         });
 
+        invalidateGalaxyCache();
         broadcastEvent({ type: 'moderation_updated' });
         res.json({ ok: true, deletedCount: idSet.size });
       } catch {
@@ -970,6 +1112,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           });
         }
 
+        invalidateGalaxyCache();
         broadcastEvent({ type: 'moderation_updated', starId: report.messageId });
         res.json({ ok: true });
       } catch {

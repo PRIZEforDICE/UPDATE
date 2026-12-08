@@ -99,7 +99,7 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
   // Hydrate persistent HttpOnly cookie session on initial load; defer X OAuth status unless on auth page
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/member-auth/me', {
+    fetch('/api/member-auth/me?optional=1', {
       credentials: 'include',
       cache: 'no-store',
     })
@@ -454,7 +454,7 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
         const pollTimer = window.setInterval(() => {
           if (popup && popup.closed) {
             // Check cookie session briefly in case postMessage missed
-            fetch('/api/member-auth/me', { credentials: 'include', cache: 'no-store' })
+            fetch('/api/member-auth/me?optional=1', { credentials: 'include', cache: 'no-store' })
               .then((r) => (r.ok ? r.json() : null))
               .then((me: { user?: FanMemberUser; token?: string } | null) => {
                 if (me?.user) {

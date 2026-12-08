@@ -2,7 +2,11 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Calendar, Image as ImageIcon, Newspaper, PlayCircle, Search, User, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { contentRepository } from '../services/contentRepository';
+import {
+  contentRepository,
+  getLoadedEnTranslations,
+  loadEnTranslationsModule,
+} from '../services/contentRepository';
 import { GalleryItem, NewsItem, ScheduleEvent, WorkItem } from '../types/cms';
 import { ModalPortal, useBodyScrollLock } from './ModalPortal';
 
@@ -58,7 +62,23 @@ export function SearchModal({
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  const results = useMemo(() => contentRepository.searchAll(query, lang), [query, lang]);
+  const [enReady, setEnReady] = useState(() => Boolean(getLoadedEnTranslations()));
+
+  useEffect(() => {
+    if (!isOpen || enReady) return;
+    let active = true;
+    void loadEnTranslationsModule().then(() => {
+      if (active) setEnReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, enReady]);
+
+  const results = useMemo(() => {
+    void enReady;
+    return contentRepository.searchAll(query, lang);
+  }, [query, lang, enReady]);
 
   const totalMatches =
     results.news.length +

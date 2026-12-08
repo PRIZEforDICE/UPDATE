@@ -1,7 +1,11 @@
 import { Calendar, Image as ImageIcon, Newspaper, PlayCircle, Search, User } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { contentRepository } from '../services/contentRepository';
+import {
+  contentRepository,
+  getLoadedEnTranslations,
+  loadEnTranslationsModule,
+} from '../services/contentRepository';
 import { GalleryItem, NewsItem, ScheduleEvent, WorkItem } from '../types/cms';
 import { DiceMark, DicePrismStrip } from './DiceMark';
 
@@ -25,8 +29,23 @@ export function SearchPage({
   const { lang, isEn } = useLanguage();
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState<TabKey>('all');
+  const [enReady, setEnReady] = useState(() => Boolean(getLoadedEnTranslations()));
 
-  const results = useMemo(() => contentRepository.searchAll(query, lang), [query, lang]);
+  useEffect(() => {
+    if (enReady) return;
+    let active = true;
+    void loadEnTranslationsModule().then(() => {
+      if (active) setEnReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [enReady]);
+
+  const results = useMemo(() => {
+    void enReady;
+    return contentRepository.searchAll(query, lang);
+  }, [query, lang, enReady]);
 
   const total =
     results.news.length +

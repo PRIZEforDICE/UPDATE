@@ -122,8 +122,8 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                 const isNext = banners.length > 1 && idx === (safeIndex + 1) % banners.length;
                 const shouldAttachVideo = isCurrent || isNext;
                 const directUrl = resolveAppAssetUrl(banner.image);
-                const fastBannerUrl = resolveOptimizedImageUrl(banner.image, 1600);
-                const bannerSrcSet = resolveOptimizedImageSrcSet(banner.image, 1600);
+                const fastBannerUrl = resolveOptimizedImageUrl(banner.image, 1280);
+                const bannerSrcSet = resolveOptimizedImageSrcSet(banner.image, 1280);
 
                 return (
                   <a
@@ -168,7 +168,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                         sizes={bannerSrcSet ? '(max-width: 768px) 96vw, 1280px' : undefined}
                         alt={banner.imageAlt}
                         referrerPolicy="no-referrer"
-                        loading={idx === 0 || isCurrent || isNext ? 'eager' : 'lazy'}
+                        loading={isCurrent ? 'eager' : 'lazy'}
                         fetchPriority={isCurrent ? 'high' : 'low'}
                         decoding="async"
                         draggable={false}

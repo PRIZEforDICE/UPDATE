@@ -75,6 +75,26 @@ const ENGAGEMENT_OVERLAY_KEY = 'pfd_engagement_metrics_v1';
 const LIKED_LOCAL_KEY = 'pfd_liked_items_v1';
 const LEGACY_BANNER_LOGO_BK = '/assets/aistudio/WEBSITEBK-Photoroom_f41ea50a.png';
 const LEGACY_BANNER_LOGO_WT = '/assets/aistudio/WEBSITEWT-Photoroom_3e750556.png';
+const NON_THAI_LANGS = new Set(['en', 'zh', 'ja', 'ko', 'id', 'vi', 'ms']);
+
+function isThaiLanguageActive(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const paramLang = new URLSearchParams(window.location.search).get('lang');
+    if (paramLang) return !NON_THAI_LANGS.has(paramLang);
+    const savedLang = window.localStorage.getItem('pfd_lang');
+    if (savedLang) return !NON_THAI_LANGS.has(savedLang);
+  } catch {
+    // Default to Thai
+  }
+  return true;
+}
+
+function isAdminRouteActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname || '/';
+  return p === '/admin' || p.startsWith('/admin/');
+}
 
 const LEGACY_DEFAULT_GALLERY_IDS = new Set(['gal-1', 'gal-2', 'gal-3', 'gal-4', 'gal-5', 'gal-6']);
 
@@ -344,6 +364,8 @@ const SERVER_UPDATED_AT_KEY = 'pfd_cms_server_updated_at_v1';
 
 let lastHydrateAt = 0;
 let hydrateInFlight: Promise<void> | null = null;
+let translationsHydrateInFlight: Promise<boolean> | null = null;
+let bootstrapHydrated = false;
 
 function readSavedServerUpdatedAt(): number {
   try {
@@ -364,12 +386,137 @@ function writeSavedServerUpdatedAt(ts: number): void {
   }
 }
 
+function applyEngagementMetricsOverlay(rawEng: unknown): boolean {
+  if (!rawEng || typeof rawEng !== 'object') return false;
+  const srvEng = rawEng as Partial<EngagementMetricsStore>;
+  const localEng = readEngagementOverlay();
+  const srvToday = srvEng.todayUpdates ?? {};
+  const srvNews = srvEng.news ?? {};
+  const srvGallery = srvEng.gallery ?? {};
+  const hasTodayDiff = Object.entries(srvToday).some(([id, entry]) => {
+    const cur = localEng.todayUpdates[id];
+    return !cur || cur.likesCount !== entry.likesCount || cur.viewsCount !== entry.viewsCount;
+  });
+  const hasNewsDiff = Object.entries(srvNews).some(([id, entry]) => {
+    const cur = localEng.news[id];
+    return !cur || cur.likesCount !== entry.likesCount || cur.viewsCount !== entry.viewsCount;
+  });
+  const hasGalleryDiff = Object.entries(srvGallery).some(([id, entry]) => {
+    const cur = localEng.gallery[id];
+    return (
+      !cur ||
+      cur.likesCount !== entry.likesCount ||
+      (cur.sharesCount ?? 0) !== (entry.sharesCount ?? 0) ||
+      (cur.commentsCount ?? 0) !== (entry.commentsCount ?? 0)
+    );
+  });
+
+  if (hasTodayDiff || hasNewsDiff || hasGalleryDiff) {
+    writeEngagementOverlay({
+      todayUpdates: { ...localEng.todayUpdates, ...srvToday },
+      news: { ...localEng.news, ...srvNews },
+      gallery: { ...localEng.gallery, ...srvGallery },
+    });
+    return true;
+  }
+  return false;
+}
+
+// Synchronously hydrate CMS keys embedded in the HTML response before React's first render
+(function hydrateBootstrapSnapshot() {
+  if (typeof window === 'undefined') return;
+  try {
+    const boot = (window as unknown as { __PFD_BOOTSTRAP_CMS__?: Record<string, unknown> })
+      .__PFD_BOOTSTRAP_CMS__;
+    if (!boot || typeof boot !== 'object') return;
+    if (typeof boot._updatedAt === 'number' && boot._updatedAt > 0) {
+      writeSavedServerUpdatedAt(boot._updatedAt);
+    }
+    const serverMeta =
+      boot._meta && typeof boot._meta === 'object' && !Array.isArray(boot._meta)
+        ? (boot._meta as Record<string, number>)
+        : {};
+    const localMeta = readLocalMeta();
+    let changed = false;
+
+    for (const logicalKey of Object.keys(KEYS) as LogicalCmsKey[]) {
+      if (!(logicalKey in boot)) continue;
+      const storageKey = KEYS[logicalKey];
+      const hasLocal = window.localStorage.getItem(storageKey) !== null;
+      const serverTs = typeof serverMeta[logicalKey] === 'number' ? serverMeta[logicalKey] : 0;
+      const localTs = typeof localMeta[logicalKey] === 'number' ? localMeta[logicalKey] : 0;
+      if (!hasLocal || (serverTs > 0 && serverTs !== localTs)) {
+        window.localStorage.setItem(storageKey, JSON.stringify(boot[logicalKey]));
+        if (logicalKey === 'cmsTranslations') {
+          invalidateTranslationsCache();
+        }
+        localMeta[logicalKey] = serverTs || Date.now();
+        changed = true;
+      }
+    }
+
+    applyEngagementMetricsOverlay(boot.engagementMetrics);
+    if (changed) {
+      writeLocalMeta(localMeta);
+    }
+    bootstrapHydrated = true;
+    lastHydrateAt = Date.now();
+  } catch {
+    // Ignore storage/bootstrap errors
+  }
+})();
+
 export const cmsStore = {
+  wasBootstrapped(): boolean {
+    return bootstrapHydrated;
+  },
+
   setAuthToken(token: string | null) {
     adminAuthToken = token;
     if (token) {
       void cmsStore.syncLocalToServer();
     }
+  },
+
+  async hydrateTranslations(options?: { force?: boolean }): Promise<boolean> {
+    if (translationsHydrateInFlight) return translationsHydrateInFlight;
+    const localMeta = readLocalMeta();
+    const hasLocal =
+      typeof window !== 'undefined' && window.localStorage.getItem(KEYS.cmsTranslations) !== null;
+    if (hasLocal && !options?.force && (localMeta.cmsTranslations || 0) > 0) {
+      return true;
+    }
+
+    translationsHydrateInFlight = (async () => {
+      try {
+        const res = await fetch(
+          options?.force ? '/api/cms/translations?fresh=1' : '/api/cms/translations',
+          { cache: options?.force ? 'no-store' : 'no-cache' }
+        );
+        if (!res.ok) return false;
+        const data = (await res.json()) as {
+          _meta?: Record<string, number>;
+          cmsTranslations?: CmsTranslationsMap;
+        };
+        if (!data || typeof data.cmsTranslations !== 'object') return false;
+        window.localStorage.setItem(KEYS.cmsTranslations, JSON.stringify(data.cmsTranslations));
+        invalidateTranslationsCache();
+        const nextMeta = readLocalMeta();
+        nextMeta.cmsTranslations =
+          typeof data._meta?.cmsTranslations === 'number' && data._meta.cmsTranslations > 0
+            ? data._meta.cmsTranslations
+            : Date.now();
+        writeLocalMeta(nextMeta);
+        window.dispatchEvent(new Event('pfd-cms-updated'));
+        return true;
+      } catch {
+        return false;
+      } finally {
+        translationsHydrateInFlight = null;
+      }
+    })();
+
+    return translationsHydrateInFlight;
   },
 
   async hydrateFromServer(options?: { force?: boolean }): Promise<void> {
@@ -383,6 +530,7 @@ export const cmsStore = {
       try {
         lastHydrateAt = Date.now();
         const localMetaSnapshot = readLocalMeta();
+        const needsFullPayload = !isThaiLanguageActive() || isAdminRouteActive();
 
         // Fast lightweight version precheck when local cache is already warm
         if (!options?.force) {
@@ -408,6 +556,7 @@ export const cmsStore = {
                 let metaMatches = srvUpdatedAt > 0 && srvUpdatedAt === savedUpdatedAt;
                 if (metaMatches) {
                   for (const logicalKey of Object.keys(KEYS) as LogicalCmsKey[]) {
+                    if (!needsFullPayload && logicalKey === 'cmsTranslations') continue;
                     const srvTs = typeof srvMeta[logicalKey] === 'number' ? srvMeta[logicalKey] : 0;
                     if (srvTs > 0) {
                       const hasLocal = window.localStorage.getItem(KEYS[logicalKey]) !== null;
@@ -432,7 +581,14 @@ export const cmsStore = {
           }
         }
 
-        const res = await fetch(options?.force ? '/api/cms?fresh=1' : '/api/cms', {
+        const cmsUrl = needsFullPayload
+          ? options?.force
+            ? '/api/cms?fresh=1'
+            : '/api/cms'
+          : options?.force
+            ? '/api/cms?lite=1&fresh=1'
+            : '/api/cms?lite=1';
+        const res = await fetch(cmsUrl, {
           cache: options?.force ? 'no-store' : 'no-cache',
         });
         if (!res.ok) return;
@@ -1061,6 +1217,7 @@ export const cmsStore = {
   subscribeRealtimeSync(): () => void {
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
+    let startTimer: number | null = null;
     let lastKnownUpdatedAt = 0;
     let consecutiveErrors = 0;
     let backendDisabled = false;
@@ -1078,6 +1235,10 @@ export const cmsStore = {
     const stopRealtime = () => {
       backendDisabled = true;
       closeSse();
+      if (startTimer !== null) {
+        window.clearTimeout(startTimer);
+        startTimer = null;
+      }
       if (pollTimer !== null) {
         window.clearInterval(pollTimer);
         pollTimer = null;
@@ -1142,6 +1303,7 @@ export const cmsStore = {
     };
 
     const probeAndConnect = async () => {
+      if (backendDisabled) return;
       try {
         const res = await fetch('/api/cms/version', { cache: 'no-cache' });
         const contentType = res.headers.get('content-type') || '';
@@ -1170,7 +1332,10 @@ export const cmsStore = {
       }, 30_000);
     };
 
-    void probeAndConnect();
+    startTimer = window.setTimeout(() => {
+      startTimer = null;
+      void probeAndConnect();
+    }, 1400);
 
     return () => {
       stopRealtime();
