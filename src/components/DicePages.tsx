@@ -822,7 +822,7 @@ export function DicePages({
                     loop
                     muted
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     className="w-full aspect-video object-cover bg-black"
                   />
                   <div className="px-4 py-3 border-t border-[#282438] flex items-center justify-between text-xs text-[#A19DB2]">
@@ -841,7 +841,7 @@ export function DicePages({
                     >
                       <div className="aspect-[4/5] w-full overflow-hidden relative">
                         <img
-                          src={resolveOptimizedImageUrl(plate.src, 800)}
+                          src={resolveOptimizedImageUrl(plate.src, 480)}
                           alt={plate.title}
                           loading="lazy"
                           decoding="async"

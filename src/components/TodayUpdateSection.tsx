@@ -29,7 +29,11 @@ import {
   isSafeHttpOrRelativeUrl,
   isVideoMediaUrl,
 } from './SmartMedia';
-import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
+import {
+  resolveAppAssetUrl,
+  resolveOptimizedImageSrcSet,
+  resolveOptimizedImageUrl,
+} from '../utils/assetUrl';
 
 interface TodayUpdateSectionProps {
   items: TodayUpdateItem[];
@@ -57,21 +61,31 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
 
   useBodyScrollLock(isLightboxOpen);
 
-  // Preload all non-video slide images cleanly at optimized display resolution
+  const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
+  const currentSlideId = items[safeIndex]?.id;
+
+  // Preload only current & adjacent slides at viewport-appropriate resolution
   useEffect(() => {
-    if (typeof Image === 'undefined') return;
-    items.forEach((item) => {
-      const url = resolveOptimizedImageUrl(item.image, 1280);
-      if (url && !isAnyVideoUrl(item.image)) {
+    if (typeof Image === 'undefined' || items.length === 0) return;
+    const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 800 : 1280;
+    const indices = [
+      safeIndex,
+      (safeIndex + 1) % items.length,
+      (safeIndex - 1 + items.length) % items.length,
+    ];
+    const seen = new Set<string>();
+    indices.forEach((idx) => {
+      const item = items[idx];
+      if (!item || isAnyVideoUrl(item.image)) return;
+      const url = resolveOptimizedImageUrl(item.image, targetW);
+      if (url && !seen.has(url)) {
+        seen.add(url);
         const preloader = new Image();
         preloader.decoding = 'async';
         preloader.src = url;
       }
     });
-  }, [items]);
-
-  const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
-  const currentSlideId = items[safeIndex]?.id;
+  }, [items, safeIndex]);
 
   useEffect(() => {
     setIsMuted(true);
@@ -129,6 +143,8 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
 
   const posterSrc = rawImage && !isAnyVideoUrl(rawImage) ? resolveOptimizedImageUrl(rawImage, 1280) : '';
   const mediaSrc = isVideo ? resolveAppAssetUrl(primaryVideo) : resolveOptimizedImageUrl(rawImage, 1280);
+  const stageImageSrcSet =
+    !isYouTube && !isDirectVideo && rawImage ? resolveOptimizedImageSrcSet(rawImage, 1280) : undefined;
   const directStageImageSrc = isYouTube
     ? (rawImage && !isAnyVideoUrl(rawImage) ? resolveAppAssetUrl(rawImage) : getYouTubeThumbnailUrl(primaryVideo) || '')
     : resolveAppAssetUrl(rawImage);
@@ -295,7 +311,7 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                       autoPlay={!isLightboxOpen}
                       loop
                       playsInline
-                      preload="metadata"
+                      preload="auto"
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -306,6 +322,8 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                     <motion.img
                       key={current.id}
                       src={stageImageSrc}
+                      srcSet={stageImageSrcSet}
+                      sizes={stageImageSrcSet ? '(max-width: 1024px) 94vw, 840px' : undefined}
                       alt={current.imageAlt || current.title}
                       referrerPolicy="no-referrer"
                       decoding="async"
@@ -313,6 +331,7 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                         const el = e.currentTarget;
                         if (el.dataset.fb !== '1' && directStageImageSrc && el.src !== directStageImageSrc) {
                           el.dataset.fb = '1';
+                          el.removeAttribute('srcset');
                           el.src = directStageImageSrc;
                         }
                       }}
@@ -645,7 +664,7 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                       loop
                       playsInline
                       controls
-                      preload="metadata"
+                      preload="auto"
                       className="max-h-[88vh] max-w-[90vw] w-auto h-auto rounded-lg object-contain"
                     />
                   ) : (

@@ -432,7 +432,7 @@ export function DiceRollGimmick({ picks, onNavigate }: DiceRollGimmickProps) {
   return (
     <section
       aria-label="INTERACTIVE DICE STAGE"
-      className="relative w-full overflow-hidden bg-gradient-to-br from-[#F8F5FF] via-[#FDFBFF] to-[#EFF7FF] dark:from-[#120E20] dark:via-[#161229] dark:to-[#0F1729] text-[#22212A] dark:text-[#F4F3F8] py-10 sm:py-20 lg:py-24 border-y border-[#E6E3EF] dark:border-[#282438]"
+      className="pfd-cv-section relative w-full overflow-hidden bg-gradient-to-br from-[#F8F5FF] via-[#FDFBFF] to-[#EFF7FF] dark:from-[#120E20] dark:via-[#161229] dark:to-[#0F1729] text-[#22212A] dark:text-[#F4F3F8] py-10 sm:py-20 lg:py-24 border-y border-[#E6E3EF] dark:border-[#282438]"
     >
       {/* Unified Prismatic Ambient Lighting (Pure radial gradients — smooth scroll) */}
       <div
@@ -635,6 +635,7 @@ export function DiceRollGimmick({ picks, onNavigate }: DiceRollGimmickProps) {
                     <SmartMedia
                       src={current.accentImage}
                       alt={current.title}
+                      optWidth={480}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                   </div>

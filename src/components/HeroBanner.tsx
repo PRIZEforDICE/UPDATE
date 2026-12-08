@@ -3,7 +3,11 @@ import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { PointerEvent, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { HeroBannerItem } from '../types/cms';
-import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
+import {
+  resolveAppAssetUrl,
+  resolveOptimizedImageSrcSet,
+  resolveOptimizedImageUrl,
+} from '../utils/assetUrl';
 import { isSafeHttpOrRelativeUrl, isVideoMediaUrl } from './SmartMedia';
 
 interface HeroBannerProps {
@@ -115,8 +119,11 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                 const safeHref = isSafeHttpOrRelativeUrl(banner.linkUrl) ? banner.linkUrl : '/';
                 const isVideo = isVideoMediaUrl(banner.image);
                 const isCurrent = idx === safeIndex;
+                const isNext = banners.length > 1 && idx === (safeIndex + 1) % banners.length;
+                const shouldAttachVideo = isCurrent || isNext;
                 const directUrl = resolveAppAssetUrl(banner.image);
                 const fastBannerUrl = resolveOptimizedImageUrl(banner.image, 1600);
+                const bannerSrcSet = resolveOptimizedImageSrcSet(banner.image, 1600);
 
                 return (
                   <a
@@ -145,21 +152,23 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                         ref={(el) => {
                           videoRefs.current[banner.id] = el;
                         }}
-                        src={directUrl}
+                        src={shouldAttachVideo ? directUrl : undefined}
                         aria-label={banner.imageAlt}
                         muted
                         autoPlay={isCurrent}
                         loop
                         playsInline
-                        preload={isCurrent ? 'auto' : 'metadata'}
+                        preload={isCurrent ? 'auto' : isNext ? 'metadata' : 'none'}
                         className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.015]"
                       />
                     ) : (
                       <img
                         src={fastBannerUrl}
+                        srcSet={bannerSrcSet}
+                        sizes={bannerSrcSet ? '(max-width: 768px) 96vw, 1280px' : undefined}
                         alt={banner.imageAlt}
                         referrerPolicy="no-referrer"
-                        loading={idx === 0 || isCurrent ? 'eager' : 'lazy'}
+                        loading={idx === 0 || isCurrent || isNext ? 'eager' : 'lazy'}
                         fetchPriority={isCurrent ? 'high' : 'low'}
                         decoding="async"
                         draggable={false}
@@ -167,6 +176,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                           const img = e.currentTarget;
                           if (img.dataset.fallbackApplied !== '1' && directUrl && img.src !== directUrl) {
                             img.dataset.fallbackApplied = '1';
+                            img.removeAttribute('srcset');
                             img.src = directUrl;
                           }
                         }}

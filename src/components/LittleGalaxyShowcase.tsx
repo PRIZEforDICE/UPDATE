@@ -29,7 +29,7 @@ export function LittleGalaxyShowcase({ onEnterGalaxy }: LittleGalaxyShowcaseProp
   return (
     <section
       aria-label="A Little Galaxy for DICE"
-      className="py-6 sm:py-10 px-3.5 sm:px-6"
+      className="pfd-cv-section py-6 sm:py-10 px-3.5 sm:px-6"
     >
       <div className="max-w-7xl mx-auto">
         <motion.div

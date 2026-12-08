@@ -1020,12 +1020,13 @@ export function GallerySection({
   // Preload adjacent slides and adjacent gallery posts so switching media feels instant & fluid
   useEffect(() => {
     if (!selectedPhoto) return;
+    const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 800 : 1280;
     const urlsToPreload = new Set<string>();
     if (activeMediaAssets.length > 1) {
       const prevAsset = activeMediaAssets[(safeSlideIndex - 1 + activeMediaAssets.length) % activeMediaAssets.length];
       const nextAsset = activeMediaAssets[(safeSlideIndex + 1) % activeMediaAssets.length];
-      if (prevAsset?.mediaKind === 'image') urlsToPreload.add(resolveOptimizedImageUrl(prevAsset.url, 1280));
-      if (nextAsset?.mediaKind === 'image') urlsToPreload.add(resolveOptimizedImageUrl(nextAsset.url, 1280));
+      if (prevAsset?.mediaKind === 'image') urlsToPreload.add(resolveOptimizedImageUrl(prevAsset.url, targetW));
+      if (nextAsset?.mediaKind === 'image') urlsToPreload.add(resolveOptimizedImageUrl(nextAsset.url, targetW));
     }
     if (filteredItems.length > 1 && currentIndex >= 0) {
       const prevPost = filteredItems[(currentIndex - 1 + filteredItems.length) % filteredItems.length];
@@ -1033,7 +1034,7 @@ export function GallerySection({
       for (const candidate of [prevPost, nextPost]) {
         const firstAsset = candidate ? resolveGalleryMediaAssets(candidate)[0] : null;
         if (firstAsset?.mediaKind === 'image' && firstAsset.url) {
-          urlsToPreload.add(resolveOptimizedImageUrl(firstAsset.url, 1280));
+          urlsToPreload.add(resolveOptimizedImageUrl(firstAsset.url, targetW));
         }
       }
     }
@@ -2411,7 +2412,7 @@ export function GallerySection({
                 const isTopPriority = itemIdx < 2;
 
                 return (
-                  <figure key={photo.id} className="group flex flex-col gap-1.5 min-w-0">
+                  <figure key={photo.id} className="pfd-cv-card group flex flex-col gap-1.5 min-w-0">
                     <button
                       type="button"
                       onClick={() => onSelectPhoto(photo)}
@@ -2422,7 +2423,8 @@ export function GallerySection({
                         <SmartMedia
                           src={coverSrc}
                           alt={photo.title || uploaderName}
-                          optWidth={640}
+                          optWidth={480}
+                          sizes="(max-width: 640px) 48vw, (max-width: 1024px) 32vw, 24vw"
                           loading={isTopPriority ? 'eager' : 'lazy'}
                           fetchPriority={isTopPriority ? 'high' : 'auto'}
                           autoPlayVideo={false}
@@ -2818,6 +2820,7 @@ export function GallerySection({
                                 controls
                                 autoPlay
                                 playsInline
+                                preload="auto"
                                 className="max-h-[78vh] max-w-full w-auto object-contain mx-auto rounded-2xl bg-black/75"
                               />
                             ) : (

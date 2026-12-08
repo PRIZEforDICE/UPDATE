@@ -168,6 +168,7 @@ export function ArtistInfoSection({
                       <SmartMedia
                         src={member.photo}
                         alt={member.stageName}
+                        optWidth={160}
                         className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
@@ -276,6 +277,7 @@ export function ArtistInfoSection({
                         <SmartMedia
                           src={member.photo}
                           alt={`${member.stageName} — DICE`}
+                          optWidth={480}
                           className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
                         />
                       ) : (

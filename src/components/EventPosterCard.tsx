@@ -5,6 +5,7 @@ import { SmartMedia } from './SmartMedia';
 
 interface EventPosterCardProps {
   event: ScheduleEvent;
+  onPreviewPoster?: (src: string) => void;
 }
 
 const THEME_GRADIENTS: Record<NonNullable<ScheduleEvent['posterTheme']>, string> = {
@@ -29,7 +30,7 @@ const MONTH_NAME_MAP: Record<string, { en: string; th: string }> = {
   DEC: { en: 'December 2026', th: 'ธันวาคม 2569' },
 };
 
-export function EventPosterCard({ event }: EventPosterCardProps) {
+export function EventPosterCard({ event, onPreviewPoster }: EventPosterCardProps) {
   const { isEn } = useLanguage();
   const gradientClass = THEME_GRADIENTS[event.posterTheme ?? 'purple'];
   const monthEntry = MONTH_NAME_MAP[(event.monthShort || '').toUpperCase()];
@@ -41,8 +42,25 @@ export function EventPosterCard({ event }: EventPosterCardProps) {
   const posterSrc = (event.posterImage || '').trim();
 
   if (posterSrc) {
+    if (onPreviewPoster) {
+      return (
+        <button
+          type="button"
+          onClick={() => onPreviewPoster(posterSrc)}
+          aria-label={isEn ? `Enlarge poster for ${event.title}` : `ขยายโปสเตอร์งาน ${event.title}`}
+          className="group relative w-full rounded-2xl overflow-hidden border border-[#E6E3EF] dark:border-[#2C2642] bg-[#161224] shadow-sm hover:shadow-md transition-shadow cursor-zoom-in block text-left"
+        >
+          <SmartMedia
+            src={posterSrc}
+            alt={event.title}
+            className="w-full h-auto block object-contain group-hover:scale-[1.015] transition-transform duration-300"
+          />
+        </button>
+      );
+    }
+
     return (
-      <div className="relative rounded-2xl overflow-hidden border border-[#E6E3EF] dark:border-[#282438] bg-[#161224] shadow-md">
+      <div className="relative rounded-2xl overflow-hidden border border-[#E6E3EF] dark:border-[#2C2642] bg-[#161224] shadow-sm">
         <SmartMedia
           src={posterSrc}
           alt={event.title}
@@ -53,7 +71,7 @@ export function EventPosterCard({ event }: EventPosterCardProps) {
   }
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-[#E6E3EF] dark:border-[#282438] bg-[#161224] text-white aspect-[4/5] flex flex-col justify-between">
+    <div className="relative rounded-2xl overflow-hidden border border-[#E6E3EF] dark:border-[#2C2642] bg-[#161224] text-white aspect-[4/5] flex flex-col justify-between shadow-sm">
       {/* Curated Purple Gradient Fallback when no poster image is attached */}
       <div
         className={`absolute inset-0 bg-gradient-to-br ${gradientClass}`}
@@ -71,30 +89,30 @@ export function EventPosterCard({ event }: EventPosterCardProps) {
       />
 
       {/* Poster Top: DICE Logo + #DICESCHEDULE */}
-      <div className="relative z-10 p-5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <div className="relative z-10 p-4 sm:p-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <img
             src={resolveOptimizedImageUrl('/assets/aistudio/DICEPURPLE_1fa45834.png', 160)}
             alt="DICE Logo"
             loading="lazy"
             decoding="async"
-            className="w-10 h-10 rounded-xl object-cover border border-white/20 shadow-sm"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-white/20 shadow-sm shrink-0"
           />
-          <div>
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold tracking-wider text-[#E5DCFF]">
               #DICESCHEDULE
             </p>
-            <p className="text-[11px] text-white/75">{monthLabel}</p>
+            <p className="text-[11px] text-white/75 truncate">{monthLabel}</p>
           </div>
         </div>
 
-        <span className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white/15 backdrop-blur-sm border border-white/20">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#E5DCFF] shrink-0">
           {event.eventType}
         </span>
       </div>
 
       {/* Poster Center: Date & Event Title */}
-      <div className="relative z-10 px-5 py-4 my-auto space-y-3">
+      <div className="relative z-10 px-4 sm:px-5 py-3 my-auto space-y-2.5">
         <div className="flex items-baseline gap-2.5">
           <span className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums leading-none">
             {event.dayNumber}
@@ -106,7 +124,7 @@ export function EventPosterCard({ event }: EventPosterCardProps) {
           </div>
         </div>
 
-        <h4 className="text-xl sm:text-2xl font-bold leading-snug text-white [text-wrap:balance]">
+        <h4 className="text-lg sm:text-2xl font-bold leading-snug text-white [text-wrap:balance]">
           {event.title}
         </h4>
 
@@ -117,7 +135,7 @@ export function EventPosterCard({ event }: EventPosterCardProps) {
       </div>
 
       {/* Poster Footer: Venue & Artist Lineup */}
-      <div className="relative z-10 p-5 bg-black/30 backdrop-blur-sm border-t border-white/15 space-y-2">
+      <div className="relative z-10 p-4 sm:p-5 bg-black/30 backdrop-blur-sm border-t border-white/15 space-y-1.5">
         <div className="text-xs text-white/85 line-clamp-2">
           <span className="text-white/60 mr-1.5">Venue:</span>
           <span>{event.location === '-' ? 'Broadcast / Online' : event.location}</span>

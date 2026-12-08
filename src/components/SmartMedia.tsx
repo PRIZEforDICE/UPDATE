@@ -1,5 +1,9 @@
 import { CSSProperties, useEffect, useRef, useState } from 'react';
-import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
+import {
+  resolveAppAssetUrl,
+  resolveOptimizedImageSrcSet,
+  resolveOptimizedImageUrl,
+} from '../utils/assetUrl';
 
 export function isVideoMediaUrl(src?: string): boolean {
   if (!src) return false;
@@ -85,6 +89,8 @@ interface SmartMediaProps {
   loading?: 'lazy' | 'eager';
   fetchPriority?: 'high' | 'low' | 'auto';
   optWidth?: number;
+  sizes?: string;
+  poster?: string;
   autoPlayVideo?: boolean;
   onError?: () => void;
 }
@@ -94,6 +100,8 @@ function SmartVideo({
   alt,
   className,
   style,
+  loading = 'lazy',
+  poster,
   autoPlayVideo = true,
   onError,
 }: {
@@ -101,13 +109,38 @@ function SmartVideo({
   alt: string;
   className: string;
   style?: CSSProperties;
+  loading?: 'lazy' | 'eager';
+  poster?: string;
   autoPlayVideo?: boolean;
   onError?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [shouldAttachSrc, setShouldAttachSrc] = useState(
+    loading === 'eager' || typeof IntersectionObserver === 'undefined'
+  );
 
   useEffect(() => {
-    if (!autoPlayVideo) return;
+    if (loading === 'eager' || typeof IntersectionObserver === 'undefined') {
+      setShouldAttachSrc(true);
+      return;
+    }
+    const el = videoRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setShouldAttachSrc(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '360px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [src, loading]);
+
+  useEffect(() => {
+    if (!autoPlayVideo || !shouldAttachSrc) return;
     const el = videoRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -124,18 +157,25 @@ function SmartVideo({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [src, autoPlayVideo]);
+  }, [src, autoPlayVideo, shouldAttachSrc]);
+
+  const effectiveVideoSrc = shouldAttachSrc
+    ? !autoPlayVideo && !src.includes('#') && !src.startsWith('data:') && !src.startsWith('blob:')
+      ? `${src}#t=0.001`
+      : src
+    : undefined;
 
   return (
     <video
       ref={videoRef}
-      src={src}
+      src={effectiveVideoSrc}
+      poster={poster}
       aria-label={alt}
       muted
-      autoPlay={autoPlayVideo}
+      autoPlay={autoPlayVideo && shouldAttachSrc}
       loop={autoPlayVideo}
       playsInline
-      preload="metadata"
+      preload={shouldAttachSrc ? (autoPlayVideo ? 'auto' : 'metadata') : 'none'}
       onError={onError}
       style={style}
       className={className}
@@ -151,6 +191,8 @@ export function SmartMedia({
   loading = 'lazy',
   fetchPriority = 'auto',
   optWidth = 800,
+  sizes,
+  poster,
   autoPlayVideo = true,
   onError,
 }: SmartMediaProps) {
@@ -158,6 +200,8 @@ export function SmartMedia({
   const ytThumb = directSrc ? getYouTubeThumbnailUrl(directSrc) : null;
   const isVid = directSrc ? isVideoMediaUrl(directSrc) : false;
   const optimizedSrc = !ytThumb && !isVid ? resolveOptimizedImageUrl(src, optWidth) : directSrc;
+  const optimizedSrcSet =
+    !ytThumb && !isVid ? resolveOptimizedImageSrcSet(src, optWidth) : undefined;
 
   const [useDirectFallback, setUseDirectFallback] = useState(false);
   const [isBroken, setIsBroken] = useState(false);
@@ -192,6 +236,8 @@ export function SmartMedia({
       <SmartVideo
         src={directSrc}
         alt={alt}
+        loading={loading}
+        poster={poster ? resolveOptimizedImageUrl(poster, optWidth) : undefined}
         autoPlayVideo={autoPlayVideo}
         onError={onError}
         style={style}
@@ -214,10 +260,13 @@ export function SmartMedia({
   }
 
   const activeImgSrc = useDirectFallback ? directSrc : optimizedSrc;
+  const activeSrcSet = useDirectFallback ? undefined : optimizedSrcSet;
 
   return (
     <img
       src={activeImgSrc}
+      srcSet={activeSrcSet}
+      sizes={activeSrcSet ? sizes || `(max-width: 640px) 92vw, ${optWidth}px` : undefined}
       alt={alt}
       referrerPolicy="no-referrer"
       loading={loading}

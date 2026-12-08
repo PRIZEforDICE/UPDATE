@@ -39,6 +39,54 @@ const geminiModelCooldownMap = new Map<string, number>();
 let serverGtxCooldownUntilMs = 0;
 let serverMyMemoryCooldownUntilMs = 0;
 
+type SharpFactory = (input: string | Buffer) => {
+  rotate: () => any;
+  resize: (opts: { width: number; withoutEnlargement?: boolean }) => any;
+  webp: (opts: { quality?: number; effort?: number }) => any;
+  toFile: (file: string) => Promise<unknown>;
+};
+
+let sharpFactoryPromise: Promise<SharpFactory | null> | null = null;
+async function getSharpFactory(): Promise<SharpFactory | null> {
+  if (!sharpFactoryPromise) {
+    sharpFactoryPromise = import('sharp')
+      .then((mod) => {
+        const fn = (mod && 'default' in mod ? (mod as { default: unknown }).default : mod) as unknown;
+        return typeof fn === 'function' ? (fn as SharpFactory) : null;
+      })
+      .catch(() => null);
+  }
+  return sharpFactoryPromise;
+}
+
+async function remuxMp4FastStart(buffer: Buffer, ext: string): Promise<Buffer> {
+  if (!['mp4', 'm4v', 'mov'].includes(ext.toLowerCase())) {
+    return buffer;
+  }
+  // Quick check: if moov atom is already in the first 64KB, skip spawning ffmpeg
+  if (buffer.subarray(0, Math.min(buffer.length, 65536)).includes(Buffer.from('moov'))) {
+    return buffer;
+  }
+  const tmpId = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const tmpIn = path.join('/tmp', `pfd-in-${tmpId}.${ext}`);
+  const tmpOut = path.join('/tmp', `pfd-out-${tmpId}.mp4`);
+  try {
+    await fs.writeFile(tmpIn, buffer);
+    await execFileAsync(
+      'ffmpeg',
+      ['-y', '-i', tmpIn, '-c', 'copy', '-movflags', '+faststart', tmpOut],
+      { timeout: 15000 }
+    );
+    const remuxed = await fs.readFile(tmpOut);
+    return remuxed.length > 0 ? remuxed : buffer;
+  } catch {
+    return buffer;
+  } finally {
+    await fs.unlink(tmpIn).catch(() => {});
+    await fs.unlink(tmpOut).catch(() => {});
+  }
+}
+
 function safeSetHeader(res: Response, name: string, value: string): void {
   if (!res.headersSent && !res.writableEnded) {
     res.setHeader(name, value);
@@ -2055,16 +2103,29 @@ async function startServer() {
             const buf = Buffer.from(ab);
             const targetPublic = path.resolve(uploadsDir, rel);
             const targetData = path.resolve(dataUploadsDir, rel);
+            let savedFilePath: string | null = null;
             if (targetPublic.startsWith(uploadsDir + path.sep)) {
               await fs.mkdir(path.dirname(targetPublic), { recursive: true });
               await fs.writeFile(targetPublic, buf);
+              savedFilePath = targetPublic;
             }
             if (targetData.startsWith(dataUploadsDir + path.sep)) {
               await fs.mkdir(path.dirname(targetData), { recursive: true });
               await fs.writeFile(targetData, buf);
+              if (!savedFilePath) savedFilePath = targetData;
             }
             if (!res.headersSent && !res.writableEnded) {
-              res.type(path.extname(rel) || 'application/octet-stream').send(buf);
+              safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
+              safeSetHeader(res, 'Accept-Ranges', 'bytes');
+              if (savedFilePath) {
+                res.sendFile(savedFilePath, (err) => {
+                  if (err && !res.headersSent && !res.writableEnded) {
+                    next();
+                  }
+                });
+              } else {
+                res.type(path.extname(rel) || 'application/octet-stream').send(buf);
+              }
             }
             return;
           }
@@ -2121,8 +2182,8 @@ async function startServer() {
     if (next) next();
   };
 
-  const MEDIA_OPT_RAM_MAX_BYTES = 64 * 1024 * 1024;
-  const MEDIA_OPT_RAM_MAX_ENTRY_BYTES = 768 * 1024;
+  const MEDIA_OPT_RAM_MAX_BYTES = 96 * 1024 * 1024;
+  const MEDIA_OPT_RAM_MAX_ENTRY_BYTES = 1024 * 1024;
   let mediaOptRamBytes = 0;
   const mediaOptRamCache = new Map<string, { buf: Buffer; etag: string }>();
   const setMediaOptRamCache = (key: string, buf: Buffer, etag: string) => {
@@ -2172,22 +2233,38 @@ async function startServer() {
           const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp.webp`;
           try {
             if (!existsSync(cacheFile)) {
-              await execFileAsync(
-                'convert',
-                [
-                  sourcePath,
-                  '-auto-orient',
-                  '-resize',
-                  `${bucketW}x>`,
-                  '-strip',
-                  '-quality',
-                  '82',
-                  '-define',
-                  'webp:method=4',
-                  tmpFile,
-                ],
-                { timeout: 12000 }
-              );
+              const sharpFn = await getSharpFactory();
+              let convertedWithSharp = false;
+              if (sharpFn) {
+                try {
+                  await sharpFn(sourcePath)
+                    .rotate()
+                    .resize({ width: bucketW, withoutEnlargement: true })
+                    .webp({ quality: 80, effort: 3 })
+                    .toFile(tmpFile);
+                  convertedWithSharp = true;
+                } catch {
+                  convertedWithSharp = false;
+                }
+              }
+              if (!convertedWithSharp) {
+                await execFileAsync(
+                  'convert',
+                  [
+                    sourcePath,
+                    '-auto-orient',
+                    '-resize',
+                    `${bucketW}x>`,
+                    '-strip',
+                    '-quality',
+                    '82',
+                    '-define',
+                    'webp:method=4',
+                    tmpFile,
+                  ],
+                  { timeout: 12000 }
+                );
+              }
               await fs.rename(tmpFile, cacheFile);
             }
             return cacheFile;
@@ -2212,46 +2289,69 @@ async function startServer() {
     const coreTargets: Array<{ file: string; width: number }> = [
       { file: 'PRIZEFORDICEBKnoBG_f582355f.png', width: 480 },
       { file: 'PRIZEFORDICEWTnoBG_29681887.png', width: 480 },
+      { file: 'PRIZEFORDICEBKnoBG_f582355f.png', width: 160 },
       { file: 'PRIZEGALLERYBK-Photoroom_61b5153e.png', width: 480 },
       { file: 'PRIZEGALLERYWT-Photoroom_35bede9d.png', width: 480 },
       { file: 'DICETUBEBK-Photoroom_63650f97.png', width: 480 },
       { file: 'DICETUBEWT-Photoroom_c644f3c9.png', width: 480 },
       { file: 'DICEPURPLE_1fa45834.png', width: 160 },
       { file: '_______e3d7847a.png', width: 1280 },
+      { file: '_______e3d7847a.png', width: 800 },
       { file: 'BANNER-SISTER_d2d2decb.png', width: 1600 },
+      { file: 'BANNER-SISTER_d2d2decb.png', width: 800 },
       { file: 'BANNER-TEACHME_04fa8716.png', width: 1600 },
+      { file: 'BANNER-TEACHME_04fa8716.png', width: 800 },
       { file: 'BTS_SISTER_fbd6989a.jpg', width: 1280 },
+      { file: 'BTS_SISTER_fbd6989a.jpg', width: 800 },
       { file: 'X2Twitter.com_HYWINtUawAAW1vk_d2df071a.jpg', width: 800 },
       { file: 'X2Twitter.com_HYWINtSbUAAnaTW_7ede1c30.jpg', width: 800 },
+      { file: 'DICE_26f69836.png', width: 800 },
+      { file: 'DICEBLUE_fa3c7675.png', width: 800 },
+      { file: 'DICERED_41e8cdc1.png', width: 800 },
+      { file: 'ALEX_47ed7159.png', width: 160 },
       { file: 'ALEX_47ed7159.png', width: 480 },
+      { file: 'APO_7ea5e976.png', width: 160 },
       { file: 'APO_7ea5e976.png', width: 480 },
+      { file: 'CHEESE_78fd5ea5.png', width: 160 },
       { file: 'CHEESE_78fd5ea5.png', width: 480 },
+      { file: 'FRAME_77d21d59.png', width: 160 },
       { file: 'FRAME_77d21d59.png', width: 480 },
+      { file: 'JAY_e5dcc726.png', width: 160 },
       { file: 'JAY_e5dcc726.png', width: 480 },
+      { file: 'JISANG_a066692e.png', width: 160 },
       { file: 'JISANG_a066692e.png', width: 480 },
+      { file: 'MADDOC_1dfb81b7.png', width: 160 },
       { file: 'MADDOC_1dfb81b7.png', width: 480 },
+      { file: 'MIN_6a8944f1.png', width: 160 },
       { file: 'MIN_6a8944f1.png', width: 480 },
+      { file: 'OBO_0e1036c2.png', width: 160 },
       { file: 'OBO_0e1036c2.png', width: 480 },
+      { file: 'OTTO_b37eaa80.png', width: 160 },
       { file: 'OTTO_b37eaa80.png', width: 480 },
     ];
-    for (const item of coreTargets) {
-      const cleanSrc = `/assets/aistudio/${item.file}`;
-      const absPath = path.resolve(aistudioAssetsDir, item.file);
-      if (!absPath.startsWith(aistudioAssetsDir + path.sep) || !existsSync(absPath)) continue;
-      try {
-        const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width);
-        if (resCache && mediaOptRamBytes < MEDIA_OPT_RAM_MAX_BYTES * 0.5) {
-          const buf = await fs.readFile(resCache.cacheFile).catch(() => null);
-          if (buf) setMediaOptRamCache(resCache.cacheKey, buf, resCache.etag);
-        }
-      } catch {
-        // Ignore non-critical warm-up failures
-      }
+    for (let i = 0; i < coreTargets.length; i += 4) {
+      const batch = coreTargets.slice(i, i + 4);
+      await Promise.all(
+        batch.map(async (item) => {
+          const cleanSrc = `/assets/aistudio/${item.file}`;
+          const absPath = path.resolve(aistudioAssetsDir, item.file);
+          if (!absPath.startsWith(aistudioAssetsDir + path.sep) || !existsSync(absPath)) return;
+          try {
+            const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width);
+            if (resCache && mediaOptRamBytes < MEDIA_OPT_RAM_MAX_BYTES * 0.55) {
+              const buf = await fs.readFile(resCache.cacheFile).catch(() => null);
+              if (buf) setMediaOptRamCache(resCache.cacheKey, buf, resCache.etag);
+            }
+          } catch {
+            // Ignore non-critical warm-up failures
+          }
+        })
+      );
     }
   };
   setTimeout(() => {
     void warmCoreMediaOptCache();
-  }, 1500);
+  }, 450);
 
   app.get('/api/media/opt', async (req: Request, res: Response) => {
     const rawSrc = typeof req.query.src === 'string' ? req.query.src.trim() : '';
@@ -4691,9 +4791,13 @@ async function startServer() {
         const safeBase = sanitizeBaseName(headerName);
         const uniqueSuffix = crypto.randomBytes(5).toString('hex');
         const filename = `${now}-${safeBase}-${uniqueSuffix}.${mediaSpec.ext}`;
+        const finalBuffer =
+          mediaSpec.kind === 'video'
+            ? await remuxMp4FastStart(req.body, mediaSpec.ext)
+            : req.body;
         await persistUploadedMedia(
           `fan-gallery/${filename}`,
-          req.body,
+          finalBuffer,
           rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
         );
 
@@ -5157,13 +5261,16 @@ async function startServer() {
         const safeBase = sanitizeBaseName(headerName);
         const uniqueSuffix = crypto.randomBytes(4).toString('hex');
         const filename = `${Date.now()}-${safeBase}-${uniqueSuffix}.${ext}`;
+        const finalBuffer = rawMime.startsWith('video/')
+          ? await remuxMp4FastStart(req.body, ext)
+          : req.body;
 
-        await persistUploadedMedia(filename, req.body, rawMime);
+        await persistUploadedMedia(filename, finalBuffer, rawMime);
 
         res.json({
           url: `/uploads/${filename}`,
           mediaType: rawMime.startsWith('video/') ? 'video' : rawMime.startsWith('audio/') ? 'audio' : 'image',
-          size: req.body.length,
+          size: finalBuffer.length,
         });
       } catch {
         res.status(500).json({

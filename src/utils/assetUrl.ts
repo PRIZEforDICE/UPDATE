@@ -80,3 +80,19 @@ export function resolveOptimizedImageUrl(src?: string | null, maxWidth = 800): s
   const bucket = snapWidthBucket(maxWidth);
   return `/api/media/opt?src=${encodeURIComponent(cleanPath)}&w=${bucket}`;
 }
+
+export function resolveOptimizedImageSrcSet(
+  src?: string | null,
+  maxWidth = 800
+): string | undefined {
+  const rawBase = import.meta.env.BASE_URL || '/';
+  if (rawBase !== '/') return undefined;
+  if (!isOptimizableLocalImage(src)) return undefined;
+  const cleanPath = src!.trim().split('#')[0];
+  const ceiling = snapWidthBucket(maxWidth);
+  const candidateWidths = OPTIMIZABLE_BUCKETS.filter((w) => w <= ceiling);
+  if (candidateWidths.length <= 1) return undefined;
+  return candidateWidths
+    .map((w) => `/api/media/opt?src=${encodeURIComponent(cleanPath)}&w=${w} ${w}w`)
+    .join(', ');
+}
