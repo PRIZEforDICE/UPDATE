@@ -115,6 +115,10 @@ const RING_RADIUS_STEP = 78;
 const MIN_DISPLAY_RINGS = 6;
 const CCW_CAMERA_DRIFT_SPEED = 0.000046; // serene continuous counter-clockwise rotation (rad/ms)
 
+function getGalaxyMinZoom(maxRadius: number): number {
+  return Math.min(0.08, Math.max(0.04, 150 / Math.max(1, maxRadius)));
+}
+
 function getRingCapacity(ringIdx: number): number {
   return Math.max(3, Math.floor(3 + ringIdx * 1.6));
 }
@@ -810,10 +814,19 @@ export function GalaxyCanvas({
     };
   }, [entrySeqNonce]);
 
-  // Adjust zoom gently when opening or closing a Dice Star (calm zoom avoids motion sickness)
+  // Adjust zoom gently when opening or closing a Dice Star (calm zoom keeps orbital motion visible behind mobile modal)
   useEffect(() => {
     if (activeStarId) {
-      camRef.current.targetZoom = Math.max(camRef.current.targetZoom, 0.72);
+      pointerStateRef.current.dragging = false;
+      pointerStateRef.current.pointerId = -1;
+      activePointerIdsRef.current.clear();
+      pinchDistRef.current = null;
+      const isMobileViewport =
+        typeof window !== 'undefined' && window.innerWidth < 768;
+      camRef.current.targetZoom = Math.max(
+        camRef.current.targetZoom,
+        isMobileViewport ? 0.54 : 0.6
+      );
     } else if (entrySeqNonce > 0 && !activeLaunchRef.current) {
       const fitZoom = Math.min(0.56, Math.max(0.32, 340 / orbitLayoutRef.current.maxRadius));
       camRef.current.targetZoom = fitZoom;
@@ -901,7 +914,7 @@ export function GalaxyCanvas({
 
   useEffect(() => {
     if (zoomTarget === null) return;
-    const minZoom = Math.min(0.32, Math.max(0.15, 240 / Math.max(1, orbitLayoutRef.current.maxRadius)));
+    const minZoom = getGalaxyMinZoom(orbitLayoutRef.current.maxRadius);
     camRef.current.targetZoom = Math.max(minZoom, Math.min(1.65, zoomTarget));
     if (reducedMotionRef.current) {
       camRef.current.zoom = camRef.current.targetZoom;
@@ -937,30 +950,32 @@ export function GalaxyCanvas({
 
     const world = worldRef.current!;
 
-    // Pre-render embedded static cosmic nebula wallpaper + dust stars (never rotates with camera)
+    // Pre-render embedded static cosmic nebula wallpaper + dust stars (compact 960x600 buffer for fast startup)
     if (!world.backdropCanvas && typeof document !== 'undefined') {
       try {
+        const bw = 960;
+        const bh = 600;
         const off = document.createElement('canvas');
-        off.width = 1600;
-        off.height = 1000;
+        off.width = bw;
+        off.height = bh;
         const octx = off.getContext('2d');
         if (octx && off.width > 0 && off.height > 0) {
-          const base = octx.createLinearGradient(0, 0, 1600, 1000);
+          const base = octx.createLinearGradient(0, 0, bw, bh);
           base.addColorStop(0, '#04020D');
           base.addColorStop(0.5, '#0C0621');
           base.addColorStop(1, '#170B36');
           octx.fillStyle = base;
-          octx.fillRect(0, 0, 1600, 1000);
+          octx.fillRect(0, 0, bw, bh);
 
           const nebulaBlobs = [
-            { x: 340, y: 240, r: 440, c0: 'rgba(109, 74, 255, 0.16)', c1: 'rgba(20, 10, 48, 0)' },
-            { x: 1240, y: 740, r: 460, c0: 'rgba(139, 92, 246, 0.14)', c1: 'rgba(25, 12, 56, 0)' },
-            { x: 820, y: 480, r: 540, c0: 'rgba(73, 48, 168, 0.16)', c1: 'rgba(12, 6, 33, 0)' },
-            { x: 1220, y: 210, r: 340, c0: 'rgba(216, 180, 254, 0.08)', c1: 'rgba(30, 14, 62, 0)' },
-            { x: 390, y: 780, r: 360, c0: 'rgba(192, 132, 252, 0.08)', c1: 'rgba(22, 10, 48, 0)' },
+            { x: 204, y: 144, r: 264, c0: 'rgba(109, 74, 255, 0.16)', c1: 'rgba(20, 10, 48, 0)' },
+            { x: 744, y: 444, r: 276, c0: 'rgba(139, 92, 246, 0.14)', c1: 'rgba(25, 12, 56, 0)' },
+            { x: 492, y: 288, r: 324, c0: 'rgba(73, 48, 168, 0.16)', c1: 'rgba(12, 6, 33, 0)' },
+            { x: 732, y: 126, r: 204, c0: 'rgba(216, 180, 254, 0.08)', c1: 'rgba(30, 14, 62, 0)' },
+            { x: 234, y: 468, r: 216, c0: 'rgba(192, 132, 252, 0.08)', c1: 'rgba(22, 10, 48, 0)' },
           ];
           for (const b of nebulaBlobs) {
-            const g = octx.createRadialGradient(b.x, b.y, 10, b.x, b.y, b.r);
+            const g = octx.createRadialGradient(b.x, b.y, 6, b.x, b.y, b.r);
             g.addColorStop(0, b.c0);
             g.addColorStop(1, b.c1);
             octx.fillStyle = g;
@@ -974,9 +989,9 @@ export function GalaxyCanvas({
           for (let i = 84; i < 214; i++) {
             const s1 = Math.sin(i * 12.9898) * 43758.5453;
             const s2 = Math.sin(i * 78.233) * 19341.123;
-            const sx = (s1 - Math.floor(s1)) * 1600;
-            const sy = (s2 - Math.floor(s2)) * 1000;
-            const r = 0.55 + (i % 3) * 0.42;
+            const sx = (s1 - Math.floor(s1)) * bw;
+            const sy = (s2 - Math.floor(s2)) * bh;
+            const r = 0.5 + (i % 3) * 0.3;
             octx.globalAlpha = 0.3 + (i % 5) * 0.08;
             octx.fillStyle = dustColors[i % dustColors.length];
             octx.beginPath();
@@ -1052,25 +1067,53 @@ export function GalaxyCanvas({
     };
 
     const onVisibilityChange = () => {
+      if (disposed) return;
       if (document.visibilityState === 'visible') {
         lastTs = performance.now();
+        if (!rafId) {
+          rafId = requestAnimationFrame(frame);
+        }
+      } else {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        pointerStateRef.current.dragging = false;
+        pointerStateRef.current.pointerId = -1;
+        activePointerIdsRef.current.clear();
+        pinchDistRef.current = null;
       }
+    };
+
+    const onWindowBlur = () => {
+      pointerStateRef.current.dragging = false;
+      pointerStateRef.current.pointerId = -1;
+      activePointerIdsRef.current.clear();
+      pinchDistRef.current = null;
     };
 
     const onWheelNative = (e: WheelEvent) => {
       e.preventDefault();
-      const minZoom = Math.min(0.32, Math.max(0.15, 240 / Math.max(1, orbitLayoutRef.current.maxRadius)));
-      const step = Math.max(-0.14, Math.min(0.14, -e.deltaY * 0.0011));
+      const minZoom = getGalaxyMinZoom(orbitLayoutRef.current.maxRadius);
+      const speedScale = Math.max(0.28, Math.min(1.25, camRef.current.targetZoom / 0.45));
+      const step = Math.max(-0.14, Math.min(0.14, -e.deltaY * 0.0011)) * speedScale;
       camRef.current.targetZoom = Math.max(
         minZoom,
         Math.min(1.65, camRef.current.targetZoom + step)
       );
     };
 
+    const RING_SEGMENTS = 56;
+    const ringProjected: ({ sx: number; sy: number; cz: number } | null)[] = new Array(
+      RING_SEGMENTS + 1
+    );
+    const ringTempPt: Vec3 = { x: 0, y: 0, z: 0 };
+
     resize();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
     window.addEventListener('resize', resize);
+    window.addEventListener('blur', onWindowBlur);
     if (typeof window.visualViewport?.addEventListener === 'function') {
       window.visualViewport.addEventListener('resize', resize);
     }
@@ -1078,10 +1121,10 @@ export function GalaxyCanvas({
     canvas.addEventListener('wheel', onWheelNative, { passive: false });
 
     const frame = (now: number) => {
+      rafId = 0;
       if (disposed) return;
       if (document.visibilityState === 'hidden') {
         lastTs = now;
-        rafId = requestAnimationFrame(frame);
         return;
       }
 
@@ -1206,7 +1249,7 @@ export function GalaxyCanvas({
         }
       }
 
-      // Compute smooth, grounded lookAt point
+      // Smoothly lock lookAt onto the active/followed dice star so camera follows it continuously along its orbit
       let desiredLookAt: Vec3 = { x: 0, y: 0, z: 0 };
       if (activeStarIdRef.current) {
         const star = starsRef.current.find((s) => s.id === activeStarIdRef.current);
@@ -1231,7 +1274,7 @@ export function GalaxyCanvas({
         };
       }
 
-      const lookEase = isReduced ? 1 : 1 - Math.exp(-4.2 * dtSec);
+      const lookEase = isReduced ? 1 : 1 - Math.exp(-5.4 * dtSec);
       cam.lookAt.x += (desiredLookAt.x - cam.lookAt.x) * lookEase;
       cam.lookAt.y += (desiredLookAt.y - cam.lookAt.y) * lookEase;
       cam.lookAt.z += (desiredLookAt.z - cam.lookAt.z) * lookEase;
@@ -1429,22 +1472,16 @@ export function GalaxyCanvas({
         }
       }
 
-      // 5. Batched Clean Concentric 3D Orbital Rings (2 strokes per ring instead of 64!)
+      // 5. Batched Clean Concentric 3D Orbital Rings (reuses pre-allocated ring buffers)
       const coreProj = project({ x: 0, y: 0, z: 0 });
       const coreCz = coreProj ? coreProj.cz : camPullBack;
-      const RING_SEGMENTS = 56;
-      const ringProjected: ({ sx: number; sy: number; cz: number } | null)[] = new Array(
-        RING_SEGMENTS + 1
-      );
 
       const drawConcentricOrbitRing = (radius: number, isFocusedRing: boolean) => {
         for (let s = 0; s <= RING_SEGMENTS; s++) {
           const ang = (s / RING_SEGMENTS) * Math.PI * 2;
-          ringProjected[s] = project({
-            x: Math.cos(ang) * radius,
-            y: 0,
-            z: Math.sin(ang) * radius,
-          });
+          ringTempPt.x = Math.cos(ang) * radius;
+          ringTempPt.z = Math.sin(ang) * radius;
+          ringProjected[s] = project(ringTempPt);
         }
 
         // Pass 1: back arc segments, Pass 2: front arc segments
@@ -1610,7 +1647,7 @@ export function GalaxyCanvas({
 
       for (const item of renderList) {
         if (item.kind === 'core') {
-          const coreR = Math.max(46, 175 * item.scale);
+          const coreR = Math.max(18, 175 * item.scale);
           if (
             world.coreSpriteCanvas &&
             world.coreSpriteCanvas.width > 0 &&
@@ -1652,8 +1689,8 @@ export function GalaxyCanvas({
           0.78,
           Math.min(1.12, 0.8 + sizeSeed + (clampedStarSize - 1.0) * 0.22)
         );
-        const perspFactor = Math.max(0.62, Math.min(1.18, scale * 1.08));
-        const baseSize = Math.min(18.5, Math.max(8.5, 11.8 * effectiveScale * perspFactor));
+        const perspFactor = Math.max(0.34, Math.min(1.18, scale * 1.08));
+        const baseSize = Math.min(18.5, Math.max(4.5, 11.8 * effectiveScale * perspFactor));
         const depthAlpha = Math.min(0.98, Math.max(0.45, 840 / cz));
         const pulse = isReduced
           ? 0.92
@@ -1892,17 +1929,23 @@ export function GalaxyCanvas({
       } finally {
         ctx.restore();
       }
-      if (!disposed) {
+      if (!disposed && (document.visibilityState as string) !== 'hidden') {
         rafId = requestAnimationFrame(frame);
       }
     };
 
-    rafId = requestAnimationFrame(frame);
+    if (document.visibilityState !== 'hidden') {
+      rafId = requestAnimationFrame(frame);
+    }
     return () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       ro?.disconnect();
       window.removeEventListener('resize', resize);
+      window.removeEventListener('blur', onWindowBlur);
       if (typeof window.visualViewport?.removeEventListener === 'function') {
         window.visualViewport.removeEventListener('resize', resize);
       }
@@ -2082,11 +2125,9 @@ export function GalaxyCanvas({
       const t1 = e.touches[1];
       const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
       if (pinchDistRef.current !== null) {
-        const minZoom = Math.min(
-          0.32,
-          Math.max(0.15, 240 / Math.max(1, orbitLayoutRef.current.maxRadius))
-        );
-        const delta = (dist - pinchDistRef.current) * 0.0032;
+        const minZoom = getGalaxyMinZoom(orbitLayoutRef.current.maxRadius);
+        const pinchScale = Math.max(0.32, Math.min(1.25, camRef.current.targetZoom / 0.45));
+        const delta = (dist - pinchDistRef.current) * 0.0032 * pinchScale;
         camRef.current.targetZoom = Math.max(
           minZoom,
           Math.min(1.65, camRef.current.targetZoom + delta)
@@ -2117,7 +2158,7 @@ export function GalaxyCanvas({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
-      className="block w-full h-full touch-none select-none cursor-grab"
+      className="block w-full h-full touch-none select-none cursor-grab transform-gpu will-change-transform"
       aria-label="A Little Galaxy for DICE 3D interactive galaxy canvas"
     />
   );

@@ -96,32 +96,52 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
-  // Hydrate persistent HttpOnly cookie session on initial load; defer X OAuth status unless on auth page
+  // Hydrate persistent HttpOnly cookie session; immediate on member/interactive routes, briefly deferred on homepage so hero LCP takes priority
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/member-auth/me?optional=1', {
-      credentials: 'include',
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { user?: FanMemberUser; token?: string } | null) => {
-        if (cancelled) return;
-        if (data?.user) {
-          setMemberUser(data.user);
-          if (data.token) setMemberToken(data.token);
-        } else {
-          setMemberUser(null);
-          setMemberToken(null);
-        }
-      })
-      .catch(() => {
-        // Keep unauthenticated if unreachable
-      })
-      .finally(() => {
-        if (!cancelled) setIsHydratingSession(false);
-      });
-
+    let delayTimer: number | null = null;
     const p = window.location.pathname || '/';
+    const isAuthOrInteractiveRoute =
+      p === '/login' ||
+      p === '/signup' ||
+      p === '/forgot-password' ||
+      p === '/dashboard' ||
+      p === '/account' ||
+      p === '/little-galaxy' ||
+      p === '/gallery' ||
+      p.startsWith('/gallery/');
+
+    const hydrateSession = () => {
+      if (cancelled) return;
+      fetch('/api/member-auth/me?optional=1', {
+        credentials: 'include',
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { user?: FanMemberUser; token?: string } | null) => {
+          if (cancelled) return;
+          if (data?.user) {
+            setMemberUser(data.user);
+            if (data.token) setMemberToken(data.token);
+          } else {
+            setMemberUser(null);
+            setMemberToken(null);
+          }
+        })
+        .catch(() => {
+          // Keep unauthenticated if unreachable
+        })
+        .finally(() => {
+          if (!cancelled) setIsHydratingSession(false);
+        });
+    };
+
+    if (isAuthOrInteractiveRoute) {
+      hydrateSession();
+    } else {
+      delayTimer = window.setTimeout(hydrateSession, 120);
+    }
+
     if (
       p === '/login' ||
       p === '/signup' ||
@@ -134,6 +154,9 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      if (delayTimer !== null) {
+        window.clearTimeout(delayTimer);
+      }
     };
   }, [checkXOAuthStatus]);
 

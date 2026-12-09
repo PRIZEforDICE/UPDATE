@@ -56,7 +56,7 @@ export function GalaxyComposeModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/34 backdrop-blur-[3px] transition-opacity duration-300"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/46 transition-opacity duration-300"
       onClick={() => {
         if (launchedStar) completeLaunch(launchedStar);
         else onClose();
@@ -72,11 +72,11 @@ export function GalaxyComposeModal({
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
-          className="galaxy-compose-unfold relative w-full max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/22 bg-[#120A2A]/82 backdrop-blur-md px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_20px_76px_rgba(6,3,20,0.7),0_0_54px_rgba(109,74,255,0.24)]"
+          className="galaxy-compose-unfold relative w-full max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/25 bg-[#120A2A]/94 px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_20px_76px_rgba(6,3,20,0.72),0_0_54px_rgba(109,74,255,0.24)]"
         >
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-56 h-32 rounded-full bg-[#B9A7FF]/16 blur-2xl"
+            className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-56 h-32 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(185,167,255,0.2)_0%,transparent_72%)]"
           />
 
           <button
@@ -95,7 +95,7 @@ export function GalaxyComposeModal({
             <div className="py-4 sm:py-5 text-center space-y-5">
               {/* Levitating Glowing Dice Star waiting for manual launch */}
               <div className="relative mx-auto w-28 h-28 flex items-center justify-center">
-                <div className="absolute inset-2 rounded-full bg-[#8B5CF6]/28 blur-xl" />
+                <div className="absolute inset-2 rounded-full bg-[radial-gradient(circle,rgba(139,92,246,0.34)_0%,transparent_70%)]" />
                 <div className="absolute inset-3 rounded-full border border-[#DDD6FE]/25 border-dashed animate-[spin_14s_linear_infinite]" />
                 <div className="galaxy-soft-float relative w-13 h-13 rounded-2xl border border-[#EDE9FE]/65 bg-gradient-to-br from-[#6D4AFF]/60 to-[#2D186B]/85 flex items-center justify-center shadow-[0_0_32px_rgba(185,167,255,0.75)]">
                   <Dices className="w-6 h-6 text-white" />

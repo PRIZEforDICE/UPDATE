@@ -60,18 +60,18 @@ export function GalaxyMessageModal({ star, onClose }: GalaxyMessageModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/25 backdrop-blur-[2px] transition-opacity duration-300"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/38 transition-opacity duration-300"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="galaxy-star-bloom relative w-full max-w-[420px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/22 bg-[#100826]/78 backdrop-blur-md px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_18px_70px_rgba(6,3,20,0.62),0_0_52px_rgba(109,74,255,0.22)]"
+        className="galaxy-star-bloom relative w-full max-w-[420px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/25 bg-[#100826]/92 px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_18px_70px_rgba(6,3,20,0.68),0_0_52px_rgba(109,74,255,0.24)]"
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-56 h-32 rounded-full bg-[#B9A7FF]/16 blur-2xl"
+          className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-56 h-32 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(185,167,255,0.2)_0%,transparent_72%)]"
         />
 
         <svg
@@ -116,7 +116,7 @@ export function GalaxyMessageModal({ star, onClose }: GalaxyMessageModalProps) {
           {star.message}
         </p>
 
-        <div className="mt-6 pt-3.5 border-t border-white/[0.08] flex flex-wrap items-end justify-between gap-2">
+        <div className="mt-6 pt-3.5 border-t border-white/[0.08] flex flex-wrap items-end justify-between gap-3">
           <div>
             {/* Sender display name is always preserved as written */}
             <p className="text-[13px] font-medium text-[#EDE9FE]">{star.senderName}</p>

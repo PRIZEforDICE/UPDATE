@@ -172,20 +172,22 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
           return { ok: false, status: 'loading' };
         }
 
+        let okData: { authorized?: boolean; user?: VerifiedAdminProfile } | null = null;
         if (response.ok) {
-          const data = (await response.json()) as {
-            authorized: boolean;
-            user: VerifiedAdminProfile;
+          okData = (await response.json()) as {
+            authorized?: boolean;
+            user?: VerifiedAdminProfile;
           };
           if (seq !== verifySeqRef.current) {
             return { ok: false, status: 'loading' };
           }
           if (
-            data.authorized &&
-            (data.user.role === 'Admin' || data.user.role === 'Super Admin')
+            okData.authorized &&
+            okData.user &&
+            (okData.user.role === 'Admin' || okData.user.role === 'Super Admin')
           ) {
             cmsStore.setAuthToken(token);
-            setAdminUser(data.user);
+            setAdminUser(okData.user);
             setAccessToken(token);
             setDeniedRole(null);
             setDeniedReason(null);
@@ -197,7 +199,9 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        const errPayload = (await response.json().catch(() => ({}))) as {
+        const errPayload = (
+          response.ok ? (okData ?? {}) : await response.json().catch(() => ({}))
+        ) as {
           error?: string;
           reason?: string;
           diagnosticDetail?: string | null;

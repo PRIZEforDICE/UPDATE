@@ -1,6 +1,8 @@
 import { ArrowRight, Dices, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useEffect, useRef } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { prefetchGalaxyMessages } from '../services/galaxyApi';
 
 interface LittleGalaxyShowcaseProps {
   onEnterGalaxy: () => void;
@@ -21,13 +23,35 @@ const GALAXY_STARS_DECOR = [
 
 export function LittleGalaxyShowcase({ onEnterGalaxy }: LittleGalaxyShowcaseProps) {
   const { isEn } = useLanguage();
+  const sectionRef = useRef<HTMLElement>(null);
+  const preloadedRef = useRef(false);
 
   const preloadGalaxy = () => {
+    if (preloadedRef.current) return;
+    preloadedRef.current = true;
     void import('./galaxy/LittleGalaxyPage');
+    void prefetchGalaxyMessages(150);
   };
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          preloadGalaxy();
+          io.disconnect();
+        }
+      },
+      { rootMargin: '220px 0px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   return (
     <section
+      ref={sectionRef}
       aria-label="A Little Galaxy for DICE"
       className="pfd-cv-section py-6 sm:py-10 px-3.5 sm:px-6"
     >

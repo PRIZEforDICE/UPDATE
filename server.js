@@ -13,6 +13,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bundlePath = path.join(__dirname, 'server.bundle.mjs');
 const tsEntryPath = path.join(__dirname, 'server.ts');
 
+async function importWithBootFilter(targetUrl) {
+  const originalWarn = console.warn;
+  console.warn = (...args) => {
+    if (
+      typeof args[0] === 'string' &&
+      args[0].includes('Node.js 20 and below are deprecated')
+    ) {
+      return;
+    }
+    return originalWarn.apply(console, args);
+  };
+  try {
+    return await import(targetUrl);
+  } finally {
+    console.warn = originalWarn;
+  }
+}
+
 async function startEntry() {
   const shouldBuildBundle =
     existsSync(tsEntryPath) &&
@@ -35,16 +53,16 @@ async function startEntry() {
   }
 
   if (existsSync(bundlePath)) {
-    await import(pathToFileURL(bundlePath).href);
+    await importWithBootFilter(pathToFileURL(bundlePath).href);
     return;
   }
 
   try {
-    await import(pathToFileURL(tsEntryPath).href);
+    await importWithBootFilter(pathToFileURL(tsEntryPath).href);
   } catch {
     const { register } = await import('tsx/esm/api');
     register();
-    await import(pathToFileURL(tsEntryPath).href);
+    await importWithBootFilter(pathToFileURL(tsEntryPath).href);
   }
 }
 

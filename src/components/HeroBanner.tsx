@@ -30,6 +30,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
   useEffect(() => {
     if (banners.length <= 1 || isPaused) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setActiveIndex((prev) => (prev + 1) % banners.length);
     }, AUTO_SLIDE_INTERVAL_MS);
     return () => window.clearInterval(timer);
@@ -103,9 +104,9 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
   return (
     <section id="top" className="relative pt-[72px] sm:pt-28 pb-4 sm:pb-10">
       <motion.div
-        initial={{ opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
         className="max-w-7xl mx-auto px-3.5 sm:px-6 space-y-3 sm:space-y-3.5"
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
@@ -145,7 +146,6 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                 const safeHref = isSafeHttpOrRelativeUrl(banner.linkUrl) ? banner.linkUrl : '/';
                 const isVideo = isVideoMediaUrl(banner.image);
                 const isCurrent = idx === safeIndex;
-                const isNext = banners.length > 1 && idx === (safeIndex + 1) % banners.length;
                 const shouldAttachVideo = isCurrent;
                 const directUrl = resolveAppAssetUrl(banner.image);
                 const fastBannerUrl = resolveOptimizedImageUrl(banner.image, 1280);

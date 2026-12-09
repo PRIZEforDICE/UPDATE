@@ -35,8 +35,28 @@ import { registerContactRoutes } from './serverContact.ts';
 const gzipAsync = promisify(zlib.gzip);
 const brotliAsync = promisify(zlib.brotliCompress);
 const execFileAsync = promisify(execFile);
+const scryptAsync = promisify(crypto.scrypt) as (
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number
+) => Promise<Buffer>;
 const GEMINI_TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
 const geminiModelCooldownMap = new Map<string, number>();
+const geminiClientPool = new Map<string, GoogleGenAI>();
+function getGeminiClient(apiKey: string): GoogleGenAI {
+  let client = geminiClientPool.get(apiKey);
+  if (!client) {
+    if (geminiClientPool.size >= 4) {
+      geminiClientPool.clear();
+    }
+    client = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    geminiClientPool.set(apiKey, client);
+  }
+  return client;
+}
 let serverGtxCooldownUntilMs = 0;
 let serverMyMemoryCooldownUntilMs = 0;
 
@@ -94,11 +114,11 @@ function safeSetHeader(res: Response, name: string, value: string): void {
   }
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallbackMessage = 'Timeout'): Promise<T> {
+async function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, fallbackMessage = 'Timeout'): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
-      promise,
+      Promise.resolve(promise),
       new Promise<T>((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error(fallbackMessage)), timeoutMs);
       }),
@@ -779,10 +799,31 @@ function matchesMediaMagicBytes(buf: Buffer, ext: string): boolean {
 }
 
 const fanRateBuckets = new Map<string, number[]>();
+const fanRateBucketExpiry = new Map<string, number>();
+let lastRateBucketPruneAt = Date.now();
+function pruneFanRateBuckets(now: number): void {
+  lastRateBucketPruneAt = now;
+  for (const [k, exp] of fanRateBucketExpiry.entries()) {
+    if (exp <= now) {
+      fanRateBucketExpiry.delete(k);
+      fanRateBuckets.delete(k);
+    }
+  }
+  while (fanRateBuckets.size > 10_000) {
+    const oldestKey = fanRateBuckets.keys().next().value;
+    if (!oldestKey) break;
+    fanRateBuckets.delete(oldestKey);
+    fanRateBucketExpiry.delete(oldestKey);
+  }
+}
 function checkFanUploadRateLimit(key: string, maxRequests = 20, windowMs = 15 * 60 * 1000): boolean {
   const now = Date.now();
+  if (now - lastRateBucketPruneAt > 5 * 60 * 1000 || fanRateBuckets.size > 4000) {
+    pruneFanRateBuckets(now);
+  }
   const prev = fanRateBuckets.get(key) ?? [];
   const recent = prev.filter((ts) => now - ts < windowMs);
+  fanRateBucketExpiry.set(key, now + windowMs);
   if (recent.length >= maxRequests) {
     fanRateBuckets.set(key, recent);
     return false;
@@ -843,10 +884,26 @@ interface MemberRequest extends Request {
 
 const RUNTIME_MEMBER_SECRET =
   (process.env.MEMBER_SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
-const revokedMemberTokens = new Set<string>();
+const revokedMemberTokens = new Map<string, number>();
 const MEMBER_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RENAME_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const MEMBER_SESSION_COOKIE = 'pfd_member_session';
+
+function revokeMemberToken(token: string): void {
+  if (!token) return;
+  const now = Date.now();
+  if (revokedMemberTokens.size > 5000) {
+    for (const [k, exp] of revokedMemberTokens.entries()) {
+      if (exp <= now) revokedMemberTokens.delete(k);
+    }
+    while (revokedMemberTokens.size >= 10_000) {
+      const oldestKey = revokedMemberTokens.keys().next().value;
+      if (!oldestKey) break;
+      revokedMemberTokens.delete(oldestKey);
+    }
+  }
+  revokedMemberTokens.set(token, now + MEMBER_TOKEN_TTL_MS);
+}
 
 function toPublicMemberUser(member: StoredFanMember): VerifiedMemberUser {
   const nextRenameAt =
@@ -910,7 +967,12 @@ function signMemberToken(user: VerifiedMemberUser): string {
 }
 
 function verifyMemberToken(token: string): VerifiedMemberUser | null {
-  if (!token || revokedMemberTokens.has(token)) return null;
+  if (!token) return null;
+  const revokedUntil = revokedMemberTokens.get(token);
+  if (revokedUntil !== undefined) {
+    if (Date.now() <= revokedUntil) return null;
+    revokedMemberTokens.delete(token);
+  }
   const parts = token.split('.');
   if (parts.length !== 3 || parts[0] !== 'm1') return null;
   const [, payload, sig] = parts;
@@ -1020,7 +1082,27 @@ const cloudJsonCache = new Map<string, { data: unknown; fetchedAt: number }>();
 const inFlightCloudReads = new Map<string, Promise<unknown>>();
 const inFlightCloudBgRefresh = new Set<string>();
 const fileWriteQueues = new Map<string, Promise<unknown>>();
+const fileMutationLocks = new Map<string, Promise<unknown>>();
 const cmsSseClients = new Set<Response>();
+
+async function withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+  const prev = fileMutationLocks.get(filePath) ?? Promise.resolve();
+  const resultPromise = prev.catch(() => undefined).then(fn);
+  const tail = resultPromise.then(
+    () => {
+      if (fileMutationLocks.get(filePath) === tail) {
+        fileMutationLocks.delete(filePath);
+      }
+    },
+    () => {
+      if (fileMutationLocks.get(filePath) === tail) {
+        fileMutationLocks.delete(filePath);
+      }
+    }
+  );
+  fileMutationLocks.set(filePath, tail);
+  return resultPromise;
+}
 
 interface SsrHtmlCacheEntry extends SerializedPayloadCache {
   statusCode: number;
@@ -1040,6 +1122,7 @@ let inFlightCmsVersionBuild: Promise<SerializedPayloadCache> | null = null;
 let inFlightGalleryBuild: Promise<SerializedPayloadCache> | null = null;
 const ssrHtmlCache = new Map<string, SsrHtmlCacheEntry>();
 const inFlightSsrBuilds = new Map<string, Promise<SsrHtmlCacheEntry | null>>();
+const seoTextResponseCache = new Map<string, SerializedPayloadCache>();
 
 function invalidateCmsResponseCaches(): void {
   cmsResponseCache = null;
@@ -1048,11 +1131,17 @@ function invalidateCmsResponseCaches(): void {
   cmsVersionResponseCache = null;
   galleryResponseCache = null;
   ssrHtmlCache.clear();
+  seoTextResponseCache.clear();
 }
 
 function broadcastCmsEvent(eventName: string, payload: unknown) {
+  if (cmsSseClients.size === 0) return;
   const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const client of cmsSseClients) {
+    if (client.writableEnded || client.destroyed) {
+      cmsSseClients.delete(client);
+      continue;
+    }
     try {
       client.write(frame);
     } catch {
@@ -1466,22 +1555,30 @@ async function writeJsonAtomic(
 
       let cloudOk = true;
       const sbConfig = getSupabaseConfig();
-      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+      if (
+        sbConfig.hasServerConfig &&
+        sbConfig.usesServiceRole &&
+        Date.now() >= supabaseDownUntilMs
+      ) {
         const sb = createServerSupabaseClient();
         if (sb) {
           try {
-            await ensureSystemCloudBucket(sb);
+            await withTimeout(ensureSystemCloudBucket(sb), 3000, `Supabase bucket timeout (${cloudKey})`);
             const buf = Buffer.from(JSON.stringify(data, null, 2), 'utf8');
             const res = await withTimeout(
               sb.storage.from(SYSTEM_CLOUD_BUCKET).upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-              5000,
+              4000,
               `Supabase upload timeout (${cloudKey})`
             );
             if (res.error) {
+              if (/fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(res.error.message || '')) {
+                supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+              }
               console.warn(`Supabase cloud sync error (${cloudKey}):`, res.error.message);
               cloudOk = false;
             }
           } catch (err) {
+            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
             console.warn(
               `Supabase cloud sync exception (${cloudKey}):`,
               err instanceof Error ? err.message : err
@@ -1508,7 +1605,12 @@ async function writeJsonAtomic(
       return cloudOk;
     });
 
-  fileWriteQueues.set(filePath, nextTask);
+  const cleanupTask = nextTask.finally(() => {
+    if (fileWriteQueues.get(filePath) === cleanupTask) {
+      fileWriteQueues.delete(filePath);
+    }
+  });
+  fileWriteQueues.set(filePath, cleanupTask);
   return nextTask;
 }
 
@@ -1563,15 +1665,15 @@ function generateRecoveryCode(): string {
   return crypto.randomBytes(4).toString('hex').toUpperCase();
 }
 
-function hashSecretValue(value: string): { hash: string; salt: string } {
+async function hashSecretValue(value: string): Promise<{ hash: string; salt: string }> {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(value, salt, 64).toString('hex');
-  return { hash, salt };
+  const derived = await scryptAsync(value, salt, 64);
+  return { hash: derived.toString('hex'), salt };
 }
 
-function verifySecretValue(value: string, hash: string, salt: string): boolean {
+async function verifySecretValue(value: string, hash: string, salt: string): Promise<boolean> {
   if (!hash || !salt) return false;
-  const candidateBuf = crypto.scryptSync(value, salt, 64);
+  const candidateBuf = await scryptAsync(value, salt, 64);
   const storedBuf = Buffer.from(hash, 'hex');
   return candidateBuf.length === storedBuf.length && crypto.timingSafeEqual(candidateBuf, storedBuf);
 }
@@ -1799,10 +1901,7 @@ async function runGeminiModeration(params: {
   }
 
   try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+    const ai = getGeminiClient(apiKey);
 
     const parts: Array<
       | { text: string }
@@ -2166,24 +2265,112 @@ async function startServer() {
     // Best-effort durable cloud backup to Supabase Storage bucket `pfd-media` if service role is present
     try {
       const sbConfig = getSupabaseConfig();
-      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+      if (
+        sbConfig.hasServerConfig &&
+        sbConfig.usesServiceRole &&
+        Date.now() >= supabaseDownUntilMs
+      ) {
         const sb = createServerSupabaseClient();
         if (sb) {
           const storagePath = relSubPath.replace(/\\/g, '/');
-          const uploadAttempt = await sb.storage
-            .from('pfd-media')
-            .upload(storagePath, buffer, { contentType: mimeType, upsert: true });
-          if (uploadAttempt.error && /not found|does not exist/i.test(uploadAttempt.error.message)) {
-            await sb.storage.createBucket('pfd-media', { public: true });
-            await sb.storage
+          const uploadAttempt = await withTimeout(
+            sb.storage
               .from('pfd-media')
-              .upload(storagePath, buffer, { contentType: mimeType, upsert: true });
+              .upload(storagePath, buffer, { contentType: mimeType, upsert: true }),
+            5000,
+            `Supabase media upload timeout (${storagePath})`
+          );
+          if (uploadAttempt.error && /not found|does not exist/i.test(uploadAttempt.error.message)) {
+            await withTimeout(
+              sb.storage.createBucket('pfd-media', { public: true }),
+              3000,
+              'Supabase media bucket create timeout'
+            );
+            await withTimeout(
+              sb.storage
+                .from('pfd-media')
+                .upload(storagePath, buffer, { contentType: mimeType, upsert: true }),
+              5000,
+              `Supabase media retry timeout (${storagePath})`
+            );
           }
         }
       }
     } catch {
+      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
       // Local /data/uploads + /public/uploads stay authoritative even if Supabase Storage isn't enabled
     }
+  };
+
+  const missingSupabaseMediaCache = new Map<string, number>();
+  const inFlightSupabaseMediaDownloads = new Map<string, Promise<string | null>>();
+  const downloadSupabaseMediaDedup = async (rel: string): Promise<string | null> => {
+    const now = Date.now();
+    const missingUntil = missingSupabaseMediaCache.get(rel);
+    if (missingUntil && now < missingUntil) return null;
+    if (missingUntil) missingSupabaseMediaCache.delete(rel);
+
+    const existingJob = inFlightSupabaseMediaDownloads.get(rel);
+    if (existingJob) return existingJob;
+
+    const sbConfig = getSupabaseConfig();
+    if (
+      !sbConfig.hasServerConfig ||
+      !sbConfig.usesServiceRole ||
+      now < supabaseDownUntilMs
+    ) {
+      return null;
+    }
+
+    const job = (async (): Promise<string | null> => {
+      try {
+        const sb = createServerSupabaseClient();
+        if (!sb) return null;
+        const dl = await withTimeout(
+          sb.storage.from('pfd-media').download(rel),
+          2500,
+          `Supabase media timeout (${rel})`
+        );
+        if (!dl.error && dl.data) {
+          const buf = Buffer.from(await dl.data.arrayBuffer());
+          const targetPublic = path.resolve(uploadsDir, rel);
+          const targetData = path.resolve(dataUploadsDir, rel);
+          let savedPath: string | null = null;
+          if (targetPublic.startsWith(uploadsDir + path.sep)) {
+            await fs.mkdir(path.dirname(targetPublic), { recursive: true });
+            await fs.writeFile(targetPublic, buf);
+            savedPath = targetPublic;
+          }
+          if (targetData.startsWith(dataUploadsDir + path.sep)) {
+            await fs.mkdir(path.dirname(targetData), { recursive: true });
+            await fs.writeFile(targetData, buf);
+            if (!savedPath) savedPath = targetData;
+          }
+          return savedPath;
+        }
+        if (
+          dl.error &&
+          /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
+        ) {
+          supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+        } else {
+          if (missingSupabaseMediaCache.size >= 1000) {
+            const oldestKey = missingSupabaseMediaCache.keys().next().value;
+            if (oldestKey) missingSupabaseMediaCache.delete(oldestKey);
+          }
+          missingSupabaseMediaCache.set(rel, Date.now() + 60_000);
+        }
+        return null;
+      } catch {
+        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+        return null;
+      } finally {
+        inFlightSupabaseMediaDownloads.delete(rel);
+      }
+    })();
+
+    inFlightSupabaseMediaDownloads.set(rel, job);
+    return job;
   };
 
   app.use(express.json({ limit: '15mb' }));
@@ -2221,58 +2408,16 @@ async function startServer() {
       next();
       return;
     }
-    try {
-      const sbConfig = getSupabaseConfig();
-      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
-        const sb = createServerSupabaseClient();
-        if (sb) {
-          const dl = await withTimeout(
-            sb.storage.from('pfd-media').download(rel),
-            2500,
-            `Supabase media timeout (${rel})`
-          );
-          if (!dl.error && dl.data) {
-            const ab = await dl.data.arrayBuffer();
-            const buf = Buffer.from(ab);
-            const targetPublic = path.resolve(uploadsDir, rel);
-            const targetData = path.resolve(dataUploadsDir, rel);
-            let savedFilePath: string | null = null;
-            if (targetPublic.startsWith(uploadsDir + path.sep)) {
-              await fs.mkdir(path.dirname(targetPublic), { recursive: true });
-              await fs.writeFile(targetPublic, buf);
-              savedFilePath = targetPublic;
-            }
-            if (targetData.startsWith(dataUploadsDir + path.sep)) {
-              await fs.mkdir(path.dirname(targetData), { recursive: true });
-              await fs.writeFile(targetData, buf);
-              if (!savedFilePath) savedFilePath = targetData;
-            }
-            if (!res.headersSent && !res.writableEnded) {
-              safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
-              safeSetHeader(res, 'Accept-Ranges', 'bytes');
-              if (savedFilePath) {
-                res.sendFile(savedFilePath, (err) => {
-                  if (err && !res.headersSent && !res.writableEnded) {
-                    next();
-                  }
-                });
-              } else {
-                res.type(path.extname(rel) || 'application/octet-stream').send(buf);
-              }
-            }
-            return;
-          }
-          if (
-            dl.error &&
-            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
-          ) {
-            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-          }
+    const savedFilePath = await downloadSupabaseMediaDedup(rel);
+    if (savedFilePath && !res.headersSent && !res.writableEnded) {
+      safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
+      safeSetHeader(res, 'Accept-Ranges', 'bytes');
+      res.sendFile(savedFilePath, (err) => {
+        if (err && !res.headersSent && !res.writableEnded) {
+          next();
         }
-      }
-    } catch {
-      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-      // Continue to fallback check
+      });
+      return;
     }
 
     if (res.headersSent || res.writableEnded) return;
@@ -2512,41 +2657,9 @@ async function startServer() {
     if (!sourcePath && cleanSrc.startsWith('/uploads/')) {
       const rel = cleanSrc.slice('/uploads/'.length).replace(/\\/g, '/');
       if (rel && !rel.includes('..')) {
-        try {
-          const sbConfig = getSupabaseConfig();
-          if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
-            const sb = createServerSupabaseClient();
-            if (sb) {
-              const dl = await withTimeout(
-                sb.storage.from('pfd-media').download(rel),
-                2500,
-                `Supabase media opt timeout (${rel})`
-              );
-              if (!dl.error && dl.data) {
-                const buf = Buffer.from(await dl.data.arrayBuffer());
-                const targetPublic = path.resolve(uploadsDir, rel);
-                const targetData = path.resolve(dataUploadsDir, rel);
-                if (targetPublic.startsWith(uploadsDir + path.sep)) {
-                  await fs.mkdir(path.dirname(targetPublic), { recursive: true });
-                  await fs.writeFile(targetPublic, buf);
-                  sourcePath = targetPublic;
-                }
-                if (targetData.startsWith(dataUploadsDir + path.sep)) {
-                  await fs.mkdir(path.dirname(targetData), { recursive: true });
-                  await fs.writeFile(targetData, buf);
-                  if (!sourcePath) sourcePath = targetData;
-                }
-              } else if (
-                dl.error &&
-                /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
-              ) {
-                supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-              }
-            }
-          }
-        } catch {
-          supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-          // Continue to orphan fallback check
+        const downloaded = await downloadSupabaseMediaDedup(rel);
+        if (downloaded) {
+          sourcePath = downloaded;
         }
         if (!sourcePath) {
           for (const rule of ORPHAN_UPLOAD_FALLBACK_ASSETS) {
@@ -2735,42 +2848,45 @@ async function startServer() {
         return;
       }
 
-      const current = await readCmsStateFile(cmsStateFile, { bypassCache: true });
-      const currentMeta =
-        current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
-          ? { ...(current._meta as Record<string, number>) }
-          : {};
-      const incomingMeta =
-        incoming._meta && typeof incoming._meta === 'object' && !Array.isArray(incoming._meta)
-          ? (incoming._meta as Record<string, number>)
-          : {};
+      const updatedCount = await withFileLock(cmsStateFile, async () => {
+        const current = await readCmsStateFile(cmsStateFile, { bypassCache: true });
+        const currentMeta =
+          current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
+            ? { ...(current._meta as Record<string, number>) }
+            : {};
+        const incomingMeta =
+          incoming._meta && typeof incoming._meta === 'object' && !Array.isArray(incoming._meta)
+            ? (incoming._meta as Record<string, number>)
+            : {};
 
-      const nextState: Record<string, unknown> = { ...current };
-      let updatedCount = 0;
+        const nextState: Record<string, unknown> = { ...current };
+        let count = 0;
 
-      for (const key of ALLOWED_CMS_KEYS) {
-        if (!(key in incoming)) continue;
-        const inTs = typeof incomingMeta[key] === 'number' ? incomingMeta[key] : Number(incoming._updatedAt || 0);
-        const curTs = typeof currentMeta[key] === 'number' ? currentMeta[key] : 0;
-        if (inTs >= curTs) {
-          nextState[key] = incoming[key];
-          currentMeta[key] = inTs || Date.now();
-          updatedCount += 1;
+        for (const key of ALLOWED_CMS_KEYS) {
+          if (!(key in incoming)) continue;
+          const inTs = typeof incomingMeta[key] === 'number' ? incomingMeta[key] : Number(incoming._updatedAt || 0);
+          const curTs = typeof currentMeta[key] === 'number' ? currentMeta[key] : 0;
+          if (inTs >= curTs) {
+            nextState[key] = incoming[key];
+            currentMeta[key] = inTs || Date.now();
+            count += 1;
+          }
         }
-      }
 
-      if (updatedCount > 0) {
-        nextState._meta = currentMeta;
-        nextState._updatedAt = Math.max(
-          Number(incoming._updatedAt || 0),
-          Number(current._updatedAt || 0),
-          Date.now()
-        );
-        await writeJsonAtomic(cmsStateFile, nextState, { skipRelay: true });
-        if (Array.isArray(nextState.fanGalleryItems)) {
-          await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems, { skipRelay: true });
+        if (count > 0) {
+          nextState._meta = currentMeta;
+          nextState._updatedAt = Math.max(
+            Number(incoming._updatedAt || 0),
+            Number(current._updatedAt || 0),
+            Date.now()
+          );
+          await writeJsonAtomic(cmsStateFile, nextState, { skipRelay: true });
+          if (Array.isArray(nextState.fanGalleryItems)) {
+            await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems, { skipRelay: true });
+          }
         }
-      }
+        return count;
+      });
 
       res.json({ ok: true, updatedCount });
     } catch {
@@ -3074,10 +3190,7 @@ async function startServer() {
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       const availableGeminiModels = getAvailableGeminiModels();
       if (missing.length > 0 && apiKey && availableGeminiModels.length > 0) {
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-        });
+        const ai = getGeminiClient(apiKey);
         const GEMINI_BATCH = 25;
         for (let offset = 0; offset < missing.length; offset += GEMINI_BATCH) {
           const chunk = missing.slice(offset, offset + GEMINI_BATCH);
@@ -3308,18 +3421,9 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-      if (members.some((m) => m.email === email)) {
-        res.status(409).json({
-          error: 'EMAIL_EXISTS',
-          message: 'อีเมลนี้ถูกสมัครสมาชิกแล้ว กรุณาเข้าสู่ระบบ',
-        });
-        return;
-      }
-
-      const { hash: passwordHash, salt } = hashSecretValue(password);
+      const { hash: passwordHash, salt } = await hashSecretValue(password);
       const recoveryKey = generateRecoveryCode();
-      const { hash: recoveryHash, salt: recoverySalt } = hashSecretValue(recoveryKey);
+      const { hash: recoveryHash, salt: recoverySalt } = await hashSecretValue(recoveryKey);
       const now = Date.now();
       const created: StoredFanMember = {
         id: `mem-user-${now}-${crypto.randomBytes(4).toString('hex')}`,
@@ -3333,7 +3437,22 @@ async function startServer() {
         createdAt: now,
       };
 
-      await writeJsonAtomic(fanMembersFile, [...members, created]);
+      const registered = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        if (members.some((m) => m.email === email)) {
+          return false;
+        }
+        await writeJsonAtomic(fanMembersFile, [...members, created]);
+        return true;
+      });
+      if (!registered) {
+        res.status(409).json({
+          error: 'EMAIL_EXISTS',
+          message: 'อีเมลนี้ถูกสมัครสมาชิกแล้ว กรุณาเข้าสู่ระบบ',
+        });
+        return;
+      }
+
       const publicUser = toPublicMemberUser(created);
       const token = signMemberToken(publicUser);
       setMemberSessionCookie(req, res, token);
@@ -3380,7 +3499,7 @@ async function startServer() {
         return;
       }
 
-      if (!verifySecretValue(password, found.passwordHash, found.salt)) {
+      if (!(await verifySecretValue(password, found.passwordHash, found.salt))) {
         res.status(401).json({
           error: 'INVALID_CREDENTIALS',
           message: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง',
@@ -3433,40 +3552,43 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile);
-      let existing = members.find(
-        (m) => m.googleUid === verified.uid || m.email === verified.email
-      );
-      const now = Date.now();
-
-      if (!existing) {
-        const cleanName = sanitizeFanText(verified.name, 40) || 'PRIZE';
-        existing = {
-          id: `mem-user-${now}-${crypto.randomBytes(4).toString('hex')}`,
-          displayName: cleanName.length >= 2 ? cleanName : 'PRIZE Member',
-          email: verified.email,
-          provider: 'google',
-          googleUid: verified.uid,
-          googleEmail: verified.email,
-          avatarUrl: verified.picture,
-          passwordHash: '',
-          salt: '',
-          createdAt: now,
-        };
-        await writeJsonAtomic(fanMembersFile, [...members, existing]);
-      } else {
-        existing = {
-          ...existing,
-          googleUid: existing.googleUid || verified.uid,
-          googleEmail: existing.googleEmail || verified.email,
-          avatarUrl: existing.avatarUrl || verified.picture,
-          provider: existing.provider || 'google',
-        };
-        await writeJsonAtomic(
-          fanMembersFile,
-          members.map((m) => (m.id === existing!.id ? existing! : m))
+      const existing = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        let record = members.find(
+          (m) => m.googleUid === verified.uid || m.email === verified.email
         );
-      }
+        const now = Date.now();
+
+        if (!record) {
+          const cleanName = sanitizeFanText(verified.name, 40) || 'PRIZE';
+          record = {
+            id: `mem-user-${now}-${crypto.randomBytes(4).toString('hex')}`,
+            displayName: cleanName.length >= 2 ? cleanName : 'PRIZE Member',
+            email: verified.email,
+            provider: 'google',
+            googleUid: verified.uid,
+            googleEmail: verified.email,
+            avatarUrl: verified.picture,
+            passwordHash: '',
+            salt: '',
+            createdAt: now,
+          };
+          await writeJsonAtomic(fanMembersFile, [...members, record]);
+        } else {
+          record = {
+            ...record,
+            googleUid: record.googleUid || verified.uid,
+            googleEmail: record.googleEmail || verified.email,
+            avatarUrl: record.avatarUrl || verified.picture,
+            provider: record.provider || 'google',
+          };
+          await writeJsonAtomic(
+            fanMembersFile,
+            members.map((m) => (m.id === record!.id ? record! : m))
+          );
+        }
+        return record;
+      });
 
       const publicUser = toPublicMemberUser(existing);
       const token = signMemberToken(publicUser);
@@ -3530,10 +3652,15 @@ async function startServer() {
       .update(codeVerifier)
       .digest('base64url');
 
-    // Prune expired states
+    // Prune expired states and enforce max capacity
     const now = Date.now();
     for (const [k, v] of xOAuthStates.entries()) {
       if (v.expiresAt < now) xOAuthStates.delete(k);
+    }
+    while (xOAuthStates.size >= 2000) {
+      const oldestKey = xOAuthStates.keys().next().value;
+      if (!oldestKey) break;
+      xOAuthStates.delete(oldestKey);
     }
     xOAuthStates.set(state, { codeVerifier, redirectUri, openerOrigin, expiresAt: now + 10 * 60 * 1000 });
 
@@ -3637,41 +3764,44 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile);
-      const syntheticEmail = `${xUser.username || xUser.id}@x.prizefordice.local`.toLowerCase();
-      let existing = members.find(
-        (m) => m.xUserId === xUser.id || m.email === syntheticEmail
-      );
-      const now = Date.now();
-
-      if (!existing) {
-        const rawName = xUser.name || `@${xUser.username}` || 'PRIZE';
-        const cleanName = sanitizeFanText(rawName, 40) || 'PRIZE';
-        existing = {
-          id: `mem-user-${now}-${crypto.randomBytes(4).toString('hex')}`,
-          displayName: cleanName.length >= 2 ? cleanName : 'PRIZE Member',
-          email: syntheticEmail,
-          provider: 'x',
-          xUserId: xUser.id,
-          xUsername: xUser.username || undefined,
-          avatarUrl: xUser.profile_image_url,
-          passwordHash: '',
-          salt: '',
-          createdAt: now,
-        };
-        await writeJsonAtomic(fanMembersFile, [...members, existing]);
-      } else {
-        existing = {
-          ...existing,
-          xUserId: existing.xUserId || xUser.id,
-          xUsername: xUser.username || existing.xUsername,
-          avatarUrl: existing.avatarUrl || xUser.profile_image_url,
-        };
-        await writeJsonAtomic(
-          fanMembersFile,
-          members.map((m) => (m.id === existing!.id ? existing! : m))
+      const existing = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const syntheticEmail = `${xUser.username || xUser.id}@x.prizefordice.local`.toLowerCase();
+        let record = members.find(
+          (m) => m.xUserId === xUser.id || m.email === syntheticEmail
         );
-      }
+        const now = Date.now();
+
+        if (!record) {
+          const rawName = xUser.name || `@${xUser.username}` || 'PRIZE';
+          const cleanName = sanitizeFanText(rawName, 40) || 'PRIZE';
+          record = {
+            id: `mem-user-${now}-${crypto.randomBytes(4).toString('hex')}`,
+            displayName: cleanName.length >= 2 ? cleanName : 'PRIZE Member',
+            email: syntheticEmail,
+            provider: 'x',
+            xUserId: xUser.id,
+            xUsername: xUser.username || undefined,
+            avatarUrl: xUser.profile_image_url,
+            passwordHash: '',
+            salt: '',
+            createdAt: now,
+          };
+          await writeJsonAtomic(fanMembersFile, [...members, record]);
+        } else {
+          record = {
+            ...record,
+            xUserId: record.xUserId || xUser.id,
+            xUsername: xUser.username || record.xUsername,
+            avatarUrl: record.avatarUrl || xUser.profile_image_url,
+          };
+          await writeJsonAtomic(
+            fanMembersFile,
+            members.map((m) => (m.id === record!.id ? record! : m))
+          );
+        }
+        return record;
+      });
 
       const publicUser = toPublicMemberUser(existing);
       const token = signMemberToken(publicUser);
@@ -3741,17 +3871,27 @@ async function startServer() {
       }
 
       const otp = String(crypto.randomInt(100000, 999999));
-      const { hash: otpHash, salt: otpSalt } = hashSecretValue(otp);
+      const { hash: otpHash, salt: otpSalt } = await hashSecretValue(otp);
+      const otpNow = Date.now();
+      for (const [k, v] of emailOtpResetMap.entries()) {
+        if (v.expiresAt < otpNow) emailOtpResetMap.delete(k);
+      }
+      while (emailOtpResetMap.size >= 2000) {
+        const oldestKey = emailOtpResetMap.keys().next().value;
+        if (!oldestKey) break;
+        emailOtpResetMap.delete(oldestKey);
+      }
       emailOtpResetMap.set(email, {
         otpHash,
         otpSalt,
-        expiresAt: Date.now() + 15 * 60 * 1000,
+        expiresAt: otpNow + 15 * 60 * 1000,
       });
 
       const fromEmail =
         (process.env.RESEND_FROM_EMAIL || '').trim() || 'PRIZE FOR DICE <onboarding@resend.dev>';
       const mailResp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
+        signal: AbortSignal.timeout(5000),
         headers: {
           Authorization: `Bearer ${resendKey}`,
           'Content-Type': 'application/json',
@@ -3832,31 +3972,57 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile);
-      const found = members.find((m) => m.email === email);
-      if (!found) {
+      const { hash: passwordHash, salt } = await hashSecretValue(newPassword);
+      const nextRecoveryKey = generateRecoveryCode();
+      const { hash: recoveryHash, salt: recoverySalt } = await hashSecretValue(nextRecoveryKey);
+
+      const resetResult = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const found = members.find((m) => m.email === email);
+        if (!found) {
+          return { status: 'not_found' as const };
+        }
+
+        let authorized = false;
+        const pendingOtp = emailOtpResetMap.get(email);
+        if (pendingOtp && Date.now() <= pendingOtp.expiresAt) {
+          if (await verifySecretValue(code, pendingOtp.otpHash, pendingOtp.otpSalt)) {
+            authorized = true;
+            emailOtpResetMap.delete(email);
+          }
+        }
+        if (!authorized && found.recoveryHash && found.recoverySalt) {
+          if (await verifySecretValue(code, found.recoveryHash, found.recoverySalt)) {
+            authorized = true;
+          }
+        }
+
+        if (!authorized) {
+          return { status: 'mismatch' as const };
+        }
+
+        const nextMember: StoredFanMember = {
+          ...found,
+          passwordHash,
+          salt,
+          recoveryHash,
+          recoverySalt,
+        };
+        await writeJsonAtomic(
+          fanMembersFile,
+          members.map((m) => (m.id === found.id ? nextMember : m))
+        );
+        return { status: 'ok' as const, updated: nextMember };
+      });
+
+      if (resetResult.status === 'not_found') {
         res.status(404).json({
           error: 'EMAIL_NOT_REGISTERED',
           message: 'ไม่พบอีเมลนี้ในระบบสมาชิก กรุณาตรวจสอบอีเมลที่เคยสมัครไว้อีกครั้ง',
         });
         return;
       }
-
-      let authorized = false;
-      const pendingOtp = emailOtpResetMap.get(email);
-      if (pendingOtp && Date.now() <= pendingOtp.expiresAt) {
-        if (verifySecretValue(code, pendingOtp.otpHash, pendingOtp.otpSalt)) {
-          authorized = true;
-          emailOtpResetMap.delete(email);
-        }
-      }
-      if (!authorized && found.recoveryHash && found.recoverySalt) {
-        if (verifySecretValue(code, found.recoveryHash, found.recoverySalt)) {
-          authorized = true;
-        }
-      }
-
-      if (!authorized) {
+      if (resetResult.status === 'mismatch') {
         res.status(400).json({
           error: 'RESET_CODE_MISMATCH',
           message: 'รหัส OTP หรือ Recovery Key ไม่ถูกต้อง หรือหมดอายุแล้ว',
@@ -3864,23 +4030,7 @@ async function startServer() {
         return;
       }
 
-      const { hash: passwordHash, salt } = hashSecretValue(newPassword);
-      const nextRecoveryKey = generateRecoveryCode();
-      const { hash: recoveryHash, salt: recoverySalt } = hashSecretValue(nextRecoveryKey);
-
-      const updated: StoredFanMember = {
-        ...found,
-        passwordHash,
-        salt,
-        recoveryHash,
-        recoverySalt,
-      };
-      await writeJsonAtomic(
-        fanMembersFile,
-        members.map((m) => (m.id === found.id ? updated : m))
-      );
-
-      const publicUser = toPublicMemberUser(updated);
+      const publicUser = toPublicMemberUser(resetResult.updated);
       const token = signMemberToken(publicUser);
       setMemberSessionCookie(req, res, token);
       res.json({
@@ -3945,19 +4095,40 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-      const currentMember = members.find((m) => m.id === req.memberUser!.id);
-      if (!currentMember) {
+      const linkOutcome = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const currentMember = members.find((m) => m.id === req.memberUser!.id);
+        if (!currentMember) {
+          return { status: 'not_found' as const };
+        }
+
+        const conflict = members.find(
+          (m) =>
+            m.id !== currentMember.id &&
+            (m.googleUid === verified.uid || m.email === verified.email)
+        );
+        if (conflict) {
+          return { status: 'conflict' as const };
+        }
+
+        const updatedMember: StoredFanMember = {
+          ...currentMember,
+          googleUid: verified.uid,
+          googleEmail: verified.email,
+          avatarUrl: currentMember.avatarUrl || verified.picture,
+        };
+        await writeJsonAtomic(
+          fanMembersFile,
+          members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+        );
+        return { status: 'ok' as const, updatedMember };
+      });
+
+      if (linkOutcome.status === 'not_found') {
         res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
         return;
       }
-
-      const conflict = members.find(
-        (m) =>
-          m.id !== currentMember.id &&
-          (m.googleUid === verified.uid || m.email === verified.email)
-      );
-      if (conflict) {
+      if (linkOutcome.status === 'conflict') {
         res.status(409).json({
           error: 'GOOGLE_ALREADY_LINKED',
           message:
@@ -3966,18 +4137,7 @@ async function startServer() {
         return;
       }
 
-      const updatedMember: StoredFanMember = {
-        ...currentMember,
-        googleUid: verified.uid,
-        googleEmail: verified.email,
-        avatarUrl: currentMember.avatarUrl || verified.picture,
-      };
-      await writeJsonAtomic(
-        fanMembersFile,
-        members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
-      );
-
-      const publicUser = toPublicMemberUser(updatedMember);
+      const publicUser = toPublicMemberUser(linkOutcome.updatedMember);
       const nextToken = signMemberToken(publicUser);
       setMemberSessionCookie(req, res, nextToken);
       res.json({ ok: true, token: nextToken, user: publicUser });
@@ -3992,7 +4152,7 @@ async function startServer() {
   app.post('/api/member-auth/logout', (req: Request, res: Response) => {
     const token = extractMemberToken(req);
     if (token) {
-      revokedMemberTokens.add(token);
+      revokeMemberToken(token);
     }
     clearMemberSessionCookie(req, res);
     res.json({ ok: true });
@@ -4016,83 +4176,106 @@ async function startServer() {
         return;
       }
 
-      const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-      const currentMember = members.find((m) => m.id === req.memberUser!.id);
-      if (!currentMember) {
+      const profileOutcome = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const currentMember = members.find((m) => m.id === req.memberUser!.id);
+        if (!currentMember) {
+          return { status: 'not_found' as const };
+        }
+
+        if (nextName === currentMember.displayName) {
+          return { status: 'unchanged' as const, member: currentMember };
+        }
+
+        const now = Date.now();
+        if (
+          typeof currentMember.lastRenamedAt === 'number' &&
+          now - currentMember.lastRenamedAt < RENAME_COOLDOWN_MS
+        ) {
+          return {
+            status: 'cooldown' as const,
+            nextAllowedAt: currentMember.lastRenamedAt + RENAME_COOLDOWN_MS,
+          };
+        }
+
+        const updatedMember: StoredFanMember = {
+          ...currentMember,
+          displayName: nextName,
+          lastRenamedAt: now,
+        };
+        await writeJsonAtomic(
+          fanMembersFile,
+          members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+        );
+        return { status: 'updated' as const, updatedMember, now };
+      });
+
+      if (profileOutcome.status === 'not_found') {
         res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
         return;
       }
-
-      if (nextName === currentMember.displayName) {
+      if (profileOutcome.status === 'unchanged') {
         res.json({
           ok: true,
           token: req.memberToken,
-          user: toPublicMemberUser(currentMember),
+          user: toPublicMemberUser(profileOutcome.member),
         });
         return;
       }
-
-      const now = Date.now();
-      if (
-        typeof currentMember.lastRenamedAt === 'number' &&
-        now - currentMember.lastRenamedAt < RENAME_COOLDOWN_MS
-      ) {
-        const nextAllowedAt = currentMember.lastRenamedAt + RENAME_COOLDOWN_MS;
-        const nextDateLabel = new Date(nextAllowedAt).toLocaleDateString('th-TH', {
+      if (profileOutcome.status === 'cooldown') {
+        const nextDateLabel = new Date(profileOutcome.nextAllowedAt).toLocaleDateString('th-TH', {
           day: 'numeric',
           month: 'short',
           year: 'numeric',
         });
         res.status(429).json({
           error: 'RENAME_COOLDOWN',
-          nextRenameAt: nextAllowedAt,
+          nextRenameAt: profileOutcome.nextAllowedAt,
           message: `สามารถเปลี่ยนชื่อได้ 1 ครั้งทุก 7 วัน (เปลี่ยนได้อีกครั้งวันที่ ${nextDateLabel})`,
         });
         return;
       }
 
-      const updatedMember: StoredFanMember = {
-        ...currentMember,
-        displayName: nextName,
-        lastRenamedAt: now,
-      };
-      await writeJsonAtomic(
-        fanMembersFile,
-        members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
-      );
+      const { updatedMember, now } = profileOutcome;
 
       // Update display name on member's existing community gallery posts cleanly
-      const [cmsState, backupFan] = await Promise.all([
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
-      const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
-      if (combinedFan.length > 0) {
-        const nextFanItems = combinedFan.map((item) => {
-          if (item.uploadedById === updatedMember.id) {
-            return {
-              ...item,
-              uploadedByName: nextName,
-              exifMeta: `Verified PRIZE · ${nextName}`,
-            };
-          }
-          return item;
-        });
-        const currentMeta =
-          cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
-            ? { ...(cmsState._meta as Record<string, number>) }
-            : {};
-        currentMeta.fanGalleryItems = now;
-        await Promise.all([
-          writeJsonAtomic(cmsStateFile, {
-            ...cmsState,
-            fanGalleryItems: nextFanItems,
-            _meta: currentMeta,
-            _updatedAt: now,
-          }),
-          writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
+      await withFileLock(cmsStateFile, async () => {
+        const [cmsState, backupFan] = await Promise.all([
+          readCmsStateFile(cmsStateFile, { bypassCache: true }),
+          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
         ]);
-      }
+        const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
+        if (combinedFan.length > 0) {
+          let changed = false;
+          const nextFanItems = combinedFan.map((item) => {
+            if (item.uploadedById === updatedMember.id) {
+              changed = true;
+              return {
+                ...item,
+                uploadedByName: nextName,
+                exifMeta: `Verified PRIZE · ${nextName}`,
+              };
+            }
+            return item;
+          });
+          if (changed) {
+            const currentMeta =
+              cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
+                ? { ...(cmsState._meta as Record<string, number>) }
+                : {};
+            currentMeta.fanGalleryItems = now;
+            await Promise.all([
+              writeJsonAtomic(cmsStateFile, {
+                ...cmsState,
+                fanGalleryItems: nextFanItems,
+                _meta: currentMeta,
+                _updatedAt: now,
+              }),
+              writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
+            ]);
+          }
+        }
+      });
 
       const publicUser = toPublicMemberUser(updatedMember);
       const nextToken = signMemberToken(publicUser);
@@ -4118,41 +4301,43 @@ async function startServer() {
   };
 
   const syncMemberAvatarInGallery = async (memberId: string, nextAvatarUrl?: string) => {
-    const now = Date.now();
-    const [cmsState, backupFan] = await Promise.all([
-      readCmsStateFile(cmsStateFile, { bypassCache: true }),
-      readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-    ]);
-    const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
-    if (combinedFan.length === 0) return;
+    await withFileLock(cmsStateFile, async () => {
+      const now = Date.now();
+      const [cmsState, backupFan] = await Promise.all([
+        readCmsStateFile(cmsStateFile, { bypassCache: true }),
+        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+      ]);
+      const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
+      if (combinedFan.length === 0) return;
 
-    let changed = false;
-    const nextFanItems = combinedFan.map((item) => {
-      if (item.uploadedById === memberId) {
-        changed = true;
-        return {
-          ...item,
-          uploadedByAvatar: nextAvatarUrl || undefined,
-        };
-      }
-      return item;
+      let changed = false;
+      const nextFanItems = combinedFan.map((item) => {
+        if (item.uploadedById === memberId) {
+          changed = true;
+          return {
+            ...item,
+            uploadedByAvatar: nextAvatarUrl || undefined,
+          };
+        }
+        return item;
+      });
+      if (!changed) return;
+
+      const currentMeta =
+        cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
+          ? { ...(cmsState._meta as Record<string, number>) }
+          : {};
+      currentMeta.fanGalleryItems = now;
+      await Promise.all([
+        writeJsonAtomic(cmsStateFile, {
+          ...cmsState,
+          fanGalleryItems: nextFanItems,
+          _meta: currentMeta,
+          _updatedAt: now,
+        }),
+        writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
+      ]);
     });
-    if (!changed) return;
-
-    const currentMeta =
-      cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
-        ? { ...(cmsState._meta as Record<string, number>) }
-        : {};
-    currentMeta.fanGalleryItems = now;
-    await Promise.all([
-      writeJsonAtomic(cmsStateFile, {
-        ...cmsState,
-        fanGalleryItems: nextFanItems,
-        _meta: currentMeta,
-        _updatedAt: now,
-      }),
-      writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
-    ]);
   };
 
   // Member Account Dashboard: Upload / Update Profile Avatar
@@ -4165,6 +4350,7 @@ async function startServer() {
     }),
     async (req: MemberRequest, res: Response) => {
       try {
+        req.setTimeout?.(0);
         const clientIp = req.ip || 'unknown';
         const memberId = req.memberUser!.id;
         if (
@@ -4220,13 +4406,6 @@ async function startServer() {
           return;
         }
 
-        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-        const currentMember = members.find((m) => m.id === memberId);
-        if (!currentMember) {
-          res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
-          return;
-        }
-
         const now = Date.now();
         const suffix = crypto.randomBytes(4).toString('hex');
         let finalBuffer = req.body;
@@ -4272,20 +4451,32 @@ async function startServer() {
 
         const filename = `avatar-${memberId.replace(/[^a-zA-Z0-9_-]/g, '')}-${now}-${suffix}.${finalExt}`;
         await persistUploadedMedia(`fan-avatars/${filename}`, finalBuffer, finalMime);
-        await removeOldLocalAvatarFile(currentMember.avatarUrl);
 
         const nextAvatarUrl = `/uploads/fan-avatars/${filename}`;
-        const updatedMember: StoredFanMember = {
-          ...currentMember,
-          avatarUrl: nextAvatarUrl,
-        };
-        await writeJsonAtomic(
-          fanMembersFile,
-          members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
-        );
-        await syncMemberAvatarInGallery(updatedMember.id, nextAvatarUrl);
+        const avatarSaveOutcome = await withFileLock(fanMembersFile, async () => {
+          const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+          const currentMember = members.find((m) => m.id === memberId);
+          if (!currentMember) return null;
+          const prevAvatarUrl = currentMember.avatarUrl;
+          const updatedMember: StoredFanMember = {
+            ...currentMember,
+            avatarUrl: nextAvatarUrl,
+          };
+          await writeJsonAtomic(
+            fanMembersFile,
+            members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+          );
+          return { updatedMember, prevAvatarUrl };
+        });
 
-        const publicUser = toPublicMemberUser(updatedMember);
+        if (!avatarSaveOutcome) {
+          res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
+          return;
+        }
+        await removeOldLocalAvatarFile(avatarSaveOutcome.prevAvatarUrl);
+        await syncMemberAvatarInGallery(avatarSaveOutcome.updatedMember.id, nextAvatarUrl);
+
+        const publicUser = toPublicMemberUser(avatarSaveOutcome.updatedMember);
         const nextToken = signMemberToken(publicUser);
         setMemberSessionCookie(req, res, nextToken);
         res.json({ ok: true, token: nextToken, user: publicUser });
@@ -4301,25 +4492,30 @@ async function startServer() {
   // Member Account Dashboard: Remove Profile Avatar
   app.delete('/api/member-auth/avatar', requireMemberSession, async (req: MemberRequest, res: Response) => {
     try {
-      const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-      const currentMember = members.find((m) => m.id === req.memberUser!.id);
-      if (!currentMember) {
+      const outcome = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const currentMember = members.find((m) => m.id === req.memberUser!.id);
+        if (!currentMember) return null;
+        const prevAvatarUrl = currentMember.avatarUrl;
+        const updatedMember: StoredFanMember = {
+          ...currentMember,
+          avatarUrl: undefined,
+        };
+        await writeJsonAtomic(
+          fanMembersFile,
+          members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
+        );
+        return { updatedMember, prevAvatarUrl };
+      });
+      if (!outcome) {
         res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
         return;
       }
 
-      await removeOldLocalAvatarFile(currentMember.avatarUrl);
-      const updatedMember: StoredFanMember = {
-        ...currentMember,
-        avatarUrl: undefined,
-      };
-      await writeJsonAtomic(
-        fanMembersFile,
-        members.map((m) => (m.id === updatedMember.id ? updatedMember : m))
-      );
-      await syncMemberAvatarInGallery(updatedMember.id, undefined);
+      await removeOldLocalAvatarFile(outcome.prevAvatarUrl);
+      await syncMemberAvatarInGallery(outcome.updatedMember.id, undefined);
 
-      const publicUser = toPublicMemberUser(updatedMember);
+      const publicUser = toPublicMemberUser(outcome.updatedMember);
       const nextToken = signMemberToken(publicUser);
       setMemberSessionCookie(req, res, nextToken);
       res.json({ ok: true, token: nextToken, user: publicUser });
@@ -4334,19 +4530,23 @@ async function startServer() {
   // Member Account Dashboard: Regenerate Recovery Key
   app.post('/api/member-auth/recovery-key', requireMemberSession, async (req: MemberRequest, res: Response) => {
     try {
-      const members = await readFanMembersFile(fanMembersFile);
-      const found = members.find((m) => m.id === req.memberUser!.id);
-      if (!found) {
+      const nextRecoveryKey = generateRecoveryCode();
+      const { hash: recoveryHash, salt: recoverySalt } = await hashSecretValue(nextRecoveryKey);
+      const updated = await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const found = members.find((m) => m.id === req.memberUser!.id);
+        if (!found) return null;
+        const nextMember: StoredFanMember = { ...found, recoveryHash, recoverySalt };
+        await writeJsonAtomic(
+          fanMembersFile,
+          members.map((m) => (m.id === found.id ? nextMember : m))
+        );
+        return nextMember;
+      });
+      if (!updated) {
         res.status(404).json({ error: 'MEMBER_NOT_FOUND', message: 'ไม่พบบัญชีสมาชิก' });
         return;
       }
-      const nextRecoveryKey = generateRecoveryCode();
-      const { hash: recoveryHash, salt: recoverySalt } = hashSecretValue(nextRecoveryKey);
-      const updated: StoredFanMember = { ...found, recoveryHash, recoverySalt };
-      await writeJsonAtomic(
-        fanMembersFile,
-        members.map((m) => (m.id === found.id ? updated : m))
-      );
       res.json({ ok: true, recoveryKey: nextRecoveryKey, user: toPublicMemberUser(updated) });
     } catch {
       res.status(500).json({
@@ -4408,19 +4608,56 @@ async function startServer() {
         memberOwnerId = decoded.id;
       }
 
-      const [cmsState, backupFan] = await Promise.all([
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
-      const fanItems = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
-      const match = fanItems.find((item) => item.id === targetId);
+      const deleteOutcome = await withFileLock(cmsStateFile, async () =>
+        withFileLock(galleryCommentsFile, async () => {
+          const [cmsState, backupFan] = await Promise.all([
+            readCmsStateFile(cmsStateFile, { bypassCache: true }),
+            readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+          ]);
+          const fanItems = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
+          const match = fanItems.find((item) => item.id === targetId);
 
-      if (!match) {
+          if (!match) {
+            return { status: 'not_found' as const };
+          }
+
+          if (!isAdminCaller && match.uploadedById !== memberOwnerId) {
+            return { status: 'forbidden' as const };
+          }
+
+          const now = Date.now();
+          const nextFanItems = fanItems.filter((item) => item.id !== targetId);
+          const currentMeta =
+            cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
+              ? { ...(cmsState._meta as Record<string, number>) }
+              : {};
+          currentMeta.fanGalleryItems = now;
+
+          const commentsMap = await readGalleryCommentsMap({ bypassCache: true });
+          const hasItemComments = Object.hasOwn(commentsMap, targetId);
+          if (hasItemComments) {
+            delete commentsMap[targetId];
+          }
+
+          await Promise.all([
+            writeJsonAtomic(cmsStateFile, {
+              ...cmsState,
+              fanGalleryItems: nextFanItems,
+              _meta: currentMeta,
+              _updatedAt: now,
+            }),
+            writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
+            ...(hasItemComments ? [writeJsonAtomic(galleryCommentsFile, commentsMap)] : []),
+          ]);
+          return { status: 'ok' as const, match, now };
+        })
+      );
+
+      if (deleteOutcome.status === 'not_found') {
         res.status(404).json({ error: 'POST_NOT_FOUND', message: 'ไม่พบโพสต์ที่ต้องการลบ' });
         return;
       }
-
-      if (!isAdminCaller && match.uploadedById !== memberOwnerId) {
+      if (deleteOutcome.status === 'forbidden') {
         res.status(403).json({
           error: 'FORBIDDEN_DELETE',
           message: 'คุณสามารถลบได้เฉพาะรูปภาพหรือวิดีโอที่ตนเองโพสต์เท่านั้น',
@@ -4428,30 +4665,7 @@ async function startServer() {
         return;
       }
 
-      const now = Date.now();
-      const nextFanItems = fanItems.filter((item) => item.id !== targetId);
-      const currentMeta =
-        cmsState._meta && typeof cmsState._meta === 'object' && !Array.isArray(cmsState._meta)
-          ? { ...(cmsState._meta as Record<string, number>) }
-          : {};
-      currentMeta.fanGalleryItems = now;
-
-      const commentsMap = await readGalleryCommentsMap({ bypassCache: true });
-      const hasItemComments = Object.hasOwn(commentsMap, targetId);
-      if (hasItemComments) {
-        delete commentsMap[targetId];
-      }
-
-      await Promise.all([
-        writeJsonAtomic(cmsStateFile, {
-          ...cmsState,
-          fanGalleryItems: nextFanItems,
-          _meta: currentMeta,
-          _updatedAt: now,
-        }),
-        writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
-        ...(hasItemComments ? [writeJsonAtomic(galleryCommentsFile, commentsMap)] : []),
-      ]);
+      const { match, now } = deleteOutcome;
 
       const extractFanMediaUrls = (item: Record<string, unknown>): string[] => {
         const urls = new Set<string>();
@@ -4492,40 +4706,21 @@ async function startServer() {
   app.delete('/api/member-auth/account', requireMemberSession, async (req: MemberRequest, res: Response) => {
     try {
       const memberId = req.memberUser!.id;
-      const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
-      const remaining = members.filter((m) => m.id !== memberId);
-      await writeJsonAtomic(fanMembersFile, remaining);
+      await withFileLock(fanMembersFile, async () => {
+        const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
+        const remaining = members.filter((m) => m.id !== memberId);
+        await writeJsonAtomic(fanMembersFile, remaining);
+      });
 
-      const [cmsState, backupFan] = await Promise.all([
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
-      const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
-      if (combinedFan.length > 0) {
-        const removedItems = combinedFan.filter((item) => item.uploadedById === memberId);
-
-        for (const item of removedItems) {
-          const urls = new Set<string>();
-          if (typeof item.image === 'string') urls.add(item.image);
-          if (Array.isArray(item.mediaItems)) {
-            for (const entry of item.mediaItems) {
-              if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>).url === 'string') {
-                urls.add(String((entry as Record<string, unknown>).url));
-              }
-            }
-          }
-          for (const relImg of urls) {
-            if (relImg.startsWith('/uploads/fan-gallery/')) {
-              const fileName = path.basename(relImg);
-              for (const dir of [fanUploadsDir, dataFanUploadsDir]) {
-                const candidate = path.resolve(dir, fileName);
-                if (candidate.startsWith(dir + path.sep)) {
-                  await fs.unlink(candidate).catch(() => {});
-                }
-              }
-            }
-          }
-        }
+      const removedItems = await withFileLock(cmsStateFile, async () => {
+        const [cmsState, backupFan] = await Promise.all([
+          readCmsStateFile(cmsStateFile, { bypassCache: true }),
+          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+        ]);
+        const combinedFan = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
+        if (combinedFan.length === 0) return [] as Array<Record<string, unknown>>;
+        const owned = combinedFan.filter((item) => item.uploadedById === memberId);
+        if (owned.length === 0) return owned;
 
         const now = Date.now();
         const nextFanItems = combinedFan.filter((item) => item.uploadedById !== memberId);
@@ -4543,28 +4738,54 @@ async function startServer() {
           }),
           writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
         ]);
-      }
+        return owned;
+      });
 
-      // Remove comments authored by deleted member or belonging to deleted member posts
-      const commentsMap = await readGalleryCommentsMap({ bypassCache: true });
-      let commentsChanged = false;
-      for (const [postId, list] of Object.entries(commentsMap)) {
-        const filtered = list.filter((c) => c.authorId !== memberId);
-        if (filtered.length !== list.length) {
-          commentsChanged = true;
-          if (filtered.length === 0) {
-            delete commentsMap[postId];
-          } else {
-            commentsMap[postId] = filtered;
+      for (const item of removedItems) {
+        const urls = new Set<string>();
+        if (typeof item.image === 'string') urls.add(item.image);
+        if (Array.isArray(item.mediaItems)) {
+          for (const entry of item.mediaItems) {
+            if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>).url === 'string') {
+              urls.add(String((entry as Record<string, unknown>).url));
+            }
+          }
+        }
+        for (const relImg of urls) {
+          if (relImg.startsWith('/uploads/fan-gallery/')) {
+            const fileName = path.basename(relImg);
+            for (const dir of [fanUploadsDir, dataFanUploadsDir]) {
+              const candidate = path.resolve(dir, fileName);
+              if (candidate.startsWith(dir + path.sep)) {
+                await fs.unlink(candidate).catch(() => {});
+              }
+            }
           }
         }
       }
-      if (commentsChanged) {
-        await writeJsonAtomic(galleryCommentsFile, commentsMap);
-      }
+
+      // Remove comments authored by deleted member or belonging to deleted member posts
+      await withFileLock(galleryCommentsFile, async () => {
+        const commentsMap = await readGalleryCommentsMap({ bypassCache: true });
+        let commentsChanged = false;
+        for (const [postId, list] of Object.entries(commentsMap)) {
+          const filtered = list.filter((c) => c.authorId !== memberId);
+          if (filtered.length !== list.length) {
+            commentsChanged = true;
+            if (filtered.length === 0) {
+              delete commentsMap[postId];
+            } else {
+              commentsMap[postId] = filtered;
+            }
+          }
+        }
+        if (commentsChanged) {
+          await writeJsonAtomic(galleryCommentsFile, commentsMap);
+        }
+      });
 
       if (req.memberToken) {
-        revokedMemberTokens.add(req.memberToken);
+        revokeMemberToken(req.memberToken);
       }
       clearMemberSessionCookie(req, res);
       res.json({ ok: true });
@@ -4614,97 +4835,101 @@ async function startServer() {
         return;
       }
 
-      const current = await readCmsStateFile(cmsStateFile, { bypassCache: true });
-      const metricsBucket =
-        current.engagementMetrics &&
-        typeof current.engagementMetrics === 'object' &&
-        !Array.isArray(current.engagementMetrics)
-          ? {
-              ...(current.engagementMetrics as Record<
-                string,
-                Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
-              >),
-            }
-          : {};
-
-      const scopeKey =
-        scope === 'today-update' ? 'todayUpdates' : scope === 'news' ? 'news' : 'gallery';
-      const scopeMap =
-        metricsBucket[scopeKey] &&
-        typeof metricsBucket[scopeKey] === 'object' &&
-        !Array.isArray(metricsBucket[scopeKey])
-          ? { ...metricsBucket[scopeKey] }
-          : {};
-
-      const listKey =
-        scope === 'today-update' ? 'todayUpdates' : scope === 'news' ? 'news' : 'fanGalleryItems';
-      const existingList = Array.isArray(current[listKey])
-        ? ([...current[listKey]] as Array<Record<string, unknown>>)
-        : null;
-      const matchedItem = existingList?.find((item) => item && item.id === id);
-
-      const existingEntry = Object.hasOwn(scopeMap, id) ? scopeMap[id] : undefined;
-      const prevEntry = {
-        likesCount:
-          typeof existingEntry?.likesCount === 'number'
-            ? existingEntry.likesCount
-            : typeof matchedItem?.likesCount === 'number'
-              ? matchedItem.likesCount
-              : baselineLikes,
-        viewsCount:
-          typeof existingEntry?.viewsCount === 'number'
-            ? existingEntry.viewsCount
-            : typeof matchedItem?.viewsCount === 'number'
-              ? matchedItem.viewsCount
-              : baselineViews,
-        sharesCount:
-          typeof existingEntry?.sharesCount === 'number'
-            ? existingEntry.sharesCount
-            : typeof matchedItem?.sharesCount === 'number'
-              ? matchedItem.sharesCount
-              : baselineShares,
-        commentsCount:
-          typeof existingEntry?.commentsCount === 'number'
-            ? existingEntry.commentsCount
-            : typeof matchedItem?.commentsCount === 'number'
-              ? matchedItem.commentsCount
-              : 0,
-      };
-
-      const nextEntry = {
-        likesCount:
-          action === 'like'
-            ? prevEntry.likesCount + 1
-            : action === 'unlike'
-              ? Math.max(0, prevEntry.likesCount - 1)
-              : prevEntry.likesCount,
-        viewsCount: action === 'view' ? prevEntry.viewsCount + 1 : prevEntry.viewsCount,
-        sharesCount: action === 'share' ? prevEntry.sharesCount + 1 : prevEntry.sharesCount,
-        commentsCount: prevEntry.commentsCount,
-      };
-
-      scopeMap[id] = nextEntry;
-      metricsBucket[scopeKey] = scopeMap;
-
-      const nextState: Record<string, unknown> = {
-        ...current,
-        engagementMetrics: metricsBucket,
-      };
-
-      if (existingList) {
-        nextState[listKey] = existingList.map((item) =>
-          item && item.id === id
+      const nextEntry = await withFileLock(cmsStateFile, async () => {
+        const current = await readCmsStateFile(cmsStateFile, { bypassCache: true });
+        const metricsBucket =
+          current.engagementMetrics &&
+          typeof current.engagementMetrics === 'object' &&
+          !Array.isArray(current.engagementMetrics)
             ? {
-                ...item,
-                likesCount: nextEntry.likesCount,
-                viewsCount: nextEntry.viewsCount,
-                sharesCount: nextEntry.sharesCount,
+                ...(current.engagementMetrics as Record<
+                  string,
+                  Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
+                >),
               }
-            : item
-        );
-      }
+            : {};
 
-      await writeJsonAtomic(cmsStateFile, nextState);
+        const scopeKey =
+          scope === 'today-update' ? 'todayUpdates' : scope === 'news' ? 'news' : 'gallery';
+        const scopeMap =
+          metricsBucket[scopeKey] &&
+          typeof metricsBucket[scopeKey] === 'object' &&
+          !Array.isArray(metricsBucket[scopeKey])
+            ? { ...metricsBucket[scopeKey] }
+            : {};
+
+        const listKey =
+          scope === 'today-update' ? 'todayUpdates' : scope === 'news' ? 'news' : 'fanGalleryItems';
+        const existingList = Array.isArray(current[listKey])
+          ? ([...current[listKey]] as Array<Record<string, unknown>>)
+          : null;
+        const matchedItem = existingList?.find((item) => item && item.id === id);
+
+        const existingEntry = Object.hasOwn(scopeMap, id) ? scopeMap[id] : undefined;
+        const prevEntry = {
+          likesCount:
+            typeof existingEntry?.likesCount === 'number'
+              ? existingEntry.likesCount
+              : typeof matchedItem?.likesCount === 'number'
+                ? matchedItem.likesCount
+                : baselineLikes,
+          viewsCount:
+            typeof existingEntry?.viewsCount === 'number'
+              ? existingEntry.viewsCount
+              : typeof matchedItem?.viewsCount === 'number'
+                ? matchedItem.viewsCount
+                : baselineViews,
+          sharesCount:
+            typeof existingEntry?.sharesCount === 'number'
+              ? existingEntry.sharesCount
+              : typeof matchedItem?.sharesCount === 'number'
+                ? matchedItem.sharesCount
+                : baselineShares,
+          commentsCount:
+            typeof existingEntry?.commentsCount === 'number'
+              ? existingEntry.commentsCount
+              : typeof matchedItem?.commentsCount === 'number'
+                ? matchedItem.commentsCount
+                : 0,
+        };
+
+        const computed = {
+          likesCount:
+            action === 'like'
+              ? prevEntry.likesCount + 1
+              : action === 'unlike'
+                ? Math.max(0, prevEntry.likesCount - 1)
+                : prevEntry.likesCount,
+          viewsCount: action === 'view' ? prevEntry.viewsCount + 1 : prevEntry.viewsCount,
+          sharesCount: action === 'share' ? prevEntry.sharesCount + 1 : prevEntry.sharesCount,
+          commentsCount: prevEntry.commentsCount,
+        };
+
+        scopeMap[id] = computed;
+        metricsBucket[scopeKey] = scopeMap;
+
+        const nextState: Record<string, unknown> = {
+          ...current,
+          engagementMetrics: metricsBucket,
+        };
+
+        if (existingList) {
+          nextState[listKey] = existingList.map((item) =>
+            item && item.id === id
+              ? {
+                  ...item,
+                  likesCount: computed.likesCount,
+                  viewsCount: computed.viewsCount,
+                  sharesCount: computed.sharesCount,
+                }
+              : item
+          );
+        }
+
+        await writeJsonAtomic(cmsStateFile, nextState);
+        return computed;
+      });
+
       res.json({
         ok: true,
         scope,
@@ -4804,21 +5029,81 @@ async function startServer() {
         return;
       }
 
-      const now = Date.now();
-      const [commentsMap, cmsState] = await Promise.all([
-        readGalleryCommentsMap({ bypassCache: true }),
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-      ]);
+      const commentOutcome = await withFileLock(cmsStateFile, async () =>
+        withFileLock(galleryCommentsFile, async () => {
+          const now = Date.now();
+          const [commentsMap, cmsState] = await Promise.all([
+            readGalleryCommentsMap({ bypassCache: true }),
+            readCmsStateFile(cmsStateFile, { bypassCache: true }),
+          ]);
 
-      const existingComments = Object.hasOwn(commentsMap, itemId) ? commentsMap[itemId] : [];
-      if (
-        existingComments.some(
-          (c) =>
-            c.authorId === member.id &&
-            now - c.createdAt < 60_000 &&
-            c.text.toLowerCase() === text.toLowerCase()
-        )
-      ) {
+          const existingComments = Object.hasOwn(commentsMap, itemId) ? commentsMap[itemId] : [];
+          if (
+            existingComments.some(
+              (c) =>
+                c.authorId === member.id &&
+                now - c.createdAt < 60_000 &&
+                c.text.toLowerCase() === text.toLowerCase()
+            )
+          ) {
+            return { status: 'duplicate' as const };
+          }
+
+          const newComment: StoredGalleryComment = {
+            id: `gal-cmt-${now}-${crypto.randomBytes(3).toString('hex')}`,
+            galleryItemId: itemId,
+            authorId: member.id,
+            authorName: member.displayName,
+            authorAvatar: member.avatarUrl || undefined,
+            isVerifiedMember: true,
+            text,
+            createdAt: now,
+          };
+
+          const nextComments = [newComment, ...existingComments].slice(0, 500);
+          commentsMap[itemId] = nextComments;
+
+          const metricsBucket =
+            cmsState.engagementMetrics &&
+            typeof cmsState.engagementMetrics === 'object' &&
+            !Array.isArray(cmsState.engagementMetrics)
+              ? {
+                  ...(cmsState.engagementMetrics as Record<
+                    string,
+                    Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
+                  >),
+                }
+              : {};
+          const galleryMap =
+            metricsBucket.gallery && typeof metricsBucket.gallery === 'object' && !Array.isArray(metricsBucket.gallery)
+              ? { ...metricsBucket.gallery }
+              : {};
+          const prevGalleryEntry = Object.hasOwn(galleryMap, itemId)
+            ? galleryMap[itemId]
+            : { likesCount: 0, viewsCount: 0, sharesCount: 0 };
+          galleryMap[itemId] = {
+            ...prevGalleryEntry,
+            commentsCount: nextComments.length,
+          };
+          metricsBucket.gallery = galleryMap;
+
+          await Promise.all([
+            writeJsonAtomic(galleryCommentsFile, commentsMap),
+            writeJsonAtomic(cmsStateFile, {
+              ...cmsState,
+              engagementMetrics: metricsBucket,
+            }),
+          ]);
+
+          return {
+            status: 'ok' as const,
+            comment: newComment,
+            commentsCount: nextComments.length,
+          };
+        })
+      );
+
+      if (commentOutcome.status === 'duplicate') {
         res.status(422).json({
           error: 'DUPLICATE_COMMENT',
           message: 'คุณเพิ่งส่งข้อความเดียวกันไปแล้ว',
@@ -4826,56 +5111,10 @@ async function startServer() {
         return;
       }
 
-      const newComment: StoredGalleryComment = {
-        id: `gal-cmt-${now}-${crypto.randomBytes(3).toString('hex')}`,
-        galleryItemId: itemId,
-        authorId: member.id,
-        authorName: member.displayName,
-        authorAvatar: member.avatarUrl || undefined,
-        isVerifiedMember: true,
-        text,
-        createdAt: now,
-      };
-
-      const nextComments = [newComment, ...existingComments].slice(0, 500);
-      commentsMap[itemId] = nextComments;
-
-      const metricsBucket =
-        cmsState.engagementMetrics &&
-        typeof cmsState.engagementMetrics === 'object' &&
-        !Array.isArray(cmsState.engagementMetrics)
-          ? {
-              ...(cmsState.engagementMetrics as Record<
-                string,
-                Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
-              >),
-            }
-          : {};
-      const galleryMap =
-        metricsBucket.gallery && typeof metricsBucket.gallery === 'object' && !Array.isArray(metricsBucket.gallery)
-          ? { ...metricsBucket.gallery }
-          : {};
-      const prevGalleryEntry = Object.hasOwn(galleryMap, itemId)
-        ? galleryMap[itemId]
-        : { likesCount: 0, viewsCount: 0, sharesCount: 0 };
-      galleryMap[itemId] = {
-        ...prevGalleryEntry,
-        commentsCount: nextComments.length,
-      };
-      metricsBucket.gallery = galleryMap;
-
-      await Promise.all([
-        writeJsonAtomic(galleryCommentsFile, commentsMap),
-        writeJsonAtomic(cmsStateFile, {
-          ...cmsState,
-          engagementMetrics: metricsBucket,
-        }),
-      ]);
-
       res.status(201).json({
         ok: true,
-        comment: newComment,
-        commentsCount: nextComments.length,
+        comment: commentOutcome.comment,
+        commentsCount: commentOutcome.commentsCount,
       });
     } catch {
       res.status(500).json({
@@ -4920,24 +5159,75 @@ async function startServer() {
         memberId = decoded.id;
       }
 
-      const [commentsMap, cmsState, backupFan] = await Promise.all([
-        readGalleryCommentsMap({ bypassCache: true }),
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
+      const deleteCommentOutcome = await withFileLock(cmsStateFile, async () =>
+        withFileLock(galleryCommentsFile, async () => {
+          const [commentsMap, cmsState, backupFan] = await Promise.all([
+            readGalleryCommentsMap({ bypassCache: true }),
+            readCmsStateFile(cmsStateFile, { bypassCache: true }),
+            readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+          ]);
 
-      const existingComments = Object.hasOwn(commentsMap, itemId) ? commentsMap[itemId] : [];
-      const targetComment = existingComments.find((c) => c.id === commentId);
-      if (!targetComment) {
+          const existingComments = Object.hasOwn(commentsMap, itemId) ? commentsMap[itemId] : [];
+          const targetComment = existingComments.find((c) => c.id === commentId);
+          if (!targetComment) {
+            return { status: 'not_found' as const };
+          }
+
+          const allItems = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
+          const targetPost = allItems.find((it) => it.id === itemId);
+          const isPostOwner = Boolean(memberId && targetPost && targetPost.uploadedById === memberId);
+
+          if (!isAdminCaller && targetComment.authorId !== memberId && !isPostOwner) {
+            return { status: 'forbidden' as const };
+          }
+
+          const nextComments = existingComments.filter((c) => c.id !== commentId);
+          if (nextComments.length === 0) {
+            delete commentsMap[itemId];
+          } else {
+            commentsMap[itemId] = nextComments;
+          }
+
+          const metricsBucket =
+            cmsState.engagementMetrics &&
+            typeof cmsState.engagementMetrics === 'object' &&
+            !Array.isArray(cmsState.engagementMetrics)
+              ? {
+                  ...(cmsState.engagementMetrics as Record<
+                    string,
+                    Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
+                  >),
+                }
+              : {};
+          const galleryMap =
+            metricsBucket.gallery && typeof metricsBucket.gallery === 'object' && !Array.isArray(metricsBucket.gallery)
+              ? { ...metricsBucket.gallery }
+              : {};
+          const prevGalleryEntry = Object.hasOwn(galleryMap, itemId)
+            ? galleryMap[itemId]
+            : { likesCount: 0, viewsCount: 0, sharesCount: 0 };
+          galleryMap[itemId] = {
+            ...prevGalleryEntry,
+            commentsCount: nextComments.length,
+          };
+          metricsBucket.gallery = galleryMap;
+
+          await Promise.all([
+            writeJsonAtomic(galleryCommentsFile, commentsMap),
+            writeJsonAtomic(cmsStateFile, {
+              ...cmsState,
+              engagementMetrics: metricsBucket,
+            }),
+          ]);
+          return { status: 'ok' as const, commentsCount: nextComments.length };
+        })
+      );
+
+      if (deleteCommentOutcome.status === 'not_found') {
         res.status(404).json({ error: 'COMMENT_NOT_FOUND', message: 'ไม่พบความคิดเห็นที่ต้องการลบ' });
         return;
       }
-
-      const allItems = mergeFanGalleryArrays(cmsState.fanGalleryItems, backupFan);
-      const targetPost = allItems.find((it) => it.id === itemId);
-      const isPostOwner = Boolean(memberId && targetPost && targetPost.uploadedById === memberId);
-
-      if (!isAdminCaller && targetComment.authorId !== memberId && !isPostOwner) {
+      if (deleteCommentOutcome.status === 'forbidden') {
         res.status(403).json({
           error: 'FORBIDDEN_DELETE',
           message: 'คุณสามารถลบได้เฉพาะความคิดเห็นของตนเองหรือโพสต์ของคุณเท่านั้น',
@@ -4945,49 +5235,10 @@ async function startServer() {
         return;
       }
 
-      const nextComments = existingComments.filter((c) => c.id !== commentId);
-      if (nextComments.length === 0) {
-        delete commentsMap[itemId];
-      } else {
-        commentsMap[itemId] = nextComments;
-      }
-
-      const metricsBucket =
-        cmsState.engagementMetrics &&
-        typeof cmsState.engagementMetrics === 'object' &&
-        !Array.isArray(cmsState.engagementMetrics)
-          ? {
-              ...(cmsState.engagementMetrics as Record<
-                string,
-                Record<string, { likesCount: number; viewsCount: number; sharesCount?: number; commentsCount?: number }>
-              >),
-            }
-          : {};
-      const galleryMap =
-        metricsBucket.gallery && typeof metricsBucket.gallery === 'object' && !Array.isArray(metricsBucket.gallery)
-          ? { ...metricsBucket.gallery }
-          : {};
-      const prevGalleryEntry = Object.hasOwn(galleryMap, itemId)
-        ? galleryMap[itemId]
-        : { likesCount: 0, viewsCount: 0, sharesCount: 0 };
-      galleryMap[itemId] = {
-        ...prevGalleryEntry,
-        commentsCount: nextComments.length,
-      };
-      metricsBucket.gallery = galleryMap;
-
-      await Promise.all([
-        writeJsonAtomic(galleryCommentsFile, commentsMap),
-        writeJsonAtomic(cmsStateFile, {
-          ...cmsState,
-          engagementMetrics: metricsBucket,
-        }),
-      ]);
-
       res.json({
         ok: true,
         deletedId: commentId,
-        commentsCount: nextComments.length,
+        commentsCount: deleteCommentOutcome.commentsCount,
       });
     } catch {
       res.status(500).json({
@@ -5007,6 +5258,7 @@ async function startServer() {
     }),
     async (req: MemberRequest, res: Response) => {
       try {
+        req.setTimeout?.(0);
         const clientIp = req.ip || 'unknown';
         const memberId = req.memberUser!.id;
         if (
@@ -5065,13 +5317,10 @@ async function startServer() {
           return;
         }
 
-        // SHA-256 duplicate detection across community uploads
-        const modState = await readModerationFile(moderationFile);
-        const now = Date.now();
-
+        // SHA-256 duplicate pre-check across community uploads
+        const modPrecheck = await readModerationFile(moderationFile);
         const sha256 = crypto.createHash('sha256').update(req.body).digest('hex');
-        const duplicate = modState.recentHashes.some((entry) => entry.hash === sha256);
-        if (duplicate) {
+        if (modPrecheck.recentHashes.some((entry) => entry.hash === sha256)) {
           res.status(422).json({
             error: 'SPAM_DUPLICATE_FILE',
             message: 'ไฟล์นี้ถูกอัปโหลดแล้ว กรุณาหลีกเลี่ยงการอัปโหลดซ้ำเพื่อป้องกันสแปม',
@@ -5093,6 +5342,27 @@ async function startServer() {
           return;
         }
 
+        const now = Date.now();
+        const isUniqueWrite = await withFileLock(moderationFile, async () => {
+          const latestMod = await readModerationFile(moderationFile, { bypassCache: true });
+          if (latestMod.recentHashes.some((entry) => entry.hash === sha256)) {
+            return false;
+          }
+          latestMod.recentHashes = [
+            { hash: sha256, memberId, uploadedAt: now },
+            ...latestMod.recentHashes,
+          ].slice(0, 300);
+          await writeJsonAtomic(moderationFile, latestMod);
+          return true;
+        });
+        if (!isUniqueWrite) {
+          res.status(422).json({
+            error: 'SPAM_DUPLICATE_FILE',
+            message: 'ไฟล์นี้ถูกอัปโหลดแล้ว กรุณาหลีกเลี่ยงการอัปโหลดซ้ำเพื่อป้องกันสแปม',
+          });
+          return;
+        }
+
         const safeBase = sanitizeBaseName(headerName);
         const uniqueSuffix = crypto.randomBytes(5).toString('hex');
         const filename = `${now}-${safeBase}-${uniqueSuffix}.${mediaSpec.ext}`;
@@ -5105,12 +5375,6 @@ async function startServer() {
           finalBuffer,
           rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
         );
-
-        modState.recentHashes = [
-          { hash: sha256, memberId, uploadedAt: now },
-          ...modState.recentHashes,
-        ].slice(0, 300);
-        await writeJsonAtomic(moderationFile, modState);
 
         res.json({
           url: `/uploads/fan-gallery/${filename}`,
@@ -5232,21 +5496,20 @@ async function startServer() {
         return;
       }
 
-      // Per-post cooldown & duplicate title spam check within last 30 mins
-      const modState = await readModerationFile(moderationFile);
       const now = Date.now();
-      const lastPostAt = modState.lastUploadByMember[member.id] ?? 0;
-      if (now - lastPostAt < 8000) {
+      const postModPre = await readModerationFile(moderationFile);
+      const lastPostAtPre = postModPre.lastUploadByMember[member.id] ?? 0;
+      if (now - lastPostAtPre < 8000) {
         res.status(429).json({
           error: 'UPLOAD_COOLDOWN',
           message: 'กรุณารออย่างน้อย 8 วินาทีก่อนสร้างโพสต์ถัดไป เพื่อป้องกันสแปม',
         });
         return;
       }
-      const recentTitles = (modState.recentTitlesByMember[member.id] ?? []).filter(
+      const recentTitlesPre = (postModPre.recentTitlesByMember[member.id] ?? []).filter(
         (t) => now - t.at < 30 * 60 * 1000
       );
-      if (recentTitles.some((t) => t.title.toLowerCase() === title.toLowerCase())) {
+      if (recentTitlesPre.some((t) => t.title.toLowerCase() === title.toLowerCase())) {
         res.status(422).json({
           error: 'SPAM_DUPLICATE_TITLE',
           message: 'คุณเพิ่งโพสต์หัวข้อนี้ไปแล้ว กรุณาไม่ส่งข้อความซ้ำ',
@@ -5261,6 +5524,40 @@ async function startServer() {
         res.status(geminiTextCheck.status).json({
           error: geminiTextCheck.error,
           message: geminiTextCheck.message,
+        });
+        return;
+      }
+
+      const modGate = await withFileLock(moderationFile, async () => {
+        const modState = await readModerationFile(moderationFile, { bypassCache: true });
+        const checkAt = Date.now();
+        const lastPostAt = modState.lastUploadByMember[member.id] ?? 0;
+        if (checkAt - lastPostAt < 8000) {
+          return 'cooldown' as const;
+        }
+        const recentTitles = (modState.recentTitlesByMember[member.id] ?? []).filter(
+          (t) => checkAt - t.at < 30 * 60 * 1000
+        );
+        if (recentTitles.some((t) => t.title.toLowerCase() === title.toLowerCase())) {
+          return 'duplicate_title' as const;
+        }
+        modState.lastUploadByMember[member.id] = checkAt;
+        modState.recentTitlesByMember[member.id] = [{ title, at: checkAt }, ...recentTitles].slice(0, 15);
+        await writeJsonAtomic(moderationFile, modState);
+        return 'ok' as const;
+      });
+
+      if (modGate === 'cooldown') {
+        res.status(429).json({
+          error: 'UPLOAD_COOLDOWN',
+          message: 'กรุณารออย่างน้อย 8 วินาทีก่อนสร้างโพสต์ถัดไป เพื่อป้องกันสแปม',
+        });
+        return;
+      }
+      if (modGate === 'duplicate_title') {
+        res.status(422).json({
+          error: 'SPAM_DUPLICATE_TITLE',
+          message: 'คุณเพิ่งโพสต์หัวข้อนี้ไปแล้ว กรุณาไม่ส่งข้อความซ้ำ',
         });
         return;
       }
@@ -5307,34 +5604,32 @@ async function startServer() {
         uploadedAt: now,
       };
 
-      const [current, backupFan] = await Promise.all([
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
-      const existingFanItems = mergeFanGalleryArrays(current.fanGalleryItems, backupFan);
-      const currentMeta =
-        current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
-          ? { ...(current._meta as Record<string, number>) }
-          : {};
+      await withFileLock(cmsStateFile, async () => {
+        const [current, backupFan] = await Promise.all([
+          readCmsStateFile(cmsStateFile, { bypassCache: true }),
+          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+        ]);
+        const existingFanItems = mergeFanGalleryArrays(current.fanGalleryItems, backupFan);
+        const currentMeta =
+          current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
+            ? { ...(current._meta as Record<string, number>) }
+            : {};
 
-      const nextFanItems = [newItem, ...existingFanItems];
-      currentMeta.fanGalleryItems = now;
+        const nextFanItems = [newItem, ...existingFanItems];
+        currentMeta.fanGalleryItems = now;
 
-      const nextState: Record<string, unknown> = {
-        ...current,
-        fanGalleryItems: nextFanItems,
-        _meta: currentMeta,
-        _updatedAt: now,
-      };
+        const nextState: Record<string, unknown> = {
+          ...current,
+          fanGalleryItems: nextFanItems,
+          _meta: currentMeta,
+          _updatedAt: now,
+        };
 
-      await Promise.all([
-        writeJsonAtomic(cmsStateFile, nextState),
-        writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
-      ]);
-
-      modState.lastUploadByMember[member.id] = now;
-      modState.recentTitlesByMember[member.id] = [{ title, at: now }, ...recentTitles].slice(0, 15);
-      await writeJsonAtomic(moderationFile, modState);
+        await Promise.all([
+          writeJsonAtomic(cmsStateFile, nextState),
+          writeJsonAtomic(fanGalleryBackupFile, nextFanItems),
+        ]);
+      });
 
       res.status(201).json({ ok: true, item: newItem });
     } catch {
@@ -5354,62 +5649,67 @@ async function startServer() {
         return;
       }
 
-      const [current, backupFan] = await Promise.all([
-        readCmsStateFile(cmsStateFile, { bypassCache: true }),
-        readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
-      ]);
-      const currentMeta =
-        current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
-          ? { ...(current._meta as Record<string, number>) }
-          : {};
-      const nextState: Record<string, unknown> = { ...current };
-      const now = Date.now();
-      let updatedCount = 0;
+      const saveOutcome = await withFileLock(cmsStateFile, async () => {
+        const [current, backupFan] = await Promise.all([
+          readCmsStateFile(cmsStateFile, { bypassCache: true }),
+          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }),
+        ]);
+        const currentMeta =
+          current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
+            ? { ...(current._meta as Record<string, number>) }
+            : {};
+        const nextState: Record<string, unknown> = { ...current };
+        const now = Date.now();
+        let updatedCount = 0;
 
-      const previousFanList = mergeFanGalleryArrays(current.fanGalleryItems, backupFan);
-      const removedUploadPaths: string[] = [];
+        const previousFanList = mergeFanGalleryArrays(current.fanGalleryItems, backupFan);
+        const removedUploadPaths: string[] = [];
 
-      for (const [key, value] of Object.entries(incoming as Record<string, unknown>)) {
-        if (!ALLOWED_CMS_KEYS.has(key)) continue;
-        if (key === 'siteSettings' && value && typeof value === 'object' && !Array.isArray(value)) {
-          nextState[key] = { ...(value as Record<string, unknown>), copyright: LOCKED_SITE_COPYRIGHT };
-        } else if (key === 'fanGalleryItems') {
-          // Admin edits/deletes of community PRIZE Share gallery items are authoritative
-          const nextFan = Array.isArray(value)
-            ? (value.filter((item) => item && typeof item === 'object') as Array<Record<string, unknown>>)
-            : [];
-          const keptIds = new Set(nextFan.map((item) => String(item.id || '')));
-          for (const prev of previousFanList) {
-            const prevId = String(prev.id || '');
-            if (prevId && !keptIds.has(prevId)) {
-              if (typeof prev.image === 'string') removedUploadPaths.push(prev.image);
-              if (Array.isArray(prev.mediaItems)) {
-                for (const entry of prev.mediaItems) {
-                  if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>).url === 'string') {
-                    removedUploadPaths.push(String((entry as Record<string, unknown>).url));
+        for (const [key, value] of Object.entries(incoming as Record<string, unknown>)) {
+          if (!ALLOWED_CMS_KEYS.has(key)) continue;
+          if (key === 'siteSettings' && value && typeof value === 'object' && !Array.isArray(value)) {
+            nextState[key] = { ...(value as Record<string, unknown>), copyright: LOCKED_SITE_COPYRIGHT };
+          } else if (key === 'fanGalleryItems') {
+            // Admin edits/deletes of community PRIZE Share gallery items are authoritative
+            const nextFan = Array.isArray(value)
+              ? (value.filter((item) => item && typeof item === 'object') as Array<Record<string, unknown>>)
+              : [];
+            const keptIds = new Set(nextFan.map((item) => String(item.id || '')));
+            for (const prev of previousFanList) {
+              const prevId = String(prev.id || '');
+              if (prevId && !keptIds.has(prevId)) {
+                if (typeof prev.image === 'string') removedUploadPaths.push(prev.image);
+                if (Array.isArray(prev.mediaItems)) {
+                  for (const entry of prev.mediaItems) {
+                    if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>).url === 'string') {
+                      removedUploadPaths.push(String((entry as Record<string, unknown>).url));
+                    }
                   }
                 }
               }
             }
+            nextState[key] = nextFan;
+          } else {
+            nextState[key] = value;
           }
-          nextState[key] = nextFan;
-        } else {
-          nextState[key] = value;
+          const prevTs = typeof currentMeta[key] === 'number' && Number.isFinite(currentMeta[key]) ? currentMeta[key] : 0;
+          // Monotonic server timestamp prevents browser clock skew between Render, AI Studio, and Hostinger
+          currentMeta[key] = Math.max(now, prevTs + 1);
+          updatedCount += 1;
         }
-        const prevTs = typeof currentMeta[key] === 'number' && Number.isFinite(currentMeta[key]) ? currentMeta[key] : 0;
-        // Monotonic server timestamp prevents browser clock skew between Render, AI Studio, and Hostinger
-        currentMeta[key] = Math.max(now, prevTs + 1);
-        updatedCount += 1;
-      }
 
-      nextState._meta = currentMeta;
-      nextState._updatedBy = req.adminUser?.email || 'admin';
-      nextState._updatedAt = now;
+        nextState._meta = currentMeta;
+        nextState._updatedBy = req.adminUser?.email || 'admin';
+        nextState._updatedAt = now;
 
-      const cloudSynced = await writeJsonAtomic(cmsStateFile, nextState);
-      if ('fanGalleryItems' in nextState && Array.isArray(nextState.fanGalleryItems)) {
-        await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems);
-      }
+        const cloudSynced = await writeJsonAtomic(cmsStateFile, nextState);
+        if ('fanGalleryItems' in nextState && Array.isArray(nextState.fanGalleryItems)) {
+          await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems);
+        }
+        return { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths };
+      });
+
+      const { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths } = saveOutcome;
 
       for (const relImg of removedUploadPaths) {
         if (relImg.startsWith('/uploads/fan-gallery/')) {
@@ -5435,20 +5735,47 @@ async function startServer() {
     }
   });
 
-  // Public health & non-sensitive Supabase configuration status
+  // Public health & non-sensitive Supabase configuration status (20s cached probe)
+  let configStatusProbeCache: {
+    checkedAt: number;
+    profilesAccessible: boolean | null;
+    profilesErrorCode: string | null;
+  } | null = null;
+
   app.get('/api/admin/config-status', async (_req: Request, res: Response) => {
     const config = getSupabaseConfig();
     let profilesAccessible: boolean | null = null;
     let profilesErrorCode: string | null = null;
 
     if (config.hasServerConfig && config.url && config.serverKey) {
-      const probeClient = createServerSupabaseClient();
-      if (probeClient) {
-        const { error } = await probeClient
-          .from('profiles')
-          .select('id', { count: 'exact', head: true });
-        profilesAccessible = !error;
-        profilesErrorCode = error?.code || null;
+      const now = Date.now();
+      if (configStatusProbeCache && now - configStatusProbeCache.checkedAt < 20_000) {
+        profilesAccessible = configStatusProbeCache.profilesAccessible;
+        profilesErrorCode = configStatusProbeCache.profilesErrorCode;
+      } else if (now < supabaseDownUntilMs) {
+        profilesAccessible = false;
+        profilesErrorCode = 'SUPABASE_COOLDOWN';
+      } else {
+        const probeClient = createServerSupabaseClient();
+        if (probeClient) {
+          try {
+            const { error } = await withTimeout(
+              probeClient.from('profiles').select('id', { count: 'exact', head: true }),
+              2500,
+              'Profiles config probe timeout'
+            );
+            profilesAccessible = !error;
+            profilesErrorCode = error?.code || null;
+          } catch {
+            profilesAccessible = false;
+            profilesErrorCode = 'PROBE_TIMEOUT';
+          }
+          configStatusProbeCache = {
+            checkedAt: now,
+            profilesAccessible,
+            profilesErrorCode,
+          };
+        }
       }
     }
 
@@ -5534,6 +5861,7 @@ async function startServer() {
     }),
     async (req: AuthenticatedRequest, res: Response) => {
       try {
+        req.setTimeout?.(0);
         const headerName =
           typeof req.headers['x-file-name'] === 'string'
             ? decodeURIComponent(req.headers['x-file-name'])
@@ -5629,24 +5957,67 @@ async function startServer() {
     res.status(404).end();
   });
 
+  const sendCachedSeoText = async (
+    req: Request,
+    res: Response,
+    cacheKey: string,
+    buildBody: () => Promise<string>,
+    contentType: string
+  ) => {
+    let entry = seoTextResponseCache.get(cacheKey);
+    if (!entry || Date.now() - entry.builtAt > CLOUD_CACHE_TTL_MS) {
+      const text = await buildBody();
+      const raw = Buffer.from(text, 'utf8');
+      const etag = `"seo-${crypto.createHash('sha1').update(raw).digest('hex')}"`;
+      const { brotli, gzip } = await compressBufferBoth(raw, 4);
+      entry = { raw, brotli, gzip, etag, builtAt: Date.now() };
+      if (seoTextResponseCache.size >= 32) {
+        const oldestKey = seoTextResponseCache.keys().next().value;
+        if (oldestKey) seoTextResponseCache.delete(oldestKey);
+      }
+      seoTextResponseCache.set(cacheKey, entry);
+    }
+    safeSetHeader(res, 'Cache-Control', 'public, max-age=3600');
+    sendCachedBufferResponse(req, res, entry, contentType, 200);
+  };
+
   app.get('/robots.txt', async (req: Request, res: Response) => {
     const origin = resolveSiteOrigin(req);
-    safeSetHeader(res, 'Cache-Control', 'public, max-age=3600');
-    await sendTextOrHtmlWithGzip(req, res, 200, buildRobotsTxt(origin), 'text/plain; charset=utf-8');
+    await sendCachedSeoText(
+      req,
+      res,
+      `robots:${origin}`,
+      async () => buildRobotsTxt(origin),
+      'text/plain; charset=utf-8'
+    );
   });
 
   app.get('/sitemap.xml', async (req: Request, res: Response) => {
     const origin = resolveSiteOrigin(req);
-    const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
-    safeSetHeader(res, 'Cache-Control', 'public, max-age=3600');
-    await sendTextOrHtmlWithGzip(req, res, 200, buildSitemapXml(origin, cmsState), 'application/xml; charset=utf-8');
+    await sendCachedSeoText(
+      req,
+      res,
+      `sitemap:${origin}`,
+      async () => {
+        const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
+        return buildSitemapXml(origin, cmsState);
+      },
+      'application/xml; charset=utf-8'
+    );
   });
 
   app.get('/llms.txt', async (req: Request, res: Response) => {
     const origin = resolveSiteOrigin(req);
-    const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
-    safeSetHeader(res, 'Cache-Control', 'public, max-age=3600');
-    await sendTextOrHtmlWithGzip(req, res, 200, buildLlmsTxt(origin, cmsState), 'text/plain; charset=utf-8');
+    await sendCachedSeoText(
+      req,
+      res,
+      `llms:${origin}`,
+      async () => {
+        const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
+        return buildLlmsTxt(origin, cmsState);
+      },
+      'text/plain; charset=utf-8'
+    );
   });
 
   app.get('/.well-known/mcp/server-card.json', async (req: Request, res: Response) => {
@@ -5709,6 +6080,7 @@ async function startServer() {
     contactFile: contactMessagesFile,
     readCloudBackedJson,
     writeJsonAtomic,
+    withFileLock,
     requireAdminRole,
     checkRateLimit: checkFanUploadRateLimit,
     detectSpamKeyword: detectTextSpamOrAdultKeyword,
@@ -5731,6 +6103,7 @@ async function startServer() {
     (!isDevLifecycle && !isRunningTsx && distIndexExists);
 
   const httpServer = http.createServer(app);
+  let warmHomeSsrCache: (() => Promise<void>) | null = null;
 
   if (!isProductionMode) {
     const hmrEnabled = process.env.DISABLE_HMR !== 'true';
@@ -5991,6 +6364,51 @@ async function startServer() {
 
     app.use(express.static(publicPath, { index: false, maxAge: '1d' }));
 
+    warmHomeSsrCache = async () => {
+      const templateHtml = await readDistIndexTemplate();
+      if (!templateHtml) return;
+      const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
+      const sbRuntime = getSupabaseConfig();
+      const runtimeClientConfig = sbRuntime.hasClientConfig
+        ? { supabaseUrl: sbRuntime.clientUrl, supabaseAnonKey: sbRuntime.anonKey }
+        : null;
+      const warmOrigins = Array.from(
+        new Set([
+          `http://127.0.0.1:${PORT}`,
+          `http://localhost:${PORT}`,
+          'https://prizefordice.com',
+        ])
+      );
+      await Promise.all(
+        warmOrigins.map(async (origin) => {
+          const ssrKey = `${origin}|/|html|200`;
+          if (ssrHtmlCache.has(ssrKey)) return;
+          const body = injectSeoAndSsrIntoHtml(
+            templateHtml,
+            origin,
+            '/',
+            cmsState,
+            false,
+            runtimeClientConfig,
+            { includeVisibleSsrBody: false }
+          );
+          const raw = Buffer.from(body, 'utf8');
+          const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
+          const { brotli, gzip } = await compressBufferBoth(raw, 4);
+          ssrHtmlCache.set(ssrKey, {
+            raw,
+            brotli,
+            gzip,
+            etag,
+            builtAt: Date.now(),
+            statusCode: 200,
+            contentType: 'text/html; charset=utf-8',
+            linkHeader: buildLinkHeader(origin, '/'),
+          });
+        })
+      );
+    };
+
     app.get('*', async (req: Request, res: Response) => {
       try {
         const pathname = normalizeRoutePath(req.path);
@@ -6127,18 +6545,46 @@ async function startServer() {
 
   httpServer.keepAliveTimeout = 61_000;
   httpServer.headersTimeout = 65_000;
+  httpServer.requestTimeout = 30_000;
+
+  let shuttingDown = false;
+  const gracefulShutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Received ${signal}, closing connections gracefully...`);
+    for (const client of cmsSseClients) {
+      try {
+        client.end();
+      } catch {
+        // ignore
+      }
+    }
+    cmsSseClients.clear();
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => {
+      process.exit(0);
+    }, 5000).unref();
+  };
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+
   httpServer.listen(PORT, HOST, () => {
     console.log(`PRIZE FOR DICE server running on http://${HOST}:${PORT}`);
-    // Immediately warm local CMS state (<1ms), then warm API payloads after 1.2s so boot never blocks visitor HTML TTFB
-    void readCmsStateFile(cmsStateFile).catch(() => ({}));
-    setTimeout(() => {
+    // Immediately warm local CMS state, homepage SSR HTML cache & API payloads right after boot
+    setImmediate(() => {
       void (async () => {
         try {
-          const [builtLite, builtFull, state] = await Promise.all([
+          const state = await readCmsStateFile(cmsStateFile).catch(
+            () => ({} as Record<string, unknown>)
+          );
+          if (warmHomeSsrCache) {
+            await warmHomeSsrCache().catch(() => {});
+          }
+          const [builtLite, builtFull] = await Promise.all([
             buildCmsPayload({ bypassCache: false, lite: true }),
             buildCmsPayload({ bypassCache: false, lite: false }),
-            readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
-            readCloudBackedJson(galaxyFile, null).catch(() => null),
           ]);
           cmsLiteResponseCache = builtLite;
           cmsResponseCache = builtFull;
@@ -6151,7 +6597,7 @@ async function startServer() {
           // Non-fatal background warm-up
         }
       })();
-    }, 1200);
+    });
   });
 }
 

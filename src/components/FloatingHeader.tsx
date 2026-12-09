@@ -34,6 +34,7 @@ import { LANGUAGE_OPTIONS, useLanguage } from '../context/LanguageContext';
 import { useMemberAuth } from '../context/MemberAuthContext';
 import { MegaMenuColumn, MegaMenuSpotlight, NavMenuItem } from '../types/cms';
 import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
+import { prefetchGalaxyMessages } from '../services/galaxyApi';
 import { PWAInstallButton } from './PWAInstallControls';
 import { useBodyScrollLock } from './ModalPortal';
 import { PrizeVerifiedBadge } from './PrizeVerifiedBadge';
@@ -87,6 +88,7 @@ function prefetchRouteChunk(href: string) {
     void import('./FanbasePage');
   } else if (pathOnly === '/little-galaxy' || pathOnly === '/memory-chain') {
     void import('./galaxy/LittleGalaxyPage');
+    void prefetchGalaxyMessages(150);
   } else if (pathOnly === '/search') {
     void import('./SearchPage');
   }

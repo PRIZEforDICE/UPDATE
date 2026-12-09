@@ -31,6 +31,7 @@ export interface RegisterContactDeps {
     options?: { bypassCache?: boolean }
   ) => Promise<T>;
   writeJsonAtomic: (filePath: string, data: unknown) => Promise<boolean | void>;
+  withFileLock?: <T>(filePath: string, fn: () => Promise<T>) => Promise<T>;
   requireAdminRole: RequestHandler;
   checkRateLimit: (key: string, maxRequests?: number, windowMs?: number) => boolean;
   detectSpamKeyword: (text: string) => string | null;
@@ -54,11 +55,15 @@ export function registerContactRoutes({
   contactFile,
   readCloudBackedJson,
   writeJsonAtomic,
+  withFileLock,
   requireAdminRole,
   checkRateLimit,
   detectSpamKeyword,
   sanitizeText,
 }: RegisterContactDeps) {
+  const runWithLock = <T>(fn: () => Promise<T>): Promise<T> =>
+    withFileLock ? withFileLock(contactFile, fn) : fn();
+
   const readStore = async (bypassCache = false): Promise<ContactStoreData> => {
     const raw = await readCloudBackedJson<Partial<ContactStoreData>>(
       contactFile,
@@ -140,6 +145,10 @@ export function registerContactRoutes({
             (process.env.CONTACT_TO_EMAIL || '').trim() || 'prizeofdice@gmail.com';
           const mailResp = await fetch('https://api.resend.com/emails', {
             method: 'POST',
+            signal:
+              typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                ? AbortSignal.timeout(5000)
+                : undefined,
             headers: {
               Authorization: `Bearer ${resendKey}`,
               'Content-Type': 'application/json',
@@ -182,9 +191,11 @@ export function registerContactRoutes({
         updatedAt: now,
       };
 
-      const store = await readStore(true);
-      const nextMessages = [record, ...store.messages].slice(0, 2000);
-      await writeStore({ messages: nextMessages });
+      await runWithLock(async () => {
+        const store = await readStore(true);
+        const nextMessages = [record, ...store.messages].slice(0, 2000);
+        await writeStore({ messages: nextMessages });
+      });
 
       res.status(201).json({
         ok: true,
@@ -214,6 +225,7 @@ export function registerContactRoutes({
         repliedCount: sorted.filter((m) => m.status === 'replied').length,
         archivedCount: sorted.filter((m) => m.status === 'archived').length,
       };
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         messages: sorted,
         counts,
@@ -231,33 +243,37 @@ export function registerContactRoutes({
       try {
         const messageId = String(req.params.messageId || '').trim();
         const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-        const store = await readStore(true);
-        const idx = store.messages.findIndex((m) => m.id === messageId);
-        if (idx === -1) {
+        const updated = await runWithLock(async () => {
+          const store = await readStore(true);
+          const idx = store.messages.findIndex((m) => m.id === messageId);
+          if (idx === -1) return null;
+          const current = store.messages[idx];
+          const nextStatusRaw = typeof body.status === 'string' ? body.status : current.status;
+          const nextStatus: ContactMessageStatus = VALID_STATUSES.includes(
+            nextStatusRaw as ContactMessageStatus
+          )
+            ? (nextStatusRaw as ContactMessageStatus)
+            : current.status;
+          const nextNote =
+            typeof body.adminNote === 'string'
+              ? sanitizeText(body.adminNote, 1000)
+              : current.adminNote;
+
+          const nextRecord: ContactMessageRecord = {
+            ...current,
+            status: nextStatus,
+            adminNote: nextNote,
+            updatedAt: new Date().toISOString(),
+          };
+          const nextMessages = [...store.messages];
+          nextMessages[idx] = nextRecord;
+          await writeStore({ messages: nextMessages });
+          return nextRecord;
+        });
+        if (!updated) {
           res.status(404).json({ error: 'MESSAGE_NOT_FOUND' });
           return;
         }
-        const current = store.messages[idx];
-        const nextStatusRaw = typeof body.status === 'string' ? body.status : current.status;
-        const nextStatus: ContactMessageStatus = VALID_STATUSES.includes(
-          nextStatusRaw as ContactMessageStatus
-        )
-          ? (nextStatusRaw as ContactMessageStatus)
-          : current.status;
-        const nextNote =
-          typeof body.adminNote === 'string'
-            ? sanitizeText(body.adminNote, 1000)
-            : current.adminNote;
-
-        const updated: ContactMessageRecord = {
-          ...current,
-          status: nextStatus,
-          adminNote: nextNote,
-          updatedAt: new Date().toISOString(),
-        };
-        const nextMessages = [...store.messages];
-        nextMessages[idx] = updated;
-        await writeStore({ messages: nextMessages });
         res.json({ ok: true, message: updated });
       } catch {
         res.status(500).json({ error: 'FAILED_TO_UPDATE_CONTACT_MESSAGE' });
@@ -271,13 +287,17 @@ export function registerContactRoutes({
     async (req: Request, res: Response) => {
       try {
         const messageId = String(req.params.messageId || '').trim();
-        const store = await readStore(true);
-        const nextMessages = store.messages.filter((m) => m.id !== messageId);
-        if (nextMessages.length === store.messages.length) {
+        const removed = await runWithLock(async () => {
+          const store = await readStore(true);
+          const nextMessages = store.messages.filter((m) => m.id !== messageId);
+          if (nextMessages.length === store.messages.length) return false;
+          await writeStore({ messages: nextMessages });
+          return true;
+        });
+        if (!removed) {
           res.status(404).json({ error: 'MESSAGE_NOT_FOUND' });
           return;
         }
-        await writeStore({ messages: nextMessages });
         res.json({ ok: true, id: messageId });
       } catch {
         res.status(500).json({ error: 'FAILED_TO_DELETE_CONTACT_MESSAGE' });

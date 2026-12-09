@@ -68,6 +68,8 @@ const KEYS = {
   cmsTranslations: 'pfd_cms_translations_v1',
 } as const;
 
+let realtimeSseConnected = false;
+
 type LogicalCmsKey = keyof typeof KEYS;
 
 const LOCAL_META_KEY = 'pfd_cms_local_meta_v1';
@@ -1232,11 +1234,16 @@ export const cmsStore = {
     writeValue('cmsTranslations', map),
   resetCmsTranslations: () => removeKey(KEYS.cmsTranslations, {}),
 
+  isRealtimeConnected(): boolean {
+    return realtimeSseConnected;
+  },
+
   subscribeRealtimeSync(): () => void {
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
     let startTimer: number | null = null;
     let lastKnownUpdatedAt = 0;
+    let lastHeartbeatAt = 0;
     let consecutiveErrors = 0;
     let backendDisabled = false;
     let sseOpenAttempted = false;
@@ -1246,6 +1253,7 @@ export const cmsStore = {
     };
 
     const closeSse = () => {
+      realtimeSseConnected = false;
       try {
         es?.close();
       } catch {
@@ -1278,12 +1286,15 @@ export const cmsStore = {
         es = new EventSource('/api/cms/stream');
         es.addEventListener('open', () => {
           consecutiveErrors = 0;
+          realtimeSseConnected = true;
         });
         es.addEventListener('cms_updated', () => {
           consecutiveErrors = 0;
+          realtimeSseConnected = true;
           triggerHydrate();
         });
         es.onerror = () => {
+          realtimeSseConnected = false;
           consecutiveErrors += 1;
           if (consecutiveErrors >= 2) {
             closeSse();
@@ -1294,8 +1305,12 @@ export const cmsStore = {
       }
     };
 
-    const checkVersionHeartbeat = async () => {
+    const checkVersionHeartbeat = async (forceCheck = false) => {
       if (document.visibilityState !== 'visible' || backendDisabled) return;
+      if (!forceCheck && realtimeSseConnected) return;
+      const now = Date.now();
+      if (!forceCheck && now - lastHeartbeatAt < 15_000) return;
+      lastHeartbeatAt = now;
       try {
         const res = await fetch('/api/cms/version', {
           cache: 'no-cache',
@@ -1331,8 +1346,11 @@ export const cmsStore = {
       }
       if (document.visibilityState === 'visible') {
         consecutiveErrors = 0;
+        const wasConnected = realtimeSseConnected;
         openSseStream();
-        void checkVersionHeartbeat();
+        if (!wasConnected) {
+          void checkVersionHeartbeat(false);
+        }
       }
     };
 
@@ -1355,6 +1373,7 @@ export const cmsStore = {
         const ts = typeof data._updatedAt === 'number' ? data._updatedAt : data.updatedAt;
         if (typeof ts === 'number') {
           lastKnownUpdatedAt = ts;
+          lastHeartbeatAt = Date.now();
         }
       } catch {
         stopRealtime();
@@ -1367,9 +1386,11 @@ export const cmsStore = {
       window.addEventListener('pagehide', closeSse);
       openSseStream();
 
-      // Lightweight visibility-gated version heartbeat for peak traffic & multi-instance setups
+      // Fallback polling only runs when SSE stream is unavailable/disconnected
       pollTimer = window.setInterval(() => {
-        void checkVersionHeartbeat();
+        if (!realtimeSseConnected) {
+          void checkVersionHeartbeat(false);
+        }
       }, 30_000);
     };
 

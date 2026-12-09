@@ -21,10 +21,16 @@ import { DiceBackgroundDecor } from './components/DiceBackgroundDecor';
 import type { DiceSubPage } from './components/DicePages';
 import { FloatingHeader } from './components/FloatingHeader';
 import { HeroBanner } from './components/HeroBanner';
-import {
-  AdminMaintenancePreviewBar,
-  MaintenanceScreen,
-} from './components/MaintenanceScreen';
+const AdminMaintenancePreviewBar = lazy(() =>
+  import('./components/MaintenanceScreen').then((m) => ({
+    default: m.AdminMaintenancePreviewBar,
+  }))
+);
+const MaintenanceScreen = lazy(() =>
+  import('./components/MaintenanceScreen').then((m) => ({
+    default: m.MaintenanceScreen,
+  }))
+);
 import { OfflineIndicator, PWAInstallGuideModal } from './components/PWAInstallControls';
 import { TodayUpdateSection } from './components/TodayUpdateSection';
 import { ProtectedAdminRoute } from './components/admin/ProtectedAdminRoute';
@@ -148,6 +154,7 @@ import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { MemberAuthProvider } from './context/MemberAuthContext';
 import { OFFICIAL_DICE_SOCIAL_LINKS } from './data/artists';
 import { cmsStore } from './services/cmsStore';
+import { prefetchGalaxyMessages } from './services/galaxyApi';
 import {
   contentRepository,
   getLoadedEnTranslations,
@@ -313,6 +320,7 @@ function AppContent() {
   const [galaxyPortalPhase, setGalaxyPortalPhase] = useState<'idle' | 'entering' | 'revealing'>('idle');
   const galaxyPortalTimersRef = useRef<number[]>([]);
   const galaxyPortalSeqRef = useRef(0);
+  const hasNavigatedRef = useRef(false);
   const [adminPreviewPref, setAdminPreviewPref] = useState<'preview' | 'maintenance' | null>(() => {
     try {
       const stored = window.sessionStorage.getItem('pfd_admin_preview_pref');
@@ -355,26 +363,25 @@ function AppContent() {
     };
   }, [lang, enTranslatorMod]);
 
-  // Trigger re-read whenever Admin CMS updates, hydrate server state on mount, and re-sync when switching tabs/windows
+  // Trigger re-read whenever Admin CMS updates, hydrate server state on mount, and re-sync when SSE is offline
   useEffect(() => {
     let lastTabSyncAt = Date.now();
     const triggerCoalescedTabSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (cmsStore.isRealtimeConnected()) return;
       const now = Date.now();
-      if (now - lastTabSyncAt < 8000) return;
+      if (now - lastTabSyncAt < 25_000) return;
       lastTabSyncAt = now;
       void cmsStore.hydrateFromServer();
     };
     const onCmsUpdated = () => setCmsVersion((prev) => prev + 1);
-    const onWindowFocus = () => {
-      triggerCoalescedTabSync();
-    };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         triggerCoalescedTabSync();
       }
     };
     window.addEventListener('pfd-cms-updated', onCmsUpdated);
-    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('online', triggerCoalescedTabSync);
     document.addEventListener('visibilitychange', onVisibilityChange);
     if (!cmsStore.wasBootstrapped()) {
       void cmsStore.hydrateFromServer();
@@ -383,7 +390,7 @@ function AppContent() {
     return () => {
       unsubscribeRealtime();
       window.removeEventListener('pfd-cms-updated', onCmsUpdated);
-      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('online', triggerCoalescedTabSync);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
@@ -397,6 +404,7 @@ function AppContent() {
       void import('./components/WorksSection');
       void import('./components/ArtistInfoSection');
       void import('./components/Footer');
+      void prefetchGalaxyMessages(150);
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -824,6 +832,7 @@ function AppContent() {
             : browserPath;
 
       const commitNavigation = () => {
+        hasNavigatedRef.current = true;
         if (`${window.location.pathname}${window.location.search}` !== nextUrlWithQuery) {
           window.history.pushState({}, '', nextUrlWithQuery);
         }
@@ -862,9 +871,12 @@ function AppContent() {
 
         setGalaxyPortalPhase('entering');
 
-        const preloadPromise = import('./components/galaxy/LittleGalaxyPage').catch(() => null);
+        const preloadPromise = Promise.all([
+          import('./components/galaxy/LittleGalaxyPage').catch(() => null),
+          prefetchGalaxyMessages(150).catch(() => null),
+        ]);
         const minDelayPromise = new Promise<void>((resolve) => {
-          const t = window.setTimeout(resolve, 360);
+          const t = window.setTimeout(resolve, 120);
           galaxyPortalTimersRef.current.push(t);
         });
 
@@ -876,7 +888,7 @@ function AppContent() {
             if (seq === galaxyPortalSeqRef.current) {
               setGalaxyPortalPhase('idle');
             }
-          }, 420);
+          }, 220);
           galaxyPortalTimersRef.current.push(doneTimer);
         });
         return;
@@ -1256,14 +1268,16 @@ function AppContent() {
           </Suspense>
         </ProtectedAdminRoute>
       ) : shouldShowMaintenanceScreen ? (
-        <MaintenanceScreen
-          settings={siteSettings}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          onEnterAdminPreview={() => updateAdminPreviewPref('preview')}
-          onNavigateAdmin={handleNavigateAdmin}
-          onNavigateAdminLogin={handleNavigateAdminLogin}
-        />
+        <Suspense fallback={<div className="min-h-screen bg-[#0D0C12]" />}>
+          <MaintenanceScreen
+            settings={siteSettings}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onEnterAdminPreview={() => updateAdminPreviewPref('preview')}
+            onNavigateAdmin={handleNavigateAdmin}
+            onNavigateAdminLogin={handleNavigateAdminLogin}
+          />
+        </Suspense>
       ) : pathname === '/documentary' ? (
         <Suspense fallback={<div className="min-h-screen bg-[#0D0B12]" />}>
           <AncientTomeDocumentary standalone />
@@ -1284,7 +1298,7 @@ function AppContent() {
           <Suspense fallback={<div className="min-h-screen bg-[#ECE9F6]/75 dark:bg-[#0D0B14]" />}>
             <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
               <motion.div
-                initial={{ opacity: 0.72, y: 6 }}
+                initial={hasNavigatedRef.current ? { opacity: 0.72, y: 6 } : false}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               >
@@ -1320,7 +1334,7 @@ function AppContent() {
               <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
                 <motion.div
                   key={pathname}
-                  initial={{ opacity: 0.72, y: 4 }}
+                  initial={hasNavigatedRef.current ? { opacity: 0.72, y: 4 } : false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                 >
@@ -1372,10 +1386,12 @@ function AppContent() {
       )}
 
       {!isAdminRoute && isMaintenanceEnabled && isAdminPreviewActive && (
-        <AdminMaintenancePreviewBar
-          onShowMaintenanceScreen={() => updateAdminPreviewPref('maintenance')}
-          onNavigateAdmin={handleNavigateAdmin}
-        />
+        <Suspense fallback={null}>
+          <AdminMaintenancePreviewBar
+            onShowMaintenanceScreen={() => updateAdminPreviewPref('maintenance')}
+            onNavigateAdmin={handleNavigateAdmin}
+          />
+        </Suspense>
       )}
 
       {galaxyPortalPhase !== 'idle' && (

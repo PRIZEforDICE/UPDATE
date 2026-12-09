@@ -13,7 +13,11 @@ import {
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useMemberAuth } from '../../context/MemberAuthContext';
-import { fetchGalaxyMessages, subscribeGalaxyStream } from '../../services/galaxyApi';
+import {
+  fetchGalaxyMessages,
+  getCachedGalaxyMessages,
+  subscribeGalaxyStream,
+} from '../../services/galaxyApi';
 import type { GalaxyMessageStar } from '../../types/galaxy';
 import { galaxyAudio } from './galaxyAudio';
 import { GalaxyCanvas, type GalaxyLaunchRequest } from './GalaxyCanvas';
@@ -71,20 +75,26 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const { memberUser, memberToken } = useMemberAuth();
   const { lang, setLang, isEn } = useLanguage();
 
-  const [stars, setStars] = useState<GalaxyMessageStar[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [initialGalaxyCache] = useState(() => getCachedGalaxyMessages());
+  const [stars, setStars] = useState<GalaxyMessageStar[]>(
+    () => initialGalaxyCache?.stars ?? []
+  );
+  const [totalCount, setTotalCount] = useState(() => initialGalaxyCache?.totalCount ?? 0);
+  const [hasMore, setHasMore] = useState(() => initialGalaxyCache?.hasMore ?? false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const starsLengthRef = useRef(0);
   starsLengthRef.current = stars.length;
-  const knownStarIdsRef = useRef<Set<string>>(new Set());
+  const knownStarIdsRef = useRef<Set<string>>(
+    new Set((initialGalaxyCache?.stars ?? []).map((s) => s.id))
+  );
   const locallyCreatedIdsRef = useRef<Set<string>>(new Set());
-  const hasLoadedOnceRef = useRef(false);
+  const hasLoadedOnceRef = useRef(Boolean(initialGalaxyCache?.stars?.length));
   const lastSyncAtRef = useRef(0);
 
   const [hasStartedJourney, setHasStartedJourney] = useState(false);
   const [selectedStar, setSelectedStar] = useState<GalaxyMessageStar | null>(null);
+  const [followingStar, setFollowingStar] = useState<GalaxyMessageStar | null>(null);
   const [highlightedStarId, setHighlightedStarId] = useState<string | null>(null);
   const [isComposeOpen, setIsComposeOpen] = useState(false);
   const [isExitConfirmOpen, setIsExitConfirmOpen] = useState(false);
@@ -170,6 +180,12 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
         if (data.hasMore && oldestIncomingIso && prev.createdAt <= oldestIncomingIso) return prev;
         return null;
       });
+      setFollowingStar((prev) => {
+        if (!prev) return null;
+        if (data.stars.some((s) => s.id === prev.id)) return prev;
+        if (data.hasMore && oldestIncomingIso && prev.createdAt <= oldestIncomingIso) return prev;
+        return null;
+      });
       setHighlightedStarId((prev) => {
         if (!prev) return null;
         if (data.stars.some((s) => s.id === prev)) return prev;
@@ -193,37 +209,43 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   }, [loadStars]);
 
   useEffect(() => {
-    const triggerBackgroundSync = () => {
+    let isSseConnected = false;
+    const triggerBackgroundSync = (forceCheck = false) => {
       if (document.visibilityState === 'hidden') return;
+      if (!forceCheck && isSseConnected) return;
       const now = Date.now();
-      if (now - lastSyncAtRef.current < 4000) return;
+      if (now - lastSyncAtRef.current < 12_000) return;
       void loadStars(Math.max(150, starsLengthRef.current), { detectNew: true });
     };
 
-    const unsubscribe = subscribeGalaxyStream((evt) => {
-      if (evt.type === 'star_created' && evt.star) {
-        upsertStar(evt.star, { fromRemote: true });
-        return;
+    const unsubscribe = subscribeGalaxyStream(
+      (evt) => {
+        if (evt.type === 'star_created' && evt.star) {
+          upsertStar(evt.star, { fromRemote: true });
+          return;
+        }
+        void loadStars(Math.max(150, starsLengthRef.current), { detectNew: true });
+      },
+      (connected) => {
+        isSseConnected = connected;
       }
-      void loadStars(Math.max(150, starsLengthRef.current), { detectNew: true });
-    });
+    );
 
-    const intervalId = window.setInterval(triggerBackgroundSync, 22_000);
+    const intervalId = window.setInterval(() => triggerBackgroundSync(false), 30_000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        triggerBackgroundSync();
+        triggerBackgroundSync(!isSseConnected);
       }
     };
+    const onOnline = () => triggerBackgroundSync(true);
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', triggerBackgroundSync);
-    window.addEventListener('online', triggerBackgroundSync);
+    window.addEventListener('online', onOnline);
 
     return () => {
       unsubscribe();
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', triggerBackgroundSync);
-      window.removeEventListener('online', triggerBackgroundSync);
+      window.removeEventListener('online', onOnline);
     };
   }, [loadStars, upsertStar]);
 
@@ -279,15 +301,18 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
       if (e.key !== 'Escape') return;
       if (isExitConfirmOpen) setIsExitConfirmOpen(false);
       else if (isComposeOpen) setIsComposeOpen(false);
-      else if (selectedStar || highlightedStarId) {
+      else if (selectedStar) {
         clearOpenTimer();
         setSelectedStar(null);
+      } else if (followingStar || highlightedStarId) {
+        clearOpenTimer();
+        setFollowingStar(null);
         setHighlightedStarId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isComposeOpen, isExitConfirmOpen, selectedStar, highlightedStarId]);
+  }, [isComposeOpen, isExitConfirmOpen, selectedStar, followingStar, highlightedStarId, clearOpenTimer]);
 
   const handleStartJourney = () => {
     setHasStartedJourney(true);
@@ -304,6 +329,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     if (isExiting) return;
     setIsExitConfirmOpen(false);
     setSelectedStar(null);
+    setFollowingStar(null);
     setIsComposeOpen(false);
     setHighlightedStarId(null);
     setIsExiting(true);
@@ -330,7 +356,10 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   };
 
   const handleZoomStep = (delta: number) => {
-    const nextZoom = Math.max(0.18, Math.min(1.65, Number((liveZoom + delta).toFixed(2))));
+    const scaleFactor =
+      (delta < 0 && liveZoom <= 0.24) || (delta > 0 && liveZoom < 0.2) ? 0.35 : 1;
+    const step = delta * scaleFactor;
+    const nextZoom = Math.max(0.06, Math.min(1.65, Number((liveZoom + step).toFixed(2))));
     setZoomTarget(nextZoom);
   };
 
@@ -338,6 +367,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     (star: GalaxyMessageStar) => {
       clearOpenTimer();
       setHighlightedStarId(star.id);
+      setFollowingStar(star);
 
       if (reducedMotion) {
         setSelectedStar(star);
@@ -346,7 +376,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
 
       openDelayTimerRef.current = window.setTimeout(() => {
         setSelectedStar(star);
-      }, 340);
+      }, 120);
     },
     [clearOpenTimer, reducedMotion]
   );
@@ -354,8 +384,15 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const handleCloseStarModal = () => {
     clearOpenTimer();
     setSelectedStar(null);
-    setHighlightedStarId(null);
+    // Keep camera following the star even after closing the modal until user clicks Stop Following
   };
+
+  const handleStopFollowing = useCallback(() => {
+    clearOpenTimer();
+    setFollowingStar(null);
+    setHighlightedStarId(null);
+    setZoomTarget(0.56);
+  }, [clearOpenTimer]);
 
   const handleLoadMoreStars = async () => {
     if (loadingMore || !hasMore) return;
@@ -385,7 +422,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     }
   };
 
-  const activeStarId = selectedStar?.id ?? highlightedStarId;
+  const activeStarId = followingStar?.id ?? selectedStar?.id ?? highlightedStarId;
 
   return (
     <div
@@ -418,7 +455,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
         <button
           type="button"
           onClick={() => setIsExitConfirmOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/10 bg-[#0D0721]/35 hover:bg-[#190F3B]/65 backdrop-blur-md text-xs text-[#EDE9FE]/80 hover:text-white transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/12 bg-[#0D0721]/80 hover:bg-[#190F3B]/92 text-xs text-[#EDE9FE]/85 hover:text-white transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>{isEn ? 'Back Home' : 'กลับหน้าหลัก'}</span>
@@ -432,7 +469,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           onClick={() => setLang(lang === 'th' ? 'en' : 'th')}
           aria-label={isEn ? 'Switch to Thai language' : 'เปลี่ยนเป็นภาษาอังกฤษ'}
           title={isEn ? 'Switch language (TH / EN)' : 'เปลี่ยนภาษา (TH / EN)'}
-          className="h-8 px-2.5 rounded-full border border-white/10 bg-[#0D0721]/35 hover:bg-[#190F3B]/65 backdrop-blur-md inline-flex items-center gap-1 text-[11px] font-medium tracking-wide text-[#EDE9FE]/85 hover:text-white transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+          className="h-8 px-2.5 rounded-full border border-white/12 bg-[#0D0721]/80 hover:bg-[#190F3B]/92 inline-flex items-center gap-1 text-[11px] font-medium tracking-wide text-[#EDE9FE]/85 hover:text-white transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer"
         >
           <span className={!isEn ? 'text-white' : 'text-[#C4B5FD]/50'}>TH</span>
           <span className="text-white/25">/</span>
@@ -460,10 +497,10 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
                 ? 'Play SEASON — DICE'
                 : 'เปิดเพลง SEASON — DICE'
           }
-          className={`h-8 px-2.5 sm:px-3 rounded-full border backdrop-blur-md inline-flex items-center gap-1.5 text-[11px] transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer ${
+          className={`h-8 px-2.5 sm:px-3 rounded-full border inline-flex items-center gap-1.5 text-[11px] transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer ${
             soundEnabled
-              ? 'border-[#C4B5FD]/35 bg-[#6D4AFF]/28 text-[#F8F6FF]'
-              : 'border-white/10 bg-[#0D0721]/35 text-[#DDD6FE]/70 hover:text-white'
+              ? 'border-[#C4B5FD]/40 bg-[#4C31BA]/85 text-[#F8F6FF]'
+              : 'border-white/12 bg-[#0D0721]/80 text-[#DDD6FE]/75 hover:text-white'
           }`}
         >
           {soundEnabled ? <Music className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
@@ -493,10 +530,10 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
                 ? 'Reduce motion'
                 : 'ลดการเคลื่อนไหว'
           }
-          className={`w-8 h-8 rounded-full border backdrop-blur-md flex items-center justify-center transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer ${
+          className={`w-8 h-8 rounded-full border flex items-center justify-center transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer ${
             reducedMotion
-              ? 'border-[#C4B5FD]/40 bg-[#6D4AFF]/30 text-white'
-              : 'border-white/10 bg-[#0D0721]/35 text-[#DDD6FE]/70 hover:text-white'
+              ? 'border-[#C4B5FD]/45 bg-[#4C31BA]/85 text-white'
+              : 'border-white/12 bg-[#0D0721]/80 text-[#DDD6FE]/75 hover:text-white'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
@@ -587,7 +624,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
               <button
                 type="button"
                 onClick={() => void loadStars(150)}
-                className="pointer-events-auto px-3.5 py-1 rounded-full border border-rose-300/30 bg-[#1B0D2E]/75 backdrop-blur-md text-[11px] text-rose-100 hover:text-white cursor-pointer"
+                className="pointer-events-auto px-3.5 py-1 rounded-full border border-rose-300/35 bg-[#1B0D2E]/90 text-[11px] text-rose-100 hover:text-white cursor-pointer"
               >
                 {isEn ? 'Unable to load stars — Tap to retry' : 'โหลดดวงดาวยังไม่สำเร็จ กดเพื่อลองใหม่'}
               </button>
@@ -598,7 +635,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
                 type="button"
                 disabled={loadingMore}
                 onClick={() => void handleLoadMoreStars()}
-                className="pointer-events-auto px-3 py-1 rounded-full border border-white/10 bg-[#0D0721]/45 backdrop-blur-md text-[11px] text-[#DDD6FE]/80 hover:text-white disabled:opacity-60 cursor-pointer"
+                className="pointer-events-auto px-3 py-1 rounded-full border border-white/12 bg-[#0D0721]/82 text-[11px] text-[#DDD6FE]/85 hover:text-white disabled:opacity-60 cursor-pointer"
               >
                 {loadingMore
                   ? isEn
@@ -613,7 +650,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
             <button
               type="button"
               onClick={() => setIsComposeOpen(true)}
-              className="group pointer-events-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-[#C4B5FD]/24 bg-[#140B30]/48 hover:bg-[#6D4AFF]/70 backdrop-blur-lg text-xs sm:text-[13px] font-normal text-[#F8F6FF]/92 hover:text-white shadow-[0_0_24px_rgba(109,74,255,0.24)] transition-all hover:-translate-y-0.5 hover:scale-[1.02] active:scale-95 cursor-pointer text-center"
+              className="group pointer-events-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-[#C4B5FD]/28 bg-[#140B30]/88 hover:bg-[#5E3DF0]/90 text-xs sm:text-[13px] font-normal text-[#F8F6FF]/95 hover:text-white shadow-[0_0_24px_rgba(109,74,255,0.24)] transition-all hover:-translate-y-0.5 hover:scale-[1.02] active:scale-95 cursor-pointer text-center"
             >
               <Dices className="w-3.5 h-3.5 text-[#DDD6FE]/85 shrink-0 transition-transform duration-300 group-hover:rotate-12" />
               <span>
@@ -625,7 +662,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           </div>
 
           {/* Cross-device Zoom & Return-to-Center Controls */}
-          <div className="fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] right-[max(0.65rem,env(safe-area-inset-right))] sm:bottom-5 sm:right-5 z-30 flex flex-col sm:flex-row items-center gap-0.5 rounded-full border border-white/10 bg-[#0D0721]/35 backdrop-blur-md p-0.5 text-[#DDD6FE]/75">
+          <div className="fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] right-[max(0.65rem,env(safe-area-inset-right))] sm:bottom-5 sm:right-5 z-30 flex flex-col sm:flex-row items-center gap-0.5 rounded-full border border-white/12 bg-[#0D0721]/80 p-0.5 text-[#DDD6FE]/80">
             <button
               type="button"
               onClick={() => handleZoomStep(-0.14)}
@@ -640,6 +677,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
               onClick={() => {
                 clearOpenTimer();
                 setSelectedStar(null);
+                setFollowingStar(null);
                 setHighlightedStarId(null);
                 setZoomTarget(0.56);
                 setResetViewNonce((n) => n + 1);
@@ -663,9 +701,37 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
         </>
       )}
 
+      {/* Persistent Follow-Mode Bar (stays visible until user clicks Stop Following) */}
+      {followingStar && (
+        <div className="fixed top-[max(3.6rem,calc(env(safe-area-inset-top)+2.7rem))] sm:top-5 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-1.5rem)] flex items-center gap-1.5 rounded-full border border-[#C4B5FD]/35 bg-[#140B30]/92 pl-3 pr-1.5 py-1 text-xs text-[#F8F6FF] shadow-[0_8px_28px_rgba(6,3,20,0.65)]">
+          <button
+            type="button"
+            onClick={() => setSelectedStar(followingStar)}
+            className="inline-flex items-center gap-1.5 min-w-0 max-w-[170px] sm:max-w-[230px] text-left cursor-pointer hover:text-white"
+            title={isEn ? 'Re-open message on this star' : 'เปิดอ่านข้อความบนดาวดวงนี้'}
+          >
+            <Compass className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0 animate-[spin_8s_linear_infinite]" />
+            <span className="truncate text-[11px] sm:text-xs font-medium text-[#EDE9FE]">
+              {isEn ? `Following · ${followingStar.senderName}` : `กำลังตาม · ${followingStar.senderName}`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleStopFollowing}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#6D4AFF]/75 hover:bg-[#7E5FFF] text-[11px] font-medium text-white transition-colors active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <X className="w-3 h-3" />
+            <span>{isEn ? 'Stop Following' : 'หยุดตาม'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Translucent Fan Message Reader Modal */}
       {selectedStar && (
-        <GalaxyMessageModal star={selectedStar} onClose={handleCloseStarModal} />
+        <GalaxyMessageModal
+          star={selectedStar}
+          onClose={handleCloseStarModal}
+        />
       )}
 
       {/* Compose & Launch Dice Star Modal */}
@@ -682,6 +748,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
             setIsComposeOpen(false);
             locallyCreatedIdsRef.current.add(newStar.id);
             upsertStar(newStar);
+            setFollowingStar(null);
             setHighlightedStarId(null);
             setLaunchRequest({ star: newStar, nonce: Date.now() });
           }}
@@ -691,14 +758,14 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
       {/* Exit Confirmation Dialog with Gentle Exit Animation */}
       {isExitConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/45 backdrop-blur-sm transition-opacity duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050311]/55 transition-opacity duration-200"
           onClick={() => setIsExitConfirmOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="galaxy-compose-unfold relative w-full max-w-[380px] rounded-3xl border border-[#C4B5FD]/25 bg-[#120A2A]/86 backdrop-blur-md px-6 py-6 text-center text-[#F8F6FF] shadow-[0_20px_70px_rgba(6,3,20,0.7),0_0_48px_rgba(109,74,255,0.22)] space-y-4"
+            className="galaxy-compose-unfold relative w-full max-w-[380px] rounded-3xl border border-[#C4B5FD]/25 bg-[#120A2A]/95 px-6 py-6 text-center text-[#F8F6FF] shadow-[0_20px_70px_rgba(6,3,20,0.75),0_0_48px_rgba(109,74,255,0.22)] space-y-4"
           >
             <button
               type="button"

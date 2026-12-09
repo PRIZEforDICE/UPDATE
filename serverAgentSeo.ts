@@ -1247,8 +1247,12 @@ export function isCrawlerOrBotUserAgent(userAgentHeader?: string | string[]): bo
   return true;
 }
 
-function buildCompactBootstrapCms(cmsState?: Record<string, unknown>): Record<string, unknown> | null {
+function buildCompactBootstrapCms(
+  cmsState?: Record<string, unknown>,
+  pathname = '/'
+): Record<string, unknown> | null {
   if (!cmsState || typeof cmsState !== 'object') return null;
+  const includePrizeGuide = pathname === '/prize-guide';
   const keys = [
     '_updatedAt',
     '_meta',
@@ -1266,7 +1270,7 @@ function buildCompactBootstrapCms(cmsState?: Record<string, unknown>): Record<st
     'diceCategoryBlocks',
     'works',
     'workCategoryBlocks',
-    'prizeGuide',
+    ...(includePrizeGuide ? ['prizeGuide'] : []),
     'engagementMetrics',
   ];
   const out: Record<string, unknown> = {};
@@ -1329,7 +1333,10 @@ export function injectSeoAndSsrIntoHtml(
   const ogImageUrl = resolvePublicAbsoluteImageUrl(origin, meta.ogImage);
   const ogType = meta.ogType || 'website';
   const jsonLd = safeJsonLdStringify(buildStructuredDataGraph(origin, pathname, cmsState, isNotFound));
-  const ssrBody = renderCompactSsrBody(origin, pathname, cmsState, isNotFound);
+  const includeSsrBody = Boolean(options?.includeVisibleSsrBody);
+  const ssrBody = includeSsrBody
+    ? renderCompactSsrBody(origin, pathname, cmsState, isNotFound)
+    : '';
 
   const runtimeConfigScript =
     runtimeClientConfig?.supabaseUrl && runtimeClientConfig?.supabaseAnonKey
@@ -1343,7 +1350,7 @@ export function injectSeoAndSsrIntoHtml(
       : '';
 
   const isAdminPath = pathname === '/admin' || pathname.startsWith('/admin/');
-  const compactBootstrap = !isAdminPath ? buildCompactBootstrapCms(cmsState) : null;
+  const compactBootstrap = !isAdminPath ? buildCompactBootstrapCms(cmsState, pathname) : null;
   const bootstrapCmsScript = compactBootstrap
     ? `<script>window.__PFD_BOOTSTRAP_CMS__=${JSON.stringify(compactBootstrap)
         .replace(/</g, '\\u003c')
@@ -1351,6 +1358,9 @@ export function injectSeoAndSsrIntoHtml(
         .replace(/&/g, '\\u0026')};</script>`
     : '';
   const heroPreloadHref = pathname === '/' ? resolveHeroPreloadHref(cmsState) : null;
+  const heroPreloadTag = heroPreloadHref
+    ? `<link rel="preload" as="image" href="${escapeHtml(heroPreloadHref)}" fetchpriority="high" />`
+    : '';
 
   const headTags = [
     `<title>${escapeHtml(meta.title)}</title>`,
@@ -1362,9 +1372,6 @@ export function injectSeoAndSsrIntoHtml(
     `<link rel="shortcut icon" href="/favicon.ico" />`,
     `<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />`,
     `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
-    heroPreloadHref
-      ? `<link rel="preload" as="image" href="${escapeHtml(heroPreloadHref)}" fetchpriority="high" />`
-      : '',
     `<meta name="application-name" content="PRIZE FOR DICE" />`,
     `<meta property="og:site_name" content="PRIZE FOR DICE" />`,
     `<meta property="og:locale" content="th_TH" />`,
@@ -1397,10 +1404,13 @@ export function injectSeoAndSsrIntoHtml(
   html = html.replace(/<link\s+rel="(?:icon|shortcut icon|apple-touch-icon|canonical|sitemap)"[^>]*>/gi, '');
   html = html.replace(/<link\s+rel="alternate"\s+type="text\/(?:plain|markdown)"[^>]*>/gi, '');
   html = html.replace(/<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/gi, '');
+  if (heroPreloadTag) {
+    html = html.replace(/(<meta\s+name="viewport"[^>]*>)/i, `$1\n    ${heroPreloadTag}`);
+  }
   html = html.replace('</head>', `    ${headTags}\n  </head>`);
-  const rootReplacement = options?.includeVisibleSsrBody
+  const rootReplacement = includeSsrBody
     ? `<div id="root">${ssrBody}</div>`
-    : `<div id="root"></div>\n    <noscript>${ssrBody}</noscript>`;
+    : `<div id="root"></div>\n    <noscript>PRIZE FOR DICE — เว็บไซต์แฟนคลับวง DICE (SONRAY MUSIC)</noscript>`;
   html = html.replace(/<div\s+id=["']root["']\s*>\s*<\/div>/i, rootReplacement);
   return html;
 }

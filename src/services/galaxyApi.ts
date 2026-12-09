@@ -5,6 +5,86 @@ import type {
   GalaxyStreamEvent,
 } from '../types/galaxy';
 
+const GALAXY_CACHE_STORAGE_KEY = 'pfd_galaxy_cache_v1';
+const MAX_PERSISTED_CACHE_STARS = 150;
+
+interface PersistedGalaxyCache extends GalaxyMessagesResponse {
+  cachedAt: number;
+}
+
+let memoryGalaxyCache: PersistedGalaxyCache | null = null;
+let inFlightDefaultFetch: Promise<GalaxyMessagesResponse> | null = null;
+
+function writeGalaxyCache(data: GalaxyMessagesResponse): void {
+  const cached: PersistedGalaxyCache = {
+    stars: data.stars.slice(0, MAX_PERSISTED_CACHE_STARS),
+    totalCount: data.totalCount,
+    hasMore: data.hasMore,
+    storageMode: data.storageMode,
+    cachedAt: Date.now(),
+  };
+  memoryGalaxyCache = cached;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(GALAXY_CACHE_STORAGE_KEY, JSON.stringify(cached));
+    } catch {
+      // Ignore storage quota or private mode failures
+    }
+  }
+}
+
+function appendStarToGalaxyCache(star: GalaxyMessageStar): void {
+  const current = getCachedGalaxyMessages();
+  if (!current) return;
+  if (current.stars.some((s) => s.id === star.id)) return;
+  writeGalaxyCache({
+    stars: [star, ...current.stars].slice(0, MAX_PERSISTED_CACHE_STARS),
+    totalCount: current.totalCount + 1,
+    hasMore: current.hasMore || current.stars.length >= MAX_PERSISTED_CACHE_STARS,
+    storageMode: current.storageMode,
+  });
+}
+
+export function getCachedGalaxyMessages(): GalaxyMessagesResponse | null {
+  if (memoryGalaxyCache && Array.isArray(memoryGalaxyCache.stars)) {
+    return memoryGalaxyCache;
+  }
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(GALAXY_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedGalaxyCache>;
+    if (!parsed || !Array.isArray(parsed.stars)) return null;
+    const hydrated: PersistedGalaxyCache = {
+      stars: parsed.stars,
+      totalCount: Number(parsed.totalCount) || parsed.stars.length,
+      hasMore: Boolean(parsed.hasMore),
+      storageMode:
+        parsed.storageMode === 'supabase-postgres'
+          ? 'supabase-postgres'
+          : 'cloud-storage-fallback',
+      cachedAt: Number(parsed.cachedAt) || Date.now(),
+    };
+    memoryGalaxyCache = hydrated;
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
+export async function prefetchGalaxyMessages(limit = 150): Promise<GalaxyMessagesResponse | null> {
+  if (typeof window === 'undefined') return null;
+  const cached = memoryGalaxyCache;
+  if (cached && Date.now() - cached.cachedAt < 20_000) {
+    return cached;
+  }
+  try {
+    return await fetchGalaxyMessages({ limit, offset: 0 });
+  } catch {
+    return getCachedGalaxyMessages();
+  }
+}
+
 function buildHeaders(token?: string | null, hasJson = false): Record<string, string> {
   const h: Record<string, string> = {};
   if (hasJson) h['Content-Type'] = 'application/json';
@@ -24,32 +104,53 @@ export async function fetchGalaxyMessages(params?: {
   limit?: number;
   offset?: number;
 }): Promise<GalaxyMessagesResponse> {
+  const limit = params?.limit ?? 150;
+  const offset = params?.offset ?? 0;
+  const isDefaultTopQuery = offset === 0 && limit === 150;
+  if (isDefaultTopQuery && inFlightDefaultFetch) {
+    return inFlightDefaultFetch;
+  }
+
   const qs = new URLSearchParams();
   if (params?.limit) qs.set('limit', String(params.limit));
   if (params?.offset) qs.set('offset', String(params.offset));
   const q = qs.toString();
   const url = `/api/galaxy/messages${q ? `?${q}` : ''}`;
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 9000) : null;
-    try {
-      const res = await fetch(url, {
-        cache: 'no-store',
-        signal: controller?.signal,
-      });
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
-      return await parseJsonOrThrow<GalaxyMessagesResponse>(res);
-    } catch (err) {
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
-      lastError = err;
-      if (attempt < 2) {
-        await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
+  const runFetch = async (): Promise<GalaxyMessagesResponse> => {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? window.setTimeout(() => controller.abort(), 7000) : null;
+      try {
+        const res = await fetch(url, {
+          cache: 'no-cache',
+          signal: controller?.signal,
+        });
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+        const data = await parseJsonOrThrow<GalaxyMessagesResponse>(res);
+        if (offset === 0) {
+          writeGalaxyCache(data);
+        }
+        return data;
+      } catch (err) {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+        lastError = err;
+        if (attempt < 2) {
+          await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+        }
       }
     }
+    throw lastError instanceof Error ? lastError : new Error('FAILED_TO_LOAD_GALAXY_MESSAGES');
+  };
+
+  if (isDefaultTopQuery) {
+    inFlightDefaultFetch = runFetch().finally(() => {
+      inFlightDefaultFetch = null;
+    });
+    return inFlightDefaultFetch;
   }
-  throw lastError instanceof Error ? lastError : new Error('FAILED_TO_LOAD_GALAXY_MESSAGES');
+  return runFetch();
 }
 
 export async function submitGalaxyMessage(
@@ -62,7 +163,9 @@ export async function submitGalaxyMessage(
     headers: buildHeaders(memberToken, true),
     body: JSON.stringify(payload),
   });
-  return parseJsonOrThrow<{ star: GalaxyMessageStar }>(res);
+  const data = await parseJsonOrThrow<{ star: GalaxyMessageStar }>(res);
+  appendStarToGalaxyCache(data.star);
+  return data;
 }
 
 export async function reportGalaxyMessage(payload: {
@@ -77,8 +180,12 @@ export async function reportGalaxyMessage(payload: {
   return parseJsonOrThrow<{ ok: boolean }>(res);
 }
 
-export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void): () => void {
+export function subscribeGalaxyStream(
+  onEvent: (evt: GalaxyStreamEvent) => void,
+  onStatusChange?: (connected: boolean) => void
+): () => void {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    onStatusChange?.(false);
     return () => {};
   }
   let es: EventSource | null = null;
@@ -97,6 +204,7 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
       // ignore
     }
     es = null;
+    onStatusChange?.(false);
   };
 
   const connect = () => {
@@ -106,6 +214,7 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
       es = new EventSource('/api/galaxy/stream');
       es.addEventListener('open', () => {
         retryDelayMs = 2000;
+        onStatusChange?.(true);
       });
       es.addEventListener('galaxy-update', (msg) => {
         if (closed) return;
@@ -132,6 +241,7 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
       };
     } catch {
       es = null;
+      onStatusChange?.(false);
     }
   };
 

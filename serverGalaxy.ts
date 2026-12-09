@@ -1,6 +1,11 @@
 import crypto from 'crypto';
+import { promisify } from 'util';
+import zlib from 'zlib';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+
+const gzipAsync = promisify(zlib.gzip);
+const brotliAsync = promisify(zlib.brotliCompress);
 import type {
   GalaxyColorTone,
   GalaxyMessageStar,
@@ -331,6 +336,21 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     }
   };
 
+  const withTimeout = <T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(label)), ms);
+      Promise.resolve(promise).then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+
   let sbReadyCache = { checkedAt: 0, ready: false };
   const checkSupabaseReady = async (forceRefresh = false): Promise<SupabaseClient | null> => {
     const sb = getSupabaseAdminClient();
@@ -340,9 +360,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       return sbReadyCache.ready ? sb : null;
     }
     try {
-      const { error } = await sb
-        .from('galaxy_messages')
-        .select('id', { count: 'exact', head: true });
+      const { error } = await withTimeout(
+        sb.from('galaxy_messages').select('id', { count: 'exact', head: true }),
+        3500,
+        'GALAXY_READY_PROBE_TIMEOUT'
+      );
       const ok = !error;
       sbReadyCache = { checkedAt: now, ready: ok };
       return ok ? sb : null;
@@ -405,11 +427,15 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     const PAGE_SIZE = 1000;
     const allRows: Record<string, unknown>[] = [];
     for (let from = 0; from < 20_000; from += PAGE_SIZE) {
-      const { data, error } = await sb
-        .from('galaxy_messages')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE_SIZE - 1);
+      const { data, error } = await withTimeout(
+        sb
+          .from('galaxy_messages')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, from + PAGE_SIZE - 1),
+        4500,
+        'GALAXY_FETCH_PAGE_TIMEOUT'
+      );
       if (error) throw error;
       if (!data || data.length === 0) break;
       allRows.push(...(data as Record<string, unknown>[]));
@@ -418,7 +444,18 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     return mapSupabaseMessageRows(allRows);
   };
 
-  const GALAXY_MESSAGES_CACHE_TTL_MS = 20_000;
+  const GALAXY_FRESH_TTL_MS = 30_000;
+  const GALAXY_STALE_TTL_MS = 3_600_000;
+  interface SerializedGalaxyCache {
+    raw: Buffer;
+    brotli: Buffer | null;
+    gzip: Buffer | null;
+    etag: string;
+    builtAt: number;
+  }
+  const serializedPageCache = new Map<string, SerializedGalaxyCache>();
+  const inFlightSerializedPages = new Map<string, Promise<SerializedGalaxyCache>>();
+
   let messagesCache: {
     messages: StoredGalaxyMessage[];
     storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
@@ -433,6 +470,30 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
 
   const invalidateGalaxyCache = () => {
     messagesCache = null;
+    serializedPageCache.clear();
+  };
+
+  const buildSerializedGalaxyPage = async (
+    payload: GalaxyMessagesResponse
+  ): Promise<SerializedGalaxyCache> => {
+    const raw = Buffer.from(JSON.stringify(payload), 'utf8');
+    const etag = `"gal-${crypto.createHash('sha1').update(raw).digest('hex')}"`;
+    const [brotli, gzip] =
+      raw.length > 512
+        ? await Promise.all([
+            brotliAsync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            }).catch(() => null),
+            gzipAsync(raw, { level: 5 }).catch(() => null),
+          ])
+        : [null, null];
+    return {
+      raw,
+      brotli: brotli && brotli.length < raw.length ? brotli : null,
+      gzip: gzip && gzip.length < raw.length ? gzip : null,
+      etag,
+      builtAt: Date.now(),
+    };
   };
 
   const loadPublicMessages = async (
@@ -442,20 +503,40 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
   }> => {
     const now = Date.now();
-    if (!bypassCache && messagesCache && now - messagesCache.builtAt < GALAXY_MESSAGES_CACHE_TTL_MS) {
-      return {
-        messages: messagesCache.messages,
-        storageMode: messagesCache.storageMode,
-      };
+    if (!bypassCache && messagesCache) {
+      const age = now - messagesCache.builtAt;
+      if (age < GALAXY_FRESH_TTL_MS) {
+        return {
+          messages: messagesCache.messages,
+          storageMode: messagesCache.storageMode,
+        };
+      }
+      if (age < GALAXY_STALE_TTL_MS) {
+        if (!inFlightPublicMessages) {
+          inFlightPublicMessages = loader()
+            .then((res) => {
+              serializedPageCache.clear();
+              return res;
+            })
+            .catch(() => messagesCache!)
+            .finally(() => {
+              inFlightPublicMessages = null;
+            });
+        }
+        return {
+          messages: messagesCache.messages,
+          storageMode: messagesCache.storageMode,
+        };
+      }
     }
     if (!bypassCache && inFlightPublicMessages) {
       return inFlightPublicMessages;
     }
 
-    const loader = async (): Promise<{
+    async function loader(): Promise<{
       messages: StoredGalaxyMessage[];
       storageMode: 'supabase-postgres' | 'cloud-storage-fallback';
-    }> => {
+    }> {
       const sbClient = getSupabaseAdminClient();
       const skipPostgresProbe =
         sbReadyCache.checkedAt > 0 &&
@@ -575,7 +656,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     try {
       const [messages, repRes] = await Promise.all([
         fetchAllSupabaseMessages(sb),
-        sb.from('galaxy_reports').select('*').order('created_at', { ascending: false }),
+        withTimeout(
+          sb.from('galaxy_reports').select('*').order('created_at', { ascending: false }),
+          4500,
+          'GALAXY_REPORTS_TIMEOUT'
+        ),
       ]);
       if (repRes.error) {
         throw repRes.error;
@@ -681,12 +766,22 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     res.on('error', cleanup);
   });
 
-  // Public GET paginated message stars (RAM-cached + last-known-good resilient)
-  app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
-    try {
-      const limit = Math.min(500, Math.max(12, Number(req.query.limit) || 120));
-      const offset = Math.max(0, Number(req.query.offset) || 0);
-      const bypassCache = req.query.fresh === '1';
+  const getSerializedPublicPage = async (
+    limit: number,
+    offset: number,
+    bypassCache = false
+  ): Promise<SerializedGalaxyCache> => {
+    const cacheKey = `${limit}:${offset}`;
+    if (!bypassCache) {
+      const cachedPage = serializedPageCache.get(cacheKey);
+      if (cachedPage && Date.now() - cachedPage.builtAt < GALAXY_FRESH_TTL_MS) {
+        return cachedPage;
+      }
+      const inFlight = inFlightSerializedPages.get(cacheKey);
+      if (inFlight) return inFlight;
+    }
+
+    const buildPromise = (async () => {
       const { messages, storageMode } = await loadPublicMessages(bypassCache);
       const visible = messages
         .filter((m) => !m.isHidden)
@@ -699,8 +794,68 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         hasMore: offset + limit < visible.length,
         storageMode,
       };
-      res.setHeader('Cache-Control', 'no-store');
-      res.json(payload);
+      const entry = await buildSerializedGalaxyPage(payload);
+      if (!bypassCache) {
+        if (serializedPageCache.size >= 16) {
+          const oldest = serializedPageCache.keys().next().value;
+          if (oldest) serializedPageCache.delete(oldest);
+        }
+        serializedPageCache.set(cacheKey, entry);
+      }
+      return entry;
+    })().finally(() => {
+      inFlightSerializedPages.delete(cacheKey);
+    });
+
+    if (!bypassCache) {
+      inFlightSerializedPages.set(cacheKey, buildPromise);
+    }
+    return buildPromise;
+  };
+
+  // Pre-warm default public Galaxy page in RAM immediately on server boot so first open is instant
+  setImmediate(() => {
+    void getSerializedPublicPage(150, 0).catch(() => null);
+  });
+
+  // Public GET paginated message stars (SWR + pre-compressed Brotli/Gzip + ETag cached)
+  app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
+    try {
+      const limit = Math.min(500, Math.max(12, Number(req.query.limit) || 120));
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const bypassCache = req.query.fresh === '1';
+      const entry = await getSerializedPublicPage(limit, offset, bypassCache);
+
+      if (!res.headersSent && !res.writableEnded) {
+        res.setHeader('Cache-Control', bypassCache ? 'no-store' : 'no-cache');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('ETag', entry.etag);
+      }
+
+      const ifNoneMatch = typeof req.headers['if-none-match'] === 'string' ? req.headers['if-none-match'] : '';
+      if (
+        !bypassCache &&
+        ifNoneMatch &&
+        (ifNoneMatch.trim() === '*' ||
+          ifNoneMatch.split(',').some((t) => t.trim().replace(/^W\//, '') === entry.etag))
+      ) {
+        res.status(304).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      if (entry.brotli && /\bbr\b/i.test(acceptEncoding)) {
+        res.setHeader('Content-Encoding', 'br');
+        res.send(entry.brotli);
+        return;
+      }
+      if (entry.gzip && /\bgzip\b/i.test(acceptEncoding)) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.send(entry.gzip);
+        return;
+      }
+      res.send(entry.raw);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       res.status(msg === 'GALAXY_SUPABASE_TEMPORARILY_UNAVAILABLE' ? 503 : 500).json({
@@ -730,55 +885,85 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       }
 
       const member = await resolveOptionalMember(req).catch(() => null);
-      const { store, sb } = await loadStore(false, true);
-
-      // Prevent accidental duplicate clicks within 2 minutes
+      const sb = await checkSupabaseReady(false);
       const twoMinAgo = Date.now() - 2 * 60 * 1000;
-      const isDuplicate = store.messages.some(
-        (m) =>
-          m.senderName.trim().toLowerCase() === senderName.toLowerCase() &&
-          m.message.trim() === message &&
-          new Date(m.createdAt).getTime() >= twoMinAgo
-      );
-      if (isDuplicate) {
-        res.status(409).json({ error: 'DUPLICATE_MESSAGE' });
-        return;
-      }
 
-      const placement = generateOrbitalPlacement(store.messages.length + 1);
-      const nowIso = new Date().toISOString();
-      const newStar: StoredGalaxyMessage = {
-        id: makeId('gal'),
-        senderName,
-        message,
-        diceFace: placement.diceFace,
-        orbitRadius: placement.orbitRadius,
-        orbitAngle: placement.orbitAngle,
-        orbitSpeed: placement.orbitSpeed,
-        starSize: placement.starSize,
-        colorTone: placement.colorTone,
-        memberId: member?.id || null,
-        isSample: false,
-        isHidden: false,
-        createdAt: nowIso,
-      };
+      let newStar: StoredGalaxyMessage | null = null;
+      let duplicateHit = false;
 
       if (sb) {
-        const { error } = await sb.from('galaxy_messages').insert({
-          id: newStar.id,
-          sender_name: newStar.senderName,
-          message: newStar.message,
-          dice_face: newStar.diceFace,
-          orbit_radius: newStar.orbitRadius,
-          orbit_angle: newStar.orbitAngle,
-          orbit_speed: newStar.orbitSpeed,
-          star_size: newStar.starSize,
-          color_tone: newStar.colorTone,
-          member_id: newStar.memberId,
-          is_sample: false,
-          is_hidden: false,
-          created_at: nowIso,
-        });
+        const twoMinAgoIso = new Date(twoMinAgo).toISOString();
+        const dupRes = await withTimeout(
+          sb
+            .from('galaxy_messages')
+            .select('id, sender_name, created_at')
+            .eq('message', message)
+            .gte('created_at', twoMinAgoIso)
+            .limit(10),
+          3500,
+          'GALAXY_DUP_CHECK_TIMEOUT'
+        );
+        if (dupRes.error) {
+          res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
+          return;
+        }
+        duplicateHit = (dupRes.data || []).some(
+          (m: Record<string, unknown>) =>
+            String(m.sender_name || '').trim().toLowerCase() === senderName.toLowerCase()
+        );
+        if (duplicateHit) {
+          res.status(409).json({ error: 'DUPLICATE_MESSAGE' });
+          return;
+        }
+
+        let currentCount =
+          lastKnownGoodSupabaseMessages?.length ?? messagesCache?.messages.length ?? 0;
+        if (currentCount <= 0) {
+          const countRes = await withTimeout(
+            sb.from('galaxy_messages').select('id', { count: 'exact', head: true }),
+            3000,
+            'GALAXY_COUNT_TIMEOUT'
+          ).catch(() => ({ count: 6 }));
+          currentCount = typeof countRes.count === 'number' ? countRes.count : 6;
+        }
+
+        const placement = generateOrbitalPlacement(currentCount + 1);
+        const nowIso = new Date().toISOString();
+        newStar = {
+          id: makeId('gal'),
+          senderName,
+          message,
+          diceFace: placement.diceFace,
+          orbitRadius: placement.orbitRadius,
+          orbitAngle: placement.orbitAngle,
+          orbitSpeed: placement.orbitSpeed,
+          starSize: placement.starSize,
+          colorTone: placement.colorTone,
+          memberId: member?.id || null,
+          isSample: false,
+          isHidden: false,
+          createdAt: nowIso,
+        };
+
+        const { error } = await withTimeout(
+          sb.from('galaxy_messages').insert({
+            id: newStar.id,
+            sender_name: newStar.senderName,
+            message: newStar.message,
+            dice_face: newStar.diceFace,
+            orbit_radius: newStar.orbitRadius,
+            orbit_angle: newStar.orbitAngle,
+            orbit_speed: newStar.orbitSpeed,
+            star_size: newStar.starSize,
+            color_tone: newStar.colorTone,
+            member_id: newStar.memberId,
+            is_sample: false,
+            is_hidden: false,
+            created_at: nowIso,
+          }),
+          4000,
+          'GALAXY_INSERT_TIMEOUT'
+        );
         if (error) {
           res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
           return;
@@ -786,24 +971,65 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       } else {
         await enqueueJsonMutation(async () => {
           const current = await readFallbackStore(true);
+          duplicateHit = current.messages.some(
+            (m) =>
+              m.senderName.trim().toLowerCase() === senderName.toLowerCase() &&
+              m.message.trim() === message &&
+              new Date(m.createdAt).getTime() >= twoMinAgo
+          );
+          if (duplicateHit) return;
+
+          const placement = generateOrbitalPlacement(current.messages.length + 1);
+          const nowIso = new Date().toISOString();
+          const created: StoredGalaxyMessage = {
+            id: makeId('gal'),
+            senderName,
+            message,
+            diceFace: placement.diceFace,
+            orbitRadius: placement.orbitRadius,
+            orbitAngle: placement.orbitAngle,
+            orbitSpeed: placement.orbitSpeed,
+            starSize: placement.starSize,
+            colorTone: placement.colorTone,
+            memberId: member?.id || null,
+            isSample: false,
+            isHidden: false,
+            createdAt: nowIso,
+          };
           current.seededSamples = true;
-          current.messages.unshift(newStar);
+          current.messages.unshift(created);
           await writeJsonAtomic(galaxyFile, current);
+          newStar = created;
         });
+        if (duplicateHit) {
+          res.status(409).json({ error: 'DUPLICATE_MESSAGE' });
+          return;
+        }
+        if (!newStar) {
+          res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
+          return;
+        }
       }
 
-      invalidateGalaxyCache();
       if (lastKnownGoodSupabaseMessages) {
         lastKnownGoodSupabaseMessages = [
           newStar,
-          ...lastKnownGoodSupabaseMessages.filter((s) => s.id !== newStar.id),
+          ...lastKnownGoodSupabaseMessages.filter((s) => s.id !== newStar!.id),
         ];
       }
       if (!sb && lastKnownGoodFallbackMessages) {
         lastKnownGoodFallbackMessages = [
           newStar,
-          ...lastKnownGoodFallbackMessages.filter((s) => s.id !== newStar.id),
+          ...lastKnownGoodFallbackMessages.filter((s) => s.id !== newStar!.id),
         ];
+      }
+      serializedPageCache.clear();
+      if (messagesCache) {
+        messagesCache = {
+          messages: [newStar, ...messagesCache.messages.filter((s) => s.id !== newStar!.id)],
+          storageMode: sb ? 'supabase-postgres' : messagesCache.storageMode,
+          builtAt: Date.now(),
+        };
       }
       const publicStar = toPublicStar(newStar);
       broadcastEvent({ type: 'star_created', starId: newStar.id, star: publicStar });
@@ -827,21 +1053,8 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         res.status(400).json({ error: 'INVALID_REPORT' });
         return;
       }
-      const { store, sb } = await loadStore(false, true);
-      if (!store.messages.some((m) => m.id === messageId)) {
-        res.status(404).json({ error: 'STAR_NOT_FOUND' });
-        return;
-      }
-      const reporterHash = hashIp(ip);
-      const dup = store.reports.some(
-        (r) =>
-          r.messageId === messageId && r.reporterHash === reporterHash && r.status === 'open'
-      );
-      if (dup) {
-        res.status(409).json({ error: 'ALREADY_REPORTED' });
-        return;
-      }
 
+      const reporterHash = hashIp(ip);
       const newReport: StoredGalaxyReport = {
         id: makeId('grpt'),
         messageId,
@@ -851,22 +1064,71 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         createdAt: new Date().toISOString(),
       };
 
+      const sb = await checkSupabaseReady(false);
       if (sb) {
-        await sb.from('galaxy_reports').insert({
-          id: newReport.id,
-          message_id: newReport.messageId,
-          reason: newReport.reason,
-          reporter_hash: newReport.reporterHash,
-          status: 'open',
-          created_at: newReport.createdAt,
-        });
+        const [starRes, dupRes] = await withTimeout(
+          Promise.all([
+            sb.from('galaxy_messages').select('id').eq('id', messageId).maybeSingle(),
+            sb
+              .from('galaxy_reports')
+              .select('id')
+              .eq('message_id', messageId)
+              .eq('reporter_hash', reporterHash)
+              .eq('status', 'open')
+              .maybeSingle(),
+          ]),
+          3500,
+          'GALAXY_REPORT_CHECK_TIMEOUT'
+        );
+        if (starRes.error) throw starRes.error;
+        if (!starRes.data) {
+          res.status(404).json({ error: 'STAR_NOT_FOUND' });
+          return;
+        }
+        if (dupRes.error) throw dupRes.error;
+        if (dupRes.data) {
+          res.status(409).json({ error: 'ALREADY_REPORTED' });
+          return;
+        }
+        const { error: insertErr } = await withTimeout(
+          sb.from('galaxy_reports').insert({
+            id: newReport.id,
+            message_id: newReport.messageId,
+            reason: newReport.reason,
+            reporter_hash: newReport.reporterHash,
+            status: 'open',
+            created_at: newReport.createdAt,
+          }),
+          3500,
+          'GALAXY_REPORT_INSERT_TIMEOUT'
+        );
+        if (insertErr) throw insertErr;
       } else {
-        await enqueueJsonMutation(async () => {
+        const outcome = await enqueueJsonMutation<'ok' | 'not_found' | 'duplicate'>(async () => {
           const current = await readFallbackStore(true);
+          if (!current.messages.some((m) => m.id === messageId)) {
+            return 'not_found';
+          }
+          const dup = current.reports.some(
+            (r) =>
+              r.messageId === messageId && r.reporterHash === reporterHash && r.status === 'open'
+          );
+          if (dup) {
+            return 'duplicate';
+          }
           current.seededSamples = true;
           current.reports.unshift(newReport);
           await writeJsonAtomic(galaxyFile, current);
+          return 'ok';
         });
+        if (outcome === 'not_found') {
+          res.status(404).json({ error: 'STAR_NOT_FOUND' });
+          return;
+        }
+        if (outcome === 'duplicate') {
+          res.status(409).json({ error: 'ALREADY_REPORTED' });
+          return;
+        }
       }
 
       res.status(201).json({ ok: true });
