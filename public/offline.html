@@ -158,9 +158,9 @@
       <div class="logo-box">
         <img src="/pwa-192x192.png" alt="PRIZE FOR DICE" />
       </div>
-      <p class="kicker">OFFLINE MODE</p>
-      <h1>ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้</h1>
-      <p>
+      <p class="kicker" id="status-kicker">OFFLINE MODE</p>
+      <h1 id="status-heading">ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้</h1>
+      <p id="status-desc">
         ขณะนี้อุปกรณ์ของคุณออฟไลน์อยู่ กรุณาตรวจสอบสัญญาณ Wi-Fi หรืออินเทอร์เน็ตมือถือ
         เพื่อโหลดข้อมูลข่าวสาร ตารางงาน #DICESCHEDULE และแกลเลอรีล่าสุดของวง DICE
       </p>
@@ -172,9 +172,67 @@
       </div>
     </main>
     <script>
-      window.addEventListener('online', function () {
-        window.location.reload();
-      });
+      (function () {
+        var kickerEl = document.getElementById('status-kicker');
+        var headingEl = document.getElementById('status-heading');
+        var descEl = document.getElementById('status-desc');
+        var healthTimer = null;
+
+        function updateUiMode() {
+          var isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+          if (isOnline) {
+            document.title = 'กำลังเชื่อมต่อเซิร์ฟเวอร์ · PRIZE FOR DICE';
+            if (kickerEl) kickerEl.textContent = 'RECONNECTING';
+            if (headingEl) headingEl.textContent = 'เซิร์ฟเวอร์กำลังตอบสนองช้า';
+            if (descEl) {
+              descEl.textContent =
+                'อินเทอร์เน็ตของคุณเชื่อมต่ออยู่ แต่เซิร์ฟเวอร์อาจกำลังเริ่มต้นระบบชั่วคราว ระบบกำลังลองเชื่อมต่อให้อัตโนมัติ...';
+            }
+          } else {
+            document.title = 'ออฟไลน์ · PRIZE FOR DICE';
+            if (kickerEl) kickerEl.textContent = 'OFFLINE MODE';
+            if (headingEl) headingEl.textContent = 'ไม่สามารถเชื่อมต่ออินเทอร์เน็ตได้';
+            if (descEl) {
+              descEl.textContent =
+                'ขณะนี้อุปกรณ์ของคุณออฟไลน์อยู่ กรุณาตรวจสอบสัญญาณ Wi-Fi หรืออินเทอร์เน็ตมือถือ เพื่อโหลดข้อมูลข่าวสาร ตารางงาน #DICESCHEDULE และแกลเลอรีล่าสุดของวง DICE';
+            }
+          }
+        }
+
+        function probeHealthAndReload() {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+          var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 4000) : null;
+          fetch('/api/health', {
+            cache: 'no-store',
+            signal: ctrl ? ctrl.signal : undefined,
+          })
+            .then(function (res) {
+              if (res && res.ok) {
+                window.location.reload();
+              }
+            })
+            .catch(function () {})
+            .finally(function () {
+              if (timer) clearTimeout(timer);
+            });
+        }
+
+        updateUiMode();
+        probeHealthAndReload();
+        healthTimer = setInterval(probeHealthAndReload, 2500);
+
+        window.addEventListener('online', function () {
+          updateUiMode();
+          probeHealthAndReload();
+        });
+        window.addEventListener('offline', function () {
+          updateUiMode();
+        });
+        window.addEventListener('pagehide', function () {
+          if (healthTimer) clearInterval(healthTimer);
+        });
+      })();
     </script>
   </body>
 </html>

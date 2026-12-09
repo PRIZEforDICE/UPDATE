@@ -1425,7 +1425,7 @@ async function fetchCloudJsonFromStorage<T>(
             const localData = await readLocalJsonFallback<T>(filePath, fallback);
             if (hasMeaningfulJsonData(localData)) {
               const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
-              await withTimeout(
+              void withTimeout(
                 sb.storage
                   .from(SYSTEM_CLOUD_BUCKET)
                   .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
@@ -2129,21 +2129,28 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', true);
   app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/api/health') {
+      next();
+      return;
+    }
     const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]
       .trim()
       .toLowerCase()
       .replace(/:\d+$/, '');
-    const rawForwardedProto = String(req.headers['x-forwarded-proto'] || '')
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
+    const forwardedProtos = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const rawForwardedProto = forwardedProtos[0] || '';
     const rawForwardedSsl = String(req.headers['x-forwarded-ssl'] || '').trim().toLowerCase();
+    const rawForwardedPort = String(req.headers['x-forwarded-port'] || '').trim();
     const rawCfVisitor = String(req.headers['cf-visitor'] || '').toLowerCase();
     const isBehindHttpsProxy =
       req.secure ||
-      rawForwardedProto === 'https' ||
+      forwardedProtos.includes('https') ||
       rawForwardedSsl === 'on' ||
+      rawForwardedPort === '443' ||
       rawCfVisitor.includes('"scheme":"https"');
     if (
       rawHost === 'www.prizefordice.com' ||
@@ -2635,6 +2642,8 @@ async function startServer() {
       { file: 'OBO_0e1036c2.png', width: 160 },
       { file: 'OTTO_b37eaa80.png', width: 160 },
     ];
+    const sharpAvailable = await getSharpFactory();
+    if (!sharpAvailable) return;
     for (const item of coreTargets) {
       const cleanSrc = `/assets/aistudio/${item.file}`;
       const absPath = path.resolve(aistudioAssetsDir, item.file);
@@ -2654,7 +2663,7 @@ async function startServer() {
   };
   setTimeout(() => {
     void warmCoreMediaOptCache();
-  }, 4500);
+  }, 15_000).unref();
 
   app.get('/api/media/opt', async (req: Request, res: Response) => {
     const rawSrc = typeof req.query.src === 'string' ? req.query.src.trim() : '';
@@ -6387,7 +6396,7 @@ async function startServer() {
         isAutoBuildingDist = false;
       });
     };
-    if (process.env.AUTO_BUILD_DIST === 'true') {
+    if (process.env.AUTO_BUILD_DIST === 'true' || !existsSync(path.join(distPath, 'index.html'))) {
       ensureBackgroundDistBuild();
     }
 
@@ -6622,7 +6631,7 @@ async function startServer() {
           // Non-fatal background warm-up
         }
       })();
-    }, 300).unref();
+    }, 50).unref();
   });
 }
 

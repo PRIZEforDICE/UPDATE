@@ -608,7 +608,7 @@ export const cmsStore = {
           cache: options?.force ? 'no-store' : 'no-cache',
           signal:
             typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(10_000)
+              ? AbortSignal.timeout(20_000)
               : undefined,
         });
         if (!res.ok) return;

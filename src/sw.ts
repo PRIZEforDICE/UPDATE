@@ -27,8 +27,14 @@ self.addEventListener('install', () => {
 });
 
 self.addEventListener('activate', (event: any) => {
+  // Disable navigationPreload so reverse proxies/cold-start servers do not stall or abort preload early
   if (self.registration?.navigationPreload) {
-    event.waitUntil(self.registration.navigationPreload.enable().catch(() => {}));
+    const np = self.registration.navigationPreload as unknown as {
+      disable?: () => Promise<void>;
+    };
+    if (typeof np.disable === 'function') {
+      event.waitUntil(np.disable().catch(() => {}));
+    }
   }
 });
 
@@ -72,49 +78,44 @@ function isSensitiveOrDynamicPath(pathname: string): boolean {
   );
 }
 
-// Navigation requests: always prefer fresh network with a strict timeout so stalled connections
-// or reverse-proxy hiccups never lock browser tabs spinning indefinitely.
-const NAV_TIMEOUT_MS = 8_000;
-const PRELOAD_TIMED_OUT = Symbol('preload_timed_out');
+// Navigation requests: prefer fresh network with a generous timeout when online (for cold-start hosts),
+// fail fast only when browser is genuinely offline, and fall back gracefully to cached shell or offline.html.
+const NAV_ONLINE_TIMEOUT_MS = 28_000;
+const NAV_OFFLINE_TIMEOUT_MS = 3_500;
+const NAV_SHELL_CACHE = 'pfd-nav-shell-v1';
 
-async function fetchNavigationWithTimeout(
-  event: unknown,
-  request: Request
-): Promise<Response> {
-  const preloadPromise = (event as { preloadResponse?: Promise<Response | undefined> })
-    ?.preloadResponse;
-  if (preloadPromise) {
-    let preloadTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const preloadResult = await Promise.race([
-        preloadPromise,
-        new Promise<typeof PRELOAD_TIMED_OUT>((resolve) => {
-          preloadTimer = setTimeout(() => resolve(PRELOAD_TIMED_OUT), NAV_TIMEOUT_MS);
-        }),
-      ]);
-      if (preloadTimer !== undefined) clearTimeout(preloadTimer);
-      if (preloadResult === PRELOAD_TIMED_OUT) {
-        throw new Error('Navigation preload timed out');
-      }
-      if (preloadResult) {
-        return preloadResult;
-      }
-    } catch (err) {
-      if (preloadTimer !== undefined) clearTimeout(preloadTimer);
-      if (err instanceof Error && err.message === 'Navigation preload timed out') {
-        throw err;
-      }
-      // Preload unavailable/errored immediately; fall back to single bounded fetch below
-    }
-  }
+async function fetchNavigationWithTimeout(request: Request): Promise<Response> {
+  const isNavigatorOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+  const timeoutMs = isNavigatorOffline
+    ? NAV_OFFLINE_TIMEOUT_MS
+    : NAV_ONLINE_TIMEOUT_MS;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), NAV_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const netReq = new Request(request, { signal: controller.signal });
     return await fetch(netReq);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function cachePublicNavigationShell(request: Request, response: Response, pathname: string): Promise<void> {
+  if (!response.ok || response.type === 'opaqueredirect') return;
+  if (isSensitiveOrDynamicPath(pathname)) return;
+  const ct = (response.headers.get('content-type') || '').toLowerCase();
+  if (!ct.includes('text/html')) return;
+  try {
+    const cache = await caches.open(NAV_SHELL_CACHE);
+    const cloned = response.clone();
+    await cache.put(request, cloned);
+    const keys = await cache.keys();
+    if (keys.length > 12) {
+      await cache.delete(keys[0]);
+    }
+  } catch {
+    // Ignore cache storage quota errors
   }
 }
 
@@ -133,16 +134,39 @@ registerRoute(
     }
     return true;
   },
-  async ({ event, request }) => {
+  async ({ event, request, url }) => {
     try {
-      return await fetchNavigationWithTimeout(event, request);
+      const response = await fetchNavigationWithTimeout(request);
+      if (response.ok) {
+        (event as { waitUntil?: (p: Promise<unknown>) => void }).waitUntil?.(
+          cachePublicNavigationShell(request, response, url.pathname)
+        );
+      }
+      return response;
     } catch {
+      const isNavigatorOffline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      if (isNavigatorOffline && !isSensitiveOrDynamicPath(url.pathname)) {
+        try {
+          const shellCache = await caches.open(NAV_SHELL_CACHE);
+          const cachedPage =
+            (await shellCache.match(request, { ignoreSearch: true })) ||
+            (await shellCache.match('/', { ignoreSearch: true }));
+          if (cachedPage) {
+            return cachedPage;
+          }
+        } catch {
+          // Fall through to offline fallback
+        }
+      }
+
       const cachedOffline = await caches.match(OFFLINE_FALLBACK_URL, { ignoreSearch: true });
       if (cachedOffline) {
         return cachedOffline;
       }
       return new Response(
-        '<!doctype html><html lang="th"><meta charset="utf-8"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>การเชื่อมต่อใช้เวลานานเกินไป</h1><p>กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">โหลดหน้าใหม่</button></body></html>',
+        '<!doctype html><html lang="th"><meta charset="utf-8"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>การเชื่อมต่อใช้เวลานานเกินไป</h1><p>กรุณาตรวจสอบอินเทอร์เน็ตหรือรอสักครู่แล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">โหลดหน้าใหม่</button></body></html>',
         {
           status: 503,
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
