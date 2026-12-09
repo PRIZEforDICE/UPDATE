@@ -73,7 +73,20 @@ async function getSharpFactory(): Promise<SharpFactory | null> {
     sharpFactoryPromise = import('sharp')
       .then((mod) => {
         const fn = (mod && 'default' in mod ? (mod as { default: unknown }).default : mod) as unknown;
-        return typeof fn === 'function' ? (fn as SharpFactory) : null;
+        if (typeof fn === 'function') {
+          try {
+            const sharpMod = fn as unknown as {
+              concurrency?: (n?: number) => number;
+              cache?: (opts?: { memory?: number; files?: number; items?: number } | boolean) => unknown;
+            };
+            sharpMod.concurrency?.(1);
+            sharpMod.cache?.({ memory: 24, files: 10, items: 40 });
+          } catch {
+            // Ignore sharp tuning errors
+          }
+          return fn as SharpFactory;
+        }
+        return null;
       })
       .catch(() => null);
   }
@@ -2482,7 +2495,7 @@ async function startServer() {
   await fs.mkdir(mediaCacheDir, { recursive: true });
   const inFlightMediaOpt = new Map<string, Promise<string | null>>();
   const MEDIA_OPT_BUCKETS = [160, 480, 800, 1280, 1600] as const;
-  const MAX_MEDIA_OPT_WORKERS = 2;
+  const MAX_MEDIA_OPT_WORKERS = 1;
   let activeMediaOptWorkers = 0;
   const mediaOptWaitQueue: Array<() => void> = [];
   const acquireMediaOptSlot = (waitTimeoutMs = 5000): Promise<boolean> => {
@@ -2658,7 +2671,7 @@ async function startServer() {
           // Ignore non-critical warm-up failures
         }
       }
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 150));
     }
   };
   setTimeout(() => {
@@ -6620,13 +6633,13 @@ async function startServer() {
           setTimeout(() => {
             void (async () => {
               try {
+                await readGalleryCommentsMap().catch(() => ({}));
                 cmsLiteResponseCache = await buildCmsPayload({ bypassCache: false, lite: true });
-                cmsResponseCache = await buildCmsPayload({ bypassCache: false, lite: false });
               } catch {
                 // Non-fatal background warm-up
               }
             })();
-          }, 800).unref();
+          }, 1200).unref();
         } catch {
           // Non-fatal background warm-up
         }
