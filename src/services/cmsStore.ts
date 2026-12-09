@@ -1242,17 +1242,28 @@ export const cmsStore = {
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
     let startTimer: number | null = null;
+    let sseOpenTimer: number | null = null;
+    let loadListener: (() => void) | null = null;
     let lastKnownUpdatedAt = 0;
     let lastHeartbeatAt = 0;
     let consecutiveErrors = 0;
     let backendDisabled = false;
     let sseOpenAttempted = false;
+    let sseDisabled = false;
 
     const triggerHydrate = () => {
       void cmsStore.hydrateFromServer({ force: true });
     };
 
+    const clearSseOpenTimer = () => {
+      if (sseOpenTimer !== null) {
+        window.clearTimeout(sseOpenTimer);
+        sseOpenTimer = null;
+      }
+    };
+
     const closeSse = () => {
+      clearSseOpenTimer();
       realtimeSseConnected = false;
       try {
         es?.close();
@@ -1266,6 +1277,10 @@ export const cmsStore = {
     const stopRealtime = () => {
       backendDisabled = true;
       closeSse();
+      if (loadListener) {
+        window.removeEventListener('load', loadListener);
+        loadListener = null;
+      }
       if (startTimer !== null) {
         window.clearTimeout(startTimer);
         startTimer = null;
@@ -1279,24 +1294,39 @@ export const cmsStore = {
     };
 
     const openSseStream = () => {
-      if (sseOpenAttempted || es || backendDisabled || typeof EventSource === 'undefined') return;
+      if (sseDisabled || sseOpenAttempted || es || backendDisabled || typeof EventSource === 'undefined') return;
       if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       sseOpenAttempted = true;
       try {
         es = new EventSource('/api/cms/stream');
+        clearSseOpenTimer();
+        // If a reverse proxy buffers SSE or hangs open without emitting 'open' within 5s,
+        // close SSE cleanly and stay on lightweight version polling.
+        sseOpenTimer = window.setTimeout(() => {
+          sseOpenTimer = null;
+          if (!realtimeSseConnected && !backendDisabled) {
+            sseDisabled = true;
+            closeSse();
+          }
+        }, 5000);
         es.addEventListener('open', () => {
+          clearSseOpenTimer();
           consecutiveErrors = 0;
           realtimeSseConnected = true;
         });
         es.addEventListener('cms_updated', () => {
+          clearSseOpenTimer();
           consecutiveErrors = 0;
           realtimeSseConnected = true;
           triggerHydrate();
         });
         es.onerror = () => {
+          clearSseOpenTimer();
           realtimeSseConnected = false;
           consecutiveErrors += 1;
           if (consecutiveErrors >= 2) {
+            sseDisabled = true;
             closeSse();
           }
         };
@@ -1307,16 +1337,17 @@ export const cmsStore = {
 
     const checkVersionHeartbeat = async (forceCheck = false) => {
       if (document.visibilityState !== 'visible' || backendDisabled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!forceCheck && realtimeSseConnected) return;
       const now = Date.now();
-      if (!forceCheck && now - lastHeartbeatAt < 15_000) return;
+      if (!forceCheck && now - lastHeartbeatAt < 20_000) return;
       lastHeartbeatAt = now;
       try {
         const res = await fetch('/api/cms/version', {
           cache: 'no-cache',
           signal:
             typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(6000)
+              ? AbortSignal.timeout(5000)
               : undefined,
         });
         const contentType = res.headers.get('content-type') || '';
@@ -1356,12 +1387,13 @@ export const cmsStore = {
 
     const probeAndConnect = async () => {
       if (backendDisabled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       try {
         const res = await fetch('/api/cms/version', {
           cache: 'no-cache',
           signal:
             typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(6000)
+              ? AbortSignal.timeout(5000)
               : undefined,
         });
         const contentType = res.headers.get('content-type') || '';
@@ -1391,13 +1423,26 @@ export const cmsStore = {
         if (!realtimeSseConnected) {
           void checkVersionHeartbeat(false);
         }
-      }, 30_000);
+      }, 45_000);
     };
 
-    startTimer = window.setTimeout(() => {
-      startTimer = null;
-      void probeAndConnect();
-    }, 1800);
+    const scheduleAfterLoad = () => {
+      if (backendDisabled) return;
+      startTimer = window.setTimeout(() => {
+        startTimer = null;
+        void probeAndConnect();
+      }, 1200);
+    };
+
+    if (document.readyState === 'complete') {
+      scheduleAfterLoad();
+    } else {
+      loadListener = () => {
+        loadListener = null;
+        scheduleAfterLoad();
+      };
+      window.addEventListener('load', loadListener, { once: true });
+    }
 
     return () => {
       stopRealtime();

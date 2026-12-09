@@ -84,7 +84,11 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
   const checkXOAuthStatus = useCallback(() => {
     if (xStatusFetchedRef.current) return;
     xStatusFetchedRef.current = true;
-    fetch('/api/auth/x/status', { cache: 'no-store' })
+    const timeoutSignal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(4500)
+        : undefined;
+    fetch('/api/auth/x/status', { cache: 'no-store', signal: timeoutSignal })
       .then((res) => (res.ok ? res.json() : null))
       .then((status: { configured?: boolean } | null) => {
         if (typeof status?.configured === 'boolean') {
@@ -100,6 +104,7 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     let delayTimer: number | null = null;
+    let loadHandler: (() => void) | null = null;
     const p = window.location.pathname || '/';
     const isAuthOrInteractiveRoute =
       p === '/login' ||
@@ -113,9 +118,14 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
 
     const hydrateSession = () => {
       if (cancelled) return;
+      const timeoutSignal =
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(4500)
+          : undefined;
       fetch('/api/member-auth/me?optional=1', {
         credentials: 'include',
         cache: 'no-store',
+        signal: timeoutSignal,
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { user?: FanMemberUser; token?: string } | null) => {
@@ -138,8 +148,19 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
 
     if (isAuthOrInteractiveRoute) {
       hydrateSession();
-    } else {
+    } else if (document.readyState === 'complete') {
       delayTimer = window.setTimeout(hydrateSession, 120);
+    } else {
+      const startAfterLoad = () => {
+        if (delayTimer !== null) {
+          window.clearTimeout(delayTimer);
+          delayTimer = null;
+        }
+        hydrateSession();
+      };
+      loadHandler = startAfterLoad;
+      window.addEventListener('load', startAfterLoad, { once: true });
+      delayTimer = window.setTimeout(startAfterLoad, 900);
     }
 
     if (
@@ -154,6 +175,9 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      if (loadHandler) {
+        window.removeEventListener('load', loadHandler);
+      }
       if (delayTimer !== null) {
         window.clearTimeout(delayTimer);
       }

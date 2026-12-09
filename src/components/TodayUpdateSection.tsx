@@ -64,29 +64,45 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
   const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
   const currentSlideId = items[safeIndex]?.id;
 
-  // Defer adjacent slide preloading so initial hero LCP & interaction finish first
+  // Defer adjacent slide preloading until window.load finishes so initial hero LCP & tab completion take priority
   useEffect(() => {
     if (typeof Image === 'undefined' || items.length === 0) return;
-    const timer = window.setTimeout(() => {
-      const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 800 : 1280;
-      const indices = [
-        (safeIndex + 1) % items.length,
-        (safeIndex - 1 + items.length) % items.length,
-      ];
-      const seen = new Set<string>();
-      indices.forEach((idx) => {
-        const item = items[idx];
-        if (!item || isAnyVideoUrl(item.image)) return;
-        const url = resolveOptimizedImageUrl(item.image, targetW);
-        if (url && !seen.has(url)) {
-          seen.add(url);
-          const preloader = new Image();
-          preloader.decoding = 'async';
-          preloader.src = url;
-        }
-      });
-    }, 1400);
-    return () => window.clearTimeout(timer);
+    let timer: number | undefined;
+    let loadHandler: (() => void) | undefined;
+
+    const preloadAdjacent = () => {
+      timer = window.setTimeout(() => {
+        const targetW = typeof window !== 'undefined' && window.innerWidth < 768 ? 480 : 800;
+        const indices = [
+          (safeIndex + 1) % items.length,
+          (safeIndex - 1 + items.length) % items.length,
+        ];
+        const seen = new Set<string>();
+        indices.forEach((idx) => {
+          const item = items[idx];
+          if (!item || isAnyVideoUrl(item.image)) return;
+          const url = resolveOptimizedImageUrl(item.image, targetW);
+          if (url && !seen.has(url)) {
+            seen.add(url);
+            const preloader = new Image();
+            preloader.decoding = 'async';
+            preloader.src = url;
+          }
+        });
+      }, 2000);
+    };
+
+    if (document.readyState === 'complete') {
+      preloadAdjacent();
+    } else {
+      loadHandler = () => preloadAdjacent();
+      window.addEventListener('load', loadHandler, { once: true });
+    }
+
+    return () => {
+      if (loadHandler) window.removeEventListener('load', loadHandler);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [items, safeIndex]);
 
   useEffect(() => {
@@ -143,10 +159,10 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
   );
   const isVideo = isYouTube || isDirectVideo;
 
-  const posterSrc = rawImage && !isAnyVideoUrl(rawImage) ? resolveOptimizedImageUrl(rawImage, 1280) : '';
-  const mediaSrc = isVideo ? resolveAppAssetUrl(primaryVideo) : resolveOptimizedImageUrl(rawImage, 1280);
+  const posterSrc = rawImage && !isAnyVideoUrl(rawImage) ? resolveOptimizedImageUrl(rawImage, 800) : '';
+  const mediaSrc = isVideo ? resolveAppAssetUrl(primaryVideo) : resolveOptimizedImageUrl(rawImage, 800);
   const stageImageSrcSet =
-    !isYouTube && !isDirectVideo && rawImage ? resolveOptimizedImageSrcSet(rawImage, 1280) : undefined;
+    !isYouTube && !isDirectVideo && rawImage ? resolveOptimizedImageSrcSet(rawImage, 800) : undefined;
   const directStageImageSrc = isYouTube
     ? (rawImage && !isAnyVideoUrl(rawImage) ? resolveAppAssetUrl(rawImage) : getYouTubeThumbnailUrl(primaryVideo) || '')
     : resolveAppAssetUrl(rawImage);

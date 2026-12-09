@@ -175,7 +175,7 @@ function SmartVideo({
       autoPlay={autoPlayVideo && shouldAttachSrc}
       loop={autoPlayVideo}
       playsInline
-      preload={shouldAttachSrc ? (autoPlayVideo ? 'auto' : 'metadata') : 'none'}
+      preload={shouldAttachSrc ? 'metadata' : 'none'}
       onError={onError}
       style={style}
       className={className}

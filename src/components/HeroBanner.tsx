@@ -194,8 +194,8 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                         sizes={bannerSrcSet ? '(max-width: 768px) 96vw, 1280px' : undefined}
                         alt={banner.imageAlt}
                         referrerPolicy="no-referrer"
-                        loading={isCurrent ? 'eager' : 'lazy'}
-                        fetchPriority={isCurrent ? 'high' : 'low'}
+                        loading={idx === 0 ? 'eager' : 'lazy'}
+                        fetchPriority={idx === 0 ? 'high' : 'low'}
                         decoding="async"
                         draggable={false}
                         onError={(e) => {

@@ -397,7 +397,16 @@ function AppContent() {
 
   useEffect(() => {
     if (pathname !== '/') return;
+    let cancelled = false;
+    let idleId: number | undefined;
+    let timer: number | undefined;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
     const warmHomepageChunks = () => {
+      if (cancelled) return;
       void import('./components/DiceRollGimmick');
       void import('./components/ScheduleSection');
       void import('./components/NewsSection');
@@ -406,16 +415,33 @@ function AppContent() {
       void import('./components/Footer');
       void prefetchGalaxyMessages(150);
     };
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
+
+    const scheduleWarmup = () => {
+      if (cancelled) return;
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(warmHomepageChunks, { timeout: 3500 });
+      } else {
+        timer = window.setTimeout(warmHomepageChunks, 2500);
+      }
     };
-    if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(warmHomepageChunks, { timeout: 2400 });
-      return () => w.cancelIdleCallback?.(idleId);
+
+    if (document.readyState === 'complete') {
+      scheduleWarmup();
+      return () => {
+        cancelled = true;
+        if (idleId !== undefined) w.cancelIdleCallback?.(idleId);
+        if (timer !== undefined) window.clearTimeout(timer);
+      };
     }
-    const timer = window.setTimeout(warmHomepageChunks, 1800);
-    return () => window.clearTimeout(timer);
+
+    const onLoad = () => scheduleWarmup();
+    window.addEventListener('load', onLoad, { once: true });
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', onLoad);
+      if (idleId !== undefined) w.cancelIdleCallback?.(idleId);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [pathname]);
 
   useEffect(() => {

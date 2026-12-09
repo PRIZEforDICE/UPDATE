@@ -74,7 +74,8 @@ function isSensitiveOrDynamicPath(pathname: string): boolean {
 
 // Navigation requests: always prefer fresh network with a strict timeout so stalled connections
 // or reverse-proxy hiccups never lock browser tabs spinning indefinitely.
-const NAV_TIMEOUT_MS = 10_000;
+const NAV_TIMEOUT_MS = 8_000;
+const PRELOAD_TIMED_OUT = Symbol('preload_timed_out');
 
 async function fetchNavigationWithTimeout(
   event: unknown,
@@ -83,16 +84,27 @@ async function fetchNavigationWithTimeout(
   const preloadPromise = (event as { preloadResponse?: Promise<Response | undefined> })
     ?.preloadResponse;
   if (preloadPromise) {
+    let preloadTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const preloadResp = await Promise.race([
+      const preloadResult = await Promise.race([
         preloadPromise,
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3500)),
+        new Promise<typeof PRELOAD_TIMED_OUT>((resolve) => {
+          preloadTimer = setTimeout(() => resolve(PRELOAD_TIMED_OUT), NAV_TIMEOUT_MS);
+        }),
       ]);
-      if (preloadResp) {
-        return preloadResp;
+      if (preloadTimer !== undefined) clearTimeout(preloadTimer);
+      if (preloadResult === PRELOAD_TIMED_OUT) {
+        throw new Error('Navigation preload timed out');
       }
-    } catch {
-      // Ignore preload errors and continue with direct bounded fetch
+      if (preloadResult) {
+        return preloadResult;
+      }
+    } catch (err) {
+      if (preloadTimer !== undefined) clearTimeout(preloadTimer);
+      if (err instanceof Error && err.message === 'Navigation preload timed out') {
+        throw err;
+      }
+      // Preload unavailable/errored immediately; fall back to single bounded fetch below
     }
   }
 

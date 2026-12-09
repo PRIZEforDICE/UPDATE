@@ -1340,7 +1340,7 @@ async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createS
   try {
     const { data, error } = await withTimeout(
       sb.storage.getBucket(SYSTEM_CLOUD_BUCKET),
-      2500,
+      1800,
       'Supabase getBucket timeout'
     );
     if (error && /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(error.message || '')) {
@@ -1350,7 +1350,7 @@ async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createS
     if (!data) {
       await withTimeout(
         sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }),
-        2500,
+        1800,
         'Supabase createBucket timeout'
       );
     }
@@ -1386,7 +1386,7 @@ async function fetchCloudJsonFromStorage<T>(
         if (bucketOk) {
           const dl = await withTimeout(
             sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
-            2500,
+            1800,
             `Supabase download timeout (${cloudKey})`
           );
           if (!dl.error && dl.data) {
@@ -1429,7 +1429,7 @@ async function fetchCloudJsonFromStorage<T>(
                 sb.storage
                   .from(SYSTEM_CLOUD_BUCKET)
                   .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-                2500,
+                2000,
                 'Supabase seed timeout'
               ).catch(() => {});
             }
@@ -1839,6 +1839,22 @@ const ORPHAN_UPLOAD_FALLBACK_ASSETS: Array<{ match: RegExp; target: string }> = 
   { match: /dicered/i, target: 'DICERED_41e8cdc1.png' },
   { match: /diceis10-2024/i, target: 'DICEIS10-2024_3e6124c3.png' },
   { match: /prizefordiceposter/i, target: 'PRIZEFORDICE_00b9e014.png' },
+  { match: /roadmap/i, target: 'ROADMAP_c21460b4.jpg' },
+  { match: /prizegallerywt/i, target: 'PRIZEGALLERYWT-Photoroom_35bede9d.png' },
+  { match: /prizegallerybk/i, target: 'PRIZEGALLERYBK-Photoroom_61b5153e.png' },
+  { match: /\balex-[a-f0-9]+\./i, target: 'ALEX_47ed7159.png' },
+  { match: /\bapo-[a-f0-9]+\./i, target: 'APO_7ea5e976.png' },
+  { match: /\bcheese-[a-f0-9]+\./i, target: 'CHEESE_78fd5ea5.png' },
+  { match: /\bframe-[a-f0-9]+\./i, target: 'FRAME_77d21d59.png' },
+  { match: /\bjay-[a-f0-9]+\./i, target: 'JAY_e5dcc726.png' },
+  { match: /\bjisang-[a-f0-9]+\./i, target: 'JISANG_a066692e.png' },
+  { match: /\bmaddoc-[a-f0-9]+\./i, target: 'MADDOC_1dfb81b7.png' },
+  { match: /\bmin-[a-f0-9]+\./i, target: 'MIN_6a8944f1.png' },
+  { match: /\bobo-[a-f0-9]+\./i, target: 'OBO_0e1036c2.png' },
+  { match: /\botto-[a-f0-9]+\./i, target: 'OTTO_b37eaa80.png' },
+  { match: /\bdice-[a-f0-9]+\.mp4$/i, target: 'DICE_a9f512bd.mp4' },
+  { match: /\bdice-[a-f0-9]+\.png$/i, target: 'DICE_26f69836.png' },
+  { match: /yt_teachme/i, target: 'TEACHME300K_4729778a.mp4' },
 ];
 
 
@@ -2122,9 +2138,16 @@ async function startServer() {
       .split(',')[0]
       .trim()
       .toLowerCase();
+    const rawForwardedSsl = String(req.headers['x-forwarded-ssl'] || '').trim().toLowerCase();
+    const rawCfVisitor = String(req.headers['cf-visitor'] || '').toLowerCase();
+    const isBehindHttpsProxy =
+      req.secure ||
+      rawForwardedProto === 'https' ||
+      rawForwardedSsl === 'on' ||
+      rawCfVisitor.includes('"scheme":"https"');
     if (
       rawHost === 'www.prizefordice.com' ||
-      (rawHost === 'prizefordice.com' && rawForwardedProto === 'http' && !req.secure)
+      (rawHost === 'prizefordice.com' && rawForwardedProto === 'http' && !isBehindHttpsProxy)
     ) {
       const targetUrl = `https://prizefordice.com${req.originalUrl || '/'}`;
       res.redirect(301, targetUrl);
@@ -2239,14 +2262,18 @@ async function startServer() {
       };
     });
   };
-  await fs.mkdir(uploadsDir, { recursive: true });
-  await fs.mkdir(fanUploadsDir, { recursive: true });
-  await fs.mkdir(fanAvatarsDir, { recursive: true });
-  await fs.mkdir(dataDir, { recursive: true });
-  await fs.mkdir(dataUploadsDir, { recursive: true });
-  await fs.mkdir(dataFanUploadsDir, { recursive: true });
-  await fs.mkdir(dataFanAvatarsDir, { recursive: true });
-  void syncUploadSubdirBidirectional(uploadsDir, dataUploadsDir).catch(() => {});
+  await Promise.all([
+    fs.mkdir(uploadsDir, { recursive: true }),
+    fs.mkdir(fanUploadsDir, { recursive: true }),
+    fs.mkdir(fanAvatarsDir, { recursive: true }),
+    fs.mkdir(dataDir, { recursive: true }),
+    fs.mkdir(dataUploadsDir, { recursive: true }),
+    fs.mkdir(dataFanUploadsDir, { recursive: true }),
+    fs.mkdir(dataFanAvatarsDir, { recursive: true }),
+  ]);
+  setTimeout(() => {
+    void syncUploadSubdirBidirectional(uploadsDir, dataUploadsDir).catch(() => {});
+  }, 15_000).unref();
 
   const requireMemberSession = createRequireMemberSession(fanMembersFile);
 
@@ -2328,7 +2355,7 @@ async function startServer() {
         if (!sb) return null;
         const dl = await withTimeout(
           sb.storage.from('pfd-media').download(rel),
-          2500,
+          1800,
           `Supabase media timeout (${rel})`
         );
         if (!dl.error && dl.data) {
@@ -2358,7 +2385,7 @@ async function startServer() {
             const oldestKey = missingSupabaseMediaCache.keys().next().value;
             if (oldestKey) missingSupabaseMediaCache.delete(oldestKey);
           }
-          missingSupabaseMediaCache.set(rel, Date.now() + 60_000);
+          missingSupabaseMediaCache.set(rel, Date.now() + 600_000);
         }
         return null;
       } catch {
@@ -2401,20 +2428,21 @@ async function startServer() {
       },
     })
   );
-  // Fallback lookup if file was persisted in Supabase Storage or matches an existing aistudio asset
-  app.use('/uploads', async (req: Request, res: Response, next: NextFunction) => {
+  // Fallback lookup if file matches an existing bundled aistudio asset or was persisted in Supabase Storage
+  app.use('/uploads', async (req: Request, res: Response) => {
     const rel = req.path.replace(/^\/+/, '').replace(/\\/g, '/');
     if (!rel || rel.includes('..')) {
-      next();
+      if (!res.headersSent) res.status(404).type('text/plain; charset=utf-8').send('Not Found');
       return;
     }
+
     const savedFilePath = await downloadSupabaseMediaDedup(rel);
     if (savedFilePath && !res.headersSent && !res.writableEnded) {
       safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
       safeSetHeader(res, 'Accept-Ranges', 'bytes');
       res.sendFile(savedFilePath, (err) => {
         if (err && !res.headersSent && !res.writableEnded) {
-          next();
+          res.status(404).type('text/plain; charset=utf-8').send('Not Found');
         }
       });
       return;
@@ -2425,10 +2453,11 @@ async function startServer() {
     for (const rule of ORPHAN_UPLOAD_FALLBACK_ASSETS) {
       if (rule.match.test(rel)) {
         const assetPath = path.resolve(aistudioAssetsDir, rule.target);
-        if (assetPath.startsWith(aistudioAssetsDir + path.sep)) {
+        if (assetPath.startsWith(aistudioAssetsDir + path.sep) && existsSync(assetPath)) {
+          safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
           res.sendFile(assetPath, (err) => {
             if (err && !res.headersSent && !res.writableEnded) {
-              next();
+              res.status(404).type('text/plain; charset=utf-8').send('Not Found');
             }
           });
           return;
@@ -2436,7 +2465,7 @@ async function startServer() {
       }
     }
     if (!res.headersSent && !res.writableEnded) {
-      next();
+      res.status(404).type('text/plain; charset=utf-8').send('Not Found');
     }
   });
 
@@ -6372,41 +6401,33 @@ async function startServer() {
       const runtimeClientConfig = sbRuntime.hasClientConfig
         ? { supabaseUrl: sbRuntime.clientUrl, supabaseAnonKey: sbRuntime.anonKey }
         : null;
-      const warmOrigins = Array.from(
-        new Set([
-          `http://127.0.0.1:${PORT}`,
-          `http://localhost:${PORT}`,
-          'https://prizefordice.com',
-        ])
-      );
-      await Promise.all(
-        warmOrigins.map(async (origin) => {
-          const ssrKey = `${origin}|/|html|200`;
-          if (ssrHtmlCache.has(ssrKey)) return;
-          const body = injectSeoAndSsrIntoHtml(
-            templateHtml,
-            origin,
-            '/',
-            cmsState,
-            false,
-            runtimeClientConfig,
-            { includeVisibleSsrBody: false }
-          );
-          const raw = Buffer.from(body, 'utf8');
-          const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
-          const { brotli, gzip } = await compressBufferBoth(raw, 4);
-          ssrHtmlCache.set(ssrKey, {
-            raw,
-            brotli,
-            gzip,
-            etag,
-            builtAt: Date.now(),
-            statusCode: 200,
-            contentType: 'text/html; charset=utf-8',
-            linkHeader: buildLinkHeader(origin, '/'),
-          });
-        })
-      );
+      const warmOrigins = [`https://prizefordice.com`, `http://127.0.0.1:${PORT}`];
+      for (const origin of warmOrigins) {
+        const ssrKey = `${origin}|/|html|200`;
+        if (ssrHtmlCache.has(ssrKey)) continue;
+        const body = injectSeoAndSsrIntoHtml(
+          templateHtml,
+          origin,
+          '/',
+          cmsState,
+          false,
+          runtimeClientConfig,
+          { includeVisibleSsrBody: false }
+        );
+        const raw = Buffer.from(body, 'utf8');
+        const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
+        const { brotli, gzip } = await compressBufferBoth(raw, 4);
+        ssrHtmlCache.set(ssrKey, {
+          raw,
+          brotli,
+          gzip,
+          etag,
+          builtAt: Date.now(),
+          statusCode: 200,
+          contentType: 'text/html; charset=utf-8',
+          linkHeader: buildLinkHeader(origin, '/'),
+        });
+      }
     };
 
     app.get('*', async (req: Request, res: Response) => {
@@ -6572,8 +6593,8 @@ async function startServer() {
 
   httpServer.listen(PORT, HOST, () => {
     console.log(`PRIZE FOR DICE server running on http://${HOST}:${PORT}`);
-    // Immediately warm local CMS state, homepage SSR HTML cache & API payloads right after boot
-    setImmediate(() => {
+    // Gently warm local CMS state, homepage SSR HTML cache & API payloads after boot so cold requests stay responsive
+    setTimeout(() => {
       void (async () => {
         try {
           const state = await readCmsStateFile(cmsStateFile).catch(
@@ -6582,22 +6603,26 @@ async function startServer() {
           if (warmHomeSsrCache) {
             await warmHomeSsrCache().catch(() => {});
           }
-          const [builtLite, builtFull] = await Promise.all([
-            buildCmsPayload({ bypassCache: false, lite: true }),
-            buildCmsPayload({ bypassCache: false, lite: false }),
-          ]);
-          cmsLiteResponseCache = builtLite;
-          cmsResponseCache = builtFull;
           cmsVersionResponseCache = await buildSerializedPayload({
             ok: true,
             _updatedAt: state._updatedAt ?? 0,
             _meta: state._meta ?? {},
           });
+          setTimeout(() => {
+            void (async () => {
+              try {
+                cmsLiteResponseCache = await buildCmsPayload({ bypassCache: false, lite: true });
+                cmsResponseCache = await buildCmsPayload({ bypassCache: false, lite: false });
+              } catch {
+                // Non-fatal background warm-up
+              }
+            })();
+          }, 800).unref();
         } catch {
           // Non-fatal background warm-up
         }
       })();
-    });
+    }, 300).unref();
   });
 }
 
