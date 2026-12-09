@@ -10,7 +10,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import zlib from 'zlib';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import { lookupUiTranslation } from './src/data/uiTranslations.ts';
 import {
@@ -132,10 +132,30 @@ function hasThaiScriptServer(text: string): boolean {
   return /[\u0E00-\u0E7F]/.test(text);
 }
 
+function detectTextSourceLangServer(text: string): string {
+  if (hasThaiScriptServer(text)) return 'th';
+  if (/[\u3040-\u30FF]/.test(text)) return 'ja';
+  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) return 'ko';
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  return 'en';
+}
+
+function decodeBasicHtmlEntitiesServer(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'");
+}
+
 function isUntranslatedIdentity(orig: string, translated: string, targetLang: string): boolean {
   const a = orig.trim();
   const b = translated.trim();
   if (!b) return true;
+  if (/MYMEMORY WARNING|QUERY LENGTH LIMIT|PLEASE SELECT TWO DISTINCT|NO QUERY SPECIFIED/i.test(b)) {
+    return true;
+  }
   if (a === b && targetLang !== 'th') {
     if (hasThaiScriptServer(a)) return true;
   }
@@ -2907,12 +2927,72 @@ async function startServer() {
     }
   });
 
-  // Automatic Multi-Language Translation Endpoint (Instant Phrasebook + Gemini + GTX fallback, non-poisoned cache)
+  // Serialized lock + RAM cache preventing concurrent multi-language writes from overwriting each other
+  let translationCacheMem: Record<string, Record<string, string>> | null = null;
+  let translationCacheWriteQueue: Promise<unknown> = Promise.resolve();
+  const getTranslationCacheSnapshot = async (): Promise<Record<string, Record<string, string>>> => {
+    if (translationCacheMem) return translationCacheMem;
+    const raw = await readCloudBackedJson<Record<string, Record<string, string>>>(
+      translationCacheFile,
+      {}
+    );
+    const sanitized: Record<string, Record<string, string>> = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [langKey, entries] of Object.entries(raw)) {
+        if (!SUPPORTED_TRANSLATE_LANGS.has(langKey) || !entries || typeof entries !== 'object') continue;
+        const cleanLang: Record<string, string> = {};
+        for (const [k, v] of Object.entries(entries)) {
+          if (typeof v === 'string') {
+            const decoded = decodeBasicHtmlEntitiesServer(v).trim();
+            if (decoded && !isUntranslatedIdentity(k, decoded, langKey)) {
+              cleanLang[k] = decoded;
+            }
+          }
+        }
+        sanitized[langKey] = cleanLang;
+      }
+    }
+    translationCacheMem = sanitized;
+    return sanitized;
+  };
+
+  const persistTranslationCacheDelta = (
+    targetLang: string,
+    delta: Record<string, string>
+  ): void => {
+    const entriesDelta = Object.entries(delta);
+    if (entriesDelta.length === 0) return;
+    translationCacheWriteQueue = translationCacheWriteQueue
+      .then(async () => {
+        const snapshot = await getTranslationCacheSnapshot();
+        const mergedLang: Record<string, string> = {
+          ...(snapshot[targetLang] ?? {}),
+        };
+        for (const [k, v] of entriesDelta) {
+          if (typeof v === 'string') {
+            const decoded = decodeBasicHtmlEntitiesServer(v).trim();
+            if (decoded && !isUntranslatedIdentity(k, decoded, targetLang)) {
+              mergedLang[k] = decoded;
+            }
+          }
+        }
+        const entries = Object.entries(mergedLang);
+        const trimmedLang =
+          entries.length > 2500
+            ? Object.fromEntries(entries.slice(entries.length - 2500))
+            : mergedLang;
+        snapshot[targetLang] = trimmedLang;
+        await writeJsonAtomic(translationCacheFile, snapshot).catch(() => {});
+      })
+      .catch(() => {});
+  };
+
+  // Automatic Multi-Language Translation Endpoint (Instant Phrasebook + Gemini + MyMemory + GTX fallback)
   app.post('/api/translate', async (req: Request, res: Response) => {
     try {
       const clientIp = req.ip || 'unknown';
-      if (!checkFanUploadRateLimit(`translate:${clientIp}`, 120, 5 * 60 * 1000)) {
-        res.status(429).json({ error: 'RATE_LIMITED', translations: {} });
+      if (!checkFanUploadRateLimit(`translate:${clientIp}`, 180, 5 * 60 * 1000)) {
+        res.status(429).json({ error: 'RATE_LIMITED', translations: {}, untranslated: [] });
         return;
       }
 
@@ -2936,21 +3016,8 @@ async function startServer() {
         return;
       }
 
-      const diskCache = await readCloudBackedJson<Record<string, Record<string, string>>>(
-        translationCacheFile,
-        {}
-      );
-      const rawLangCache =
-        diskCache[targetLang] && typeof diskCache[targetLang] === 'object'
-          ? diskCache[targetLang]
-          : {};
-      // Strip any previously poisoned identity entries
-      const langCache: Record<string, string> = {};
-      for (const [k, v] of Object.entries(rawLangCache)) {
-        if (typeof v === 'string' && !isUntranslatedIdentity(k, v, targetLang)) {
-          langCache[k] = v.trim();
-        }
-      }
+      const diskCache = await getTranslationCacheSnapshot();
+      const langCache = diskCache[targetLang] ?? {};
 
       const translations: Record<string, string> = {};
       const missing: string[] = [];
@@ -2963,12 +3030,17 @@ async function startServer() {
         const cached = langCache[text];
         if (typeof cached === 'string' && !isUntranslatedIdentity(text, cached, targetLang)) {
           translations[text] = cached;
-        } else {
-          missing.push(text);
+          continue;
         }
+        const detectedSrc = detectTextSourceLangServer(text);
+        if (detectedSrc === targetLang && !hasThaiScriptServer(text)) {
+          translations[text] = text;
+          continue;
+        }
+        missing.push(text);
       }
 
-      let cacheDirty = false;
+      const newEntries: Record<string, string> = {};
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       const availableGeminiModels = getAvailableGeminiModels();
       if (missing.length > 0 && apiKey && availableGeminiModels.length > 0) {
@@ -2976,61 +3048,79 @@ async function startServer() {
           apiKey,
           httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
         });
-        const payloadPrompt =
-          `Translate the following UI/editorial strings accurately and naturally into ${langName}, keeping the exact original tone, meaning, and formatting as closely as possible.\n` +
-          `STRICT GLOSSARY RULES (NEVER translate or alter these terms/symbols):\n` +
-          `- Keep brand/group/member names verbatim: PRIZE FOR DICE, PRIZE, DICE, DICERED, DICEBLUE, SONRAY MUSIC, TADA Entertainment, TADA Labels, DICE.SONRAY, DICETUBE, DOCUMENTARY OF DICE, MIN, ALEX, JAY, APO, JISANG, OBO, CHEESE, MADDOC, OTTO, FRAME.\n` +
-          `- Keep all @handles, #hashtags, URLs, emails, and numbers intact.\n` +
-          `Input JSON array:\n${JSON.stringify(missing.map((text, index) => ({ index, text })))}`;
+        const GEMINI_BATCH = 25;
+        for (let offset = 0; offset < missing.length; offset += GEMINI_BATCH) {
+          const chunk = missing.slice(offset, offset + GEMINI_BATCH);
+          const payloadPrompt =
+            `Translate the following UI/editorial strings accurately and naturally into ${langName}, keeping the exact original tone, meaning, and formatting as closely as possible.\n` +
+            `STRICT GLOSSARY RULES (NEVER translate or alter these terms/symbols):\n` +
+            `- Keep brand/group/member names verbatim: PRIZE FOR DICE, PRIZE, DICE, DICERED, DICEBLUE, SONRAY MUSIC, TADA Entertainment, TADA Labels, DICE.SONRAY, DICETUBE, DOCUMENTARY OF DICE, MIN, ALEX, JAY, APO, JISANG, OBO, CHEESE, MADDOC, OTTO, FRAME.\n` +
+            `- Keep all @handles, #hashtags, URLs, emails, and numbers intact.\n` +
+            `Input JSON array:\n${JSON.stringify(chunk.map((text, index) => ({ index, text })))}`;
 
-        for (const modelName of availableGeminiModels) {
-          try {
-            const response = await ai.models.generateContent({
-              model: modelName,
-              contents: [{ role: 'user', parts: [{ text: payloadPrompt }] }],
-              config: {
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      index: { type: Type.INTEGER },
-                      translated: { type: Type.STRING },
+          for (const modelName of availableGeminiModels) {
+            try {
+              const response = await withTimeout(
+                ai.models.generateContent({
+                  model: modelName,
+                  contents: [{ role: 'user', parts: [{ text: payloadPrompt }] }],
+                  config: {
+                    thinkingConfig: {
+                      thinkingLevel:
+                        modelName === 'gemini-3.1-flash-lite'
+                          ? ThinkingLevel.MINIMAL
+                          : ThinkingLevel.LOW,
                     },
-                    required: ['index', 'translated'],
+                    responseMimeType: 'application/json',
+                    responseSchema: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          index: { type: Type.INTEGER },
+                          translated: { type: Type.STRING },
+                        },
+                        required: ['index', 'translated'],
+                      },
+                    },
                   },
-                },
-              },
-            });
+                }),
+                10_000,
+                'Gemini translate timeout'
+              );
 
-            const parsed = JSON.parse(response.text || '[]') as Array<{
-              index?: number;
-              translated?: string;
-            }>;
-            if (Array.isArray(parsed)) {
-              for (const entry of parsed) {
-                if (
-                  typeof entry?.index === 'number' &&
-                  entry.index >= 0 &&
-                  entry.index < missing.length &&
-                  typeof entry.translated === 'string'
-                ) {
-                  const orig = missing[entry.index];
-                  const tr = entry.translated.trim();
-                  if (tr && !isUntranslatedIdentity(orig, tr, targetLang)) {
-                    translations[orig] = tr;
-                    langCache[orig] = tr;
-                    cacheDirty = true;
+              const rawJson = (response.text || '[]')
+                .trim()
+                .replace(/^```(?:json)?\s*/i, '')
+                .replace(/\s*```$/i, '');
+              const parsed = JSON.parse(rawJson) as Array<{
+                index?: number;
+                translated?: string;
+              }>;
+              if (Array.isArray(parsed)) {
+                for (const entry of parsed) {
+                  if (
+                    typeof entry?.index === 'number' &&
+                    entry.index >= 0 &&
+                    entry.index < chunk.length &&
+                    typeof entry.translated === 'string'
+                  ) {
+                    const orig = chunk[entry.index];
+                    const tr = decodeBasicHtmlEntitiesServer(entry.translated).trim();
+                    if (tr && !isUntranslatedIdentity(orig, tr, targetLang)) {
+                      translations[orig] = tr;
+                      newEntries[orig] = tr;
+                    }
                   }
                 }
               }
-            }
-            break;
-          } catch (err) {
-            noteGeminiModelCooldown(modelName, err);
-            if (!isGeminiQuotaError(err)) {
               break;
+            } catch (err) {
+              noteGeminiModelCooldown(modelName, err);
+              if (!isGeminiQuotaError(err)) {
+                // Try next model on model/timeout error as well
+                continue;
+              }
             }
           }
         }
@@ -3050,12 +3140,13 @@ async function startServer() {
             mmCursor += 1;
             const text = mmSlice[idx];
             if (!text || text.length > 500) continue;
-            const srcLang = hasThaiScriptServer(text) ? 'th' : 'en';
-            if (srcLang === targetLang) continue;
+            const srcLang = detectTextSourceLangServer(text);
+            const mmSource = srcLang === 'zh' ? 'zh-CN' : srcLang;
+            if (mmSource === mmTarget) continue;
             try {
               const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
                 text
-              )}&langpair=${encodeURIComponent(`${srcLang}|${mmTarget}`)}`;
+              )}&langpair=${encodeURIComponent(`${mmSource}|${mmTarget}`)}`;
               const resp = await fetch(mmUrl, {
                 signal: AbortSignal.timeout(4500),
                 headers: { Accept: 'application/json' },
@@ -3072,12 +3163,15 @@ async function startServer() {
               };
               const candidate =
                 typeof json?.responseData?.translatedText === 'string'
-                  ? json.responseData.translatedText.trim()
+                  ? decodeBasicHtmlEntitiesServer(json.responseData.translatedText).trim()
                   : '';
-              if (/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(candidate)) {
-                mmRateLimited = true;
-                serverMyMemoryCooldownUntilMs = Date.now() + 5 * 60_000;
-                break;
+              if (/MYMEMORY WARNING|QUERY LENGTH LIMIT|PLEASE SELECT TWO DISTINCT/i.test(candidate)) {
+                if (/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(candidate)) {
+                  mmRateLimited = true;
+                  serverMyMemoryCooldownUntilMs = Date.now() + 5 * 60_000;
+                  break;
+                }
+                continue;
               }
               if (
                 json?.responseStatus === 200 &&
@@ -3085,8 +3179,7 @@ async function startServer() {
                 !isUntranslatedIdentity(text, candidate, targetLang)
               ) {
                 translations[text] = candidate;
-                langCache[text] = candidate;
-                cacheDirty = true;
+                newEntries[text] = candidate;
               }
             } catch {
               // Fall through gracefully
@@ -3115,14 +3208,14 @@ async function startServer() {
             if (!resp.ok) continue;
             const json = (await resp.json()) as unknown;
             if (Array.isArray(json) && Array.isArray(json[0])) {
-              const tr = (json[0] as unknown[])
-                .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
-                .join('')
-                .trim();
+              const tr = decodeBasicHtmlEntitiesServer(
+                (json[0] as unknown[])
+                  .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+                  .join('')
+              ).trim();
               if (tr && !isUntranslatedIdentity(text, tr, targetLang)) {
                 translations[text] = tr;
-                langCache[text] = tr;
-                cacheDirty = true;
+                newEntries[text] = tr;
               }
             }
           } catch {
@@ -3131,17 +3224,7 @@ async function startServer() {
         }
       }
 
-      if (cacheDirty) {
-        const entries = Object.entries(langCache);
-        const trimmedCache =
-          entries.length > 2500
-            ? Object.fromEntries(entries.slice(entries.length - 2500))
-            : langCache;
-        void writeJsonAtomic(translationCacheFile, {
-          ...diskCache,
-          [targetLang]: trimmedCache,
-        }).catch(() => {});
-      }
+      persistTranslationCacheDelta(targetLang, newEntries);
 
       const untranslated = missing.filter((t) => !translations[t]);
       res.json({ ok: true, targetLang, translations, untranslated });

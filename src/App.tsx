@@ -1415,7 +1415,15 @@ function AppContent() {
 
 function AutoTranslateGate() {
   const { lang } = useLanguage();
-  if (lang === 'th') return null;
+  const [hasActivated, setHasActivated] = useState(() => lang !== 'th');
+
+  useEffect(() => {
+    if (lang !== 'th' && !hasActivated) {
+      setHasActivated(true);
+    }
+  }, [lang, hasActivated]);
+
+  if (!hasActivated && lang === 'th') return null;
   return (
     <Suspense fallback={null}>
       <AutoTranslateEngine />

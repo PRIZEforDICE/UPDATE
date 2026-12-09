@@ -51,23 +51,41 @@ export async function requestAutoTranslateBatch(
   if (unique.length === 0) return {};
 
   const out: Record<string, string> = {};
-  const CHUNK = 40;
+  const CHUNK = 25;
   for (let i = 0; i < unique.length; i += CHUNK) {
     const batch = unique.slice(i, i + CHUNK);
-    const res = await fetch('/api/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        targetLang,
-        texts: batch,
-      }),
-    });
-    if (!res.ok) continue;
-    const data = (await res.json()) as { translations?: Record<string, string> };
-    if (data?.translations && typeof data.translations === 'object') {
-      for (const [src, translated] of Object.entries(data.translations)) {
-        if (typeof translated === 'string' && translated.trim()) {
-          out[src] = translated.trim();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timerId = controller ? window.setTimeout(() => controller.abort(), 14_000) : null;
+      try {
+        const res = await fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller?.signal,
+          body: JSON.stringify({
+            targetLang,
+            texts: batch,
+          }),
+        });
+        if (timerId !== null) window.clearTimeout(timerId);
+        if (res.status === 429 || res.status === 503) {
+          await new Promise((r) => window.setTimeout(r, 700 * (attempt + 1)));
+          continue;
+        }
+        if (!res.ok) break;
+        const data = (await res.json()) as { translations?: Record<string, string> };
+        if (data?.translations && typeof data.translations === 'object') {
+          for (const [src, translated] of Object.entries(data.translations)) {
+            if (typeof translated === 'string' && translated.trim()) {
+              out[src] = translated.trim();
+            }
+          }
+        }
+        break;
+      } catch {
+        if (timerId !== null) window.clearTimeout(timerId);
+        if (attempt < 2) {
+          await new Promise((r) => window.setTimeout(r, 600 * (attempt + 1)));
         }
       }
     }

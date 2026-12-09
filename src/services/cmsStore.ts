@@ -210,6 +210,7 @@ let adminAuthToken: string | null = null;
 const pendingSyncKeys = new Set<LogicalCmsKey>();
 let syncTimer: number | null = null;
 let cachedCmsTranslations: CmsTranslationsMap | null = null;
+let translationsSyncedThisSession = false;
 
 function invalidateTranslationsCache() {
   cachedCmsTranslations = null;
@@ -483,7 +484,7 @@ export const cmsStore = {
     const localMeta = readLocalMeta();
     const hasLocal =
       typeof window !== 'undefined' && window.localStorage.getItem(KEYS.cmsTranslations) !== null;
-    if (hasLocal && !options?.force && (localMeta.cmsTranslations || 0) > 0) {
+    if (hasLocal && !options?.force && translationsSyncedThisSession && (localMeta.cmsTranslations || 0) > 0) {
       return true;
     }
 
@@ -501,6 +502,7 @@ export const cmsStore = {
         if (!data || typeof data.cmsTranslations !== 'object') return false;
         window.localStorage.setItem(KEYS.cmsTranslations, JSON.stringify(data.cmsTranslations));
         invalidateTranslationsCache();
+        translationsSyncedThisSession = true;
         const nextMeta = readLocalMeta();
         nextMeta.cmsTranslations =
           typeof data._meta?.cmsTranslations === 'number' && data._meta.cmsTranslations > 0
