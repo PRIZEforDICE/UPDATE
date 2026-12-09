@@ -1085,9 +1085,9 @@ function clearMemberSessionCookie(req: Request, res: Response): void {
 const SYSTEM_CLOUD_BUCKET = 'pfd-system';
 const CLOUD_CACHE_TTL_MS = 120_000;
 const CLOUD_STALE_TTL_MS = 3_600_000;
-const SSR_CACHE_TTL_MS = 300_000;
+const SSR_CACHE_TTL_MS = 1_800_000;
 const MAX_SSR_CACHE_ENTRIES = 250;
-const MAX_SSE_CLIENTS = 1000;
+const MAX_SSE_CLIENTS = 40;
 const SUPABASE_DOWN_COOLDOWN_MS = 60_000;
 let systemBucketReady = false;
 let supabaseDownUntilMs = 0;

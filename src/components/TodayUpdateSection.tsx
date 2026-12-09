@@ -14,7 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { cmsStore } from '../services/cmsStore';
 import { TodayUpdateItem } from '../types/cms';
@@ -53,6 +53,8 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [isYouTubePlaying, setIsYouTubePlaying] = useState(false);
+  const [canStreamVideo, setCanStreamVideo] = useState(false);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const pageContent = usePageContent('today-update', {
     eyebrow: 'TODAY UPDATE',
     heading: '',
@@ -60,6 +62,45 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
   });
 
   useBodyScrollLock(isLightboxOpen);
+
+  useEffect(() => {
+    if (canStreamVideo) return;
+    let isPageLoaded = typeof document !== 'undefined' && document.readyState === 'complete';
+    let isNearViewport = typeof IntersectionObserver === 'undefined';
+    const maybeEnable = () => {
+      if (isPageLoaded && isNearViewport) {
+        setCanStreamVideo(true);
+      }
+    };
+    const onLoad = () => {
+      isPageLoaded = true;
+      maybeEnable();
+    };
+    if (!isPageLoaded && typeof window !== 'undefined') {
+      window.addEventListener('load', onLoad, { once: true });
+    }
+    let observer: IntersectionObserver | undefined;
+    if (!isNearViewport && sectionRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            isNearViewport = true;
+            maybeEnable();
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: '220px' }
+      );
+      observer.observe(sectionRef.current);
+    }
+    maybeEnable();
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('load', onLoad);
+      }
+      observer?.disconnect();
+    };
+  }, [canStreamVideo]);
 
   const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
   const currentSlideId = items[safeIndex]?.id;
@@ -228,6 +269,7 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
 
   return (
     <section
+      ref={sectionRef}
       aria-label="TODAY UPDATE"
       onMouseEnter={() => setIsPausedByHover(true)}
       onMouseLeave={() => setIsPausedByHover(false)}
@@ -320,22 +362,37 @@ export function TodayUpdateSection({ items, websiteLogo, onNavigate }: TodayUpda
                   </motion.div>
                 ) : mediaSrc ? (
                   isDirectVideo ? (
-                    <motion.video
-                      key={current.id}
-                      src={mediaSrc}
-                      poster={posterSrc || undefined}
-                      aria-label={current.imageAlt || current.title}
-                      muted={isMuted}
-                      autoPlay={!isLightboxOpen}
-                      loop
-                      playsInline
-                      preload="metadata"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.28, ease: 'easeOut' }}
-                      className="absolute inset-0 w-full h-full object-contain will-change-[opacity] [transform:translateZ(0)]"
-                    />
+                    canStreamVideo ? (
+                      <motion.video
+                        key={current.id}
+                        src={mediaSrc}
+                        poster={posterSrc || undefined}
+                        aria-label={current.imageAlt || current.title}
+                        muted={isMuted}
+                        autoPlay={!isLightboxOpen}
+                        loop
+                        playsInline
+                        preload="metadata"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.28, ease: 'easeOut' }}
+                        className="absolute inset-0 w-full h-full object-contain will-change-[opacity] [transform:translateZ(0)]"
+                      />
+                    ) : posterSrc ? (
+                      <motion.img
+                        key={`poster-${current.id}`}
+                        src={posterSrc}
+                        alt={current.imageAlt || current.title}
+                        referrerPolicy="no-referrer"
+                        decoding="async"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.2, ease: 'easeOut' }}
+                        className="absolute inset-0 w-full h-full object-contain"
+                      />
+                    ) : null
                   ) : stageImageSrc ? (
                     <motion.img
                       key={current.id}

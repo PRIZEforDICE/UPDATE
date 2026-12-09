@@ -413,7 +413,6 @@ function AppContent() {
       void import('./components/WorksSection');
       void import('./components/ArtistInfoSection');
       void import('./components/Footer');
-      void prefetchGalaxyMessages(150);
     };
 
     const scheduleWarmup = () => {

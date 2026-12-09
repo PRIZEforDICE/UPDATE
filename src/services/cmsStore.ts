@@ -1294,6 +1294,7 @@ export const cmsStore = {
     };
 
     const openSseStream = () => {
+      if (!isAdminRouteActive()) return;
       if (sseDisabled || sseOpenAttempted || es || backendDisabled || typeof EventSource === 'undefined') return;
       if (document.visibilityState !== 'visible') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
