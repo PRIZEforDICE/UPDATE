@@ -8,9 +8,6 @@ if (!process.env.NODE_ENV) {
 if (!process.env.RAYON_NUM_THREADS) {
   process.env.RAYON_NUM_THREADS = '1';
 }
-if (!process.env.UV_THREADPOOL_SIZE) {
-  process.env.UV_THREADPOOL_SIZE = '1';
-}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bundlePath = path.join(__dirname, 'server.bundle.mjs');

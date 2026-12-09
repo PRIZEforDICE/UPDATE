@@ -7,6 +7,9 @@ import { CacheFirst, NetworkOnly, StaleWhileRevalidate } from 'workbox-strategie
 interface SwGlobalScope {
   __WB_MANIFEST: Array<PrecacheEntry | string>;
   location: Location;
+  registration?: ServiceWorkerRegistration & {
+    navigationPreload?: { enable: () => Promise<void> };
+  };
   skipWaiting: () => Promise<void>;
   addEventListener: (type: string, listener: (event: any) => void) => void;
 }
@@ -21,6 +24,12 @@ clientsClaim();
 
 self.addEventListener('install', () => {
   void self.skipWaiting();
+});
+
+self.addEventListener('activate', (event: any) => {
+  if (self.registration?.navigationPreload) {
+    event.waitUntil(self.registration.navigationPreload.enable().catch(() => {}));
+  }
 });
 
 self.addEventListener('message', (event: any) => {
@@ -84,6 +93,11 @@ registerRoute(
   },
   async ({ event, request }) => {
     try {
+      const preloadResp = await (event as { preloadResponse?: Promise<Response | undefined> })
+        ?.preloadResponse;
+      if (preloadResp) {
+        return preloadResp;
+      }
       const response = await networkOnlyNav.handle({ event, request });
       return response;
     } catch {

@@ -161,7 +161,7 @@ function matchesIfNoneMatch(headerVal: string | undefined, etag: string): boolea
 
 async function compressBufferBoth(
   raw: Buffer,
-  brotliQuality = 5
+  brotliQuality = 4
 ): Promise<{ brotli: Buffer | null; gzip: Buffer | null }> {
   if (raw.length <= 512) {
     return { brotli: null, gzip: null };
@@ -170,7 +170,7 @@ async function compressBufferBoth(
     brotliAsync(raw, {
       params: { [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality },
     }).catch(() => null),
-    gzipAsync(raw, { level: 6 }).catch(() => null),
+    gzipAsync(raw, { level: 5 }).catch(() => null),
   ]);
   return {
     brotli: brotli && brotli.length < raw.length ? brotli : null,
@@ -182,7 +182,7 @@ async function buildSerializedPayload(data: unknown): Promise<SerializedPayloadC
   const json = JSON.stringify(data);
   const raw = Buffer.from(json, 'utf8');
   const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
-  const { brotli, gzip } = await compressBufferBoth(raw, 5);
+  const { brotli, gzip } = await compressBufferBoth(raw, 4);
   return { raw, brotli, gzip, etag, builtAt: Date.now() };
 }
 
@@ -1218,17 +1218,22 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
   return nextState;
 }
 
+function hasMeaningfulJsonData(val: unknown): boolean {
+  if (Array.isArray(val)) return val.length > 0;
+  return Boolean(val && typeof val === 'object' && Object.keys(val as Record<string, unknown>).length > 0);
+}
+
 async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createServerSupabaseClient>>): Promise<void> {
   if (systemBucketReady) return;
   try {
-    const { data } = await withTimeout(sb.storage.getBucket(SYSTEM_CLOUD_BUCKET), 3500, 'Supabase getBucket timeout');
+    const { data } = await withTimeout(sb.storage.getBucket(SYSTEM_CLOUD_BUCKET), 2500, 'Supabase getBucket timeout');
     if (!data) {
-      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 3500, 'Supabase createBucket timeout');
+      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 2500, 'Supabase createBucket timeout');
     }
     systemBucketReady = true;
   } catch {
     try {
-      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 3500, 'Supabase createBucket fallback timeout');
+      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 2500, 'Supabase createBucket fallback timeout');
       systemBucketReady = true;
     } catch {
       // Ignore if bucket already exists or race condition
@@ -1259,7 +1264,7 @@ async function fetchCloudJsonFromStorage<T>(
         await ensureSystemCloudBucket(sb);
         const dl = await withTimeout(
           sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
-          3500,
+          2500,
           `Supabase download timeout (${cloudKey})`
         );
         if (!dl.error && dl.data) {
@@ -1290,20 +1295,13 @@ async function fetchCloudJsonFromStorage<T>(
         }
 
         const localData = await readLocalJsonFallback<T>(filePath, fallback);
-        const hasSeedData = Array.isArray(localData)
-          ? localData.length > 0
-          : Boolean(
-              localData &&
-                typeof localData === 'object' &&
-                Object.keys(localData as Record<string, unknown>).length > 0
-            );
-        if (hasSeedData) {
+        if (hasMeaningfulJsonData(localData)) {
           const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
           await withTimeout(
             sb.storage
               .from(SYSTEM_CLOUD_BUCKET)
               .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-            3500,
+            2500,
             'Supabase seed timeout'
           ).catch(() => {});
         }
@@ -1337,14 +1335,30 @@ async function readCloudBackedJson<T>(
     if (age < CLOUD_CACHE_TTL_MS) {
       return cached.data as T;
     }
-    if (age < CLOUD_STALE_TTL_MS) {
+    if (!inFlightCloudBgRefresh.has(cloudKey)) {
+      inFlightCloudBgRefresh.add(cloudKey);
+      void fetchCloudJsonFromStorage<T>(filePath, fallback, { syncToLocal: true }).finally(() => {
+        inFlightCloudBgRefresh.delete(cloudKey);
+      });
+    }
+    return cached.data as T;
+  }
+
+  // On cold start, serve durable local JSON immediately (<1ms) if present and sync Supabase in background
+  if (!options?.bypassCache) {
+    const localData = await readLocalJsonFallback<T>(filePath, fallback);
+    if (hasMeaningfulJsonData(localData)) {
+      cloudJsonCache.set(cloudKey, {
+        data: localData,
+        fetchedAt: now - CLOUD_CACHE_TTL_MS - 1,
+      });
       if (!inFlightCloudBgRefresh.has(cloudKey)) {
         inFlightCloudBgRefresh.add(cloudKey);
         void fetchCloudJsonFromStorage<T>(filePath, fallback, { syncToLocal: true }).finally(() => {
           inFlightCloudBgRefresh.delete(cloudKey);
         });
       }
-      return cached.data as T;
+      return localData;
     }
   }
 
@@ -1956,13 +1970,20 @@ async function syncUploadSubdirBidirectional(dirA: string, dirB: string): Promis
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', true);
   app.use((req: Request, res: Response, next: NextFunction) => {
     const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]
       .trim()
       .toLowerCase();
-    if (rawHost === 'www.prizefordice.com' || (rawHost === 'prizefordice.com' && req.protocol === 'http')) {
+    const rawForwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (
+      rawHost === 'www.prizefordice.com' ||
+      (rawHost === 'prizefordice.com' && rawForwardedProto === 'http')
+    ) {
       const targetUrl = `https://prizefordice.com${req.originalUrl || '/'}`;
       res.redirect(301, targetUrl);
       return;
@@ -2162,7 +2183,11 @@ async function startServer() {
       if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
         const sb = createServerSupabaseClient();
         if (sb) {
-          const dl = await sb.storage.from('pfd-media').download(rel);
+          const dl = await withTimeout(
+            sb.storage.from('pfd-media').download(rel),
+            2500,
+            `Supabase media timeout (${rel})`
+          );
           if (!dl.error && dl.data) {
             const ab = await dl.data.arrayBuffer();
             const buf = Buffer.from(ab);
@@ -5735,7 +5760,7 @@ async function startServer() {
         const stat = await fs.stat(absFilePath);
         if (!stat.isFile() || stat.size > STATIC_RAM_MAX_FILE_BYTES) return null;
         const raw = await fs.readFile(absFilePath);
-        const { brotli, gzip } = await compressBufferBoth(raw, 6);
+        const { brotli, gzip } = await compressBufferBoth(raw, 4);
         const etag = `"sa-${Math.round(stat.mtimeMs).toString(36)}-${stat.size.toString(36)}"`;
         const entrySize = raw.length + (brotli?.length ?? 0) + (gzip?.length ?? 0);
         while (staticRamCacheBytes + entrySize > STATIC_RAM_CACHE_MAX_BYTES && staticAssetRamCache.size > 0) {
@@ -5762,22 +5787,8 @@ async function startServer() {
       }
     };
 
-    const prewarmStaticAssetsCache = async () => {
-      try {
-        if (!existsSync(assetsPath)) return;
-        const entries = await fs.readdir(assetsPath, { withFileTypes: true }).catch(() => []);
-        for (const ent of entries) {
-          if (!ent.isFile()) continue;
-          const ext = path.extname(ent.name).toLowerCase();
-          const mime = COMPRESSIBLE_MIME_BY_EXT[ext];
-          if (!mime) continue;
-          await getOrBuildCompressedAsset(path.join(assetsPath, ent.name), mime);
-        }
-      } catch {
-        // Best-effort prewarm only
-      }
-    };
-    void prewarmStaticAssetsCache();
+    // Assets are compressed & cached in RAM on first request so boot CPU stays idle for instant HTML TTFB.
+    const prewarmStaticAssetsCache = async () => {};
 
     app.use('/assets', async (req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -5932,7 +5943,7 @@ async function startServer() {
                 );
             const raw = Buffer.from(body, 'utf8');
             const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
-            const { brotli, gzip } = await compressBufferBoth(raw, 5);
+            const { brotli, gzip } = await compressBufferBoth(raw, 4);
             const entry: SsrHtmlCacheEntry = {
               raw,
               brotli,
@@ -6003,26 +6014,29 @@ async function startServer() {
   httpServer.headersTimeout = 65_000;
   httpServer.listen(PORT, HOST, () => {
     console.log(`PRIZE FOR DICE server running on http://${HOST}:${PORT}`);
-    // Pre-warm CMS, Lite & Galaxy caches in background right on boot so initial visitor TTFB is <5ms
-    void (async () => {
-      try {
-        const [builtLite, builtFull, state] = await Promise.all([
-          buildCmsPayload({ bypassCache: false, lite: true }),
-          buildCmsPayload({ bypassCache: false, lite: false }),
-          readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
-          readCloudBackedJson(galaxyFile, null).catch(() => null),
-        ]);
-        cmsLiteResponseCache = builtLite;
-        cmsResponseCache = builtFull;
-        cmsVersionResponseCache = await buildSerializedPayload({
-          ok: true,
-          _updatedAt: state._updatedAt ?? 0,
-          _meta: state._meta ?? {},
-        });
-      } catch {
-        // Non-fatal background warm-up
-      }
-    })();
+    // Immediately warm local CMS state (<1ms), then warm API payloads after 1.2s so boot never blocks visitor HTML TTFB
+    void readCmsStateFile(cmsStateFile).catch(() => ({}));
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const [builtLite, builtFull, state] = await Promise.all([
+            buildCmsPayload({ bypassCache: false, lite: true }),
+            buildCmsPayload({ bypassCache: false, lite: false }),
+            readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
+            readCloudBackedJson(galaxyFile, null).catch(() => null),
+          ]);
+          cmsLiteResponseCache = builtLite;
+          cmsResponseCache = builtFull;
+          cmsVersionResponseCache = await buildSerializedPayload({
+            ok: true,
+            _updatedAt: state._updatedAt ?? 0,
+            _meta: state._meta ?? {},
+          });
+        } catch {
+          // Non-fatal background warm-up
+        }
+      })();
+    }, 1200);
   });
 }
 
