@@ -492,7 +492,13 @@ export const cmsStore = {
       try {
         const res = await fetch(
           options?.force ? '/api/cms/translations?fresh=1' : '/api/cms/translations',
-          { cache: options?.force ? 'no-store' : 'no-cache' }
+          {
+            cache: options?.force ? 'no-store' : 'no-cache',
+            signal:
+              typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                ? AbortSignal.timeout(8000)
+                : undefined,
+          }
         );
         if (!res.ok) return false;
         const data = (await res.json()) as {
@@ -545,7 +551,13 @@ export const cmsStore = {
 
           if (hasCoreLocal && savedUpdatedAt > 0) {
             try {
-              const verRes = await fetch('/api/cms/version', { cache: 'no-cache' });
+              const verRes = await fetch('/api/cms/version', {
+                cache: 'no-cache',
+                signal:
+                  typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                    ? AbortSignal.timeout(6000)
+                    : undefined,
+              });
               const verType = verRes.headers.get('content-type') || '';
               if (verRes.ok && verType.includes('application/json')) {
                 const verData = (await verRes.json()) as {
@@ -592,6 +604,10 @@ export const cmsStore = {
             : '/api/cms?lite=1';
         const res = await fetch(cmsUrl, {
           cache: options?.force ? 'no-store' : 'no-cache',
+          signal:
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(10_000)
+              : undefined,
         });
         if (!res.ok) return;
         const serverData = (await res.json()) as Record<string, unknown>;
@@ -1223,15 +1239,20 @@ export const cmsStore = {
     let lastKnownUpdatedAt = 0;
     let consecutiveErrors = 0;
     let backendDisabled = false;
-    let sseStarted = false;
+    let sseOpenAttempted = false;
 
     const triggerHydrate = () => {
       void cmsStore.hydrateFromServer({ force: true });
     };
 
     const closeSse = () => {
-      es?.close();
+      try {
+        es?.close();
+      } catch {
+        // Ignore
+      }
       es = null;
+      sseOpenAttempted = false;
     };
 
     const stopRealtime = () => {
@@ -1246,12 +1267,13 @@ export const cmsStore = {
         pollTimer = null;
       }
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', closeSse);
     };
 
     const openSseStream = () => {
-      if (sseStarted || backendDisabled || typeof EventSource === 'undefined') return;
+      if (sseOpenAttempted || es || backendDisabled || typeof EventSource === 'undefined') return;
       if (document.visibilityState !== 'visible') return;
-      sseStarted = true;
+      sseOpenAttempted = true;
       try {
         es = new EventSource('/api/cms/stream');
         es.addEventListener('open', () => {
@@ -1268,14 +1290,20 @@ export const cmsStore = {
           }
         };
       } catch {
-        es = null;
+        closeSse();
       }
     };
 
     const checkVersionHeartbeat = async () => {
       if (document.visibilityState !== 'visible' || backendDisabled) return;
       try {
-        const res = await fetch('/api/cms/version', { cache: 'no-cache' });
+        const res = await fetch('/api/cms/version', {
+          cache: 'no-cache',
+          signal:
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(6000)
+              : undefined,
+        });
         const contentType = res.headers.get('content-type') || '';
         if (res.status === 404 || !contentType.includes('application/json')) {
           stopRealtime();
@@ -1296,10 +1324,14 @@ export const cmsStore = {
     };
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && !backendDisabled) {
-        if (!sseStarted) {
-          openSseStream();
-        }
+      if (backendDisabled) return;
+      if (document.visibilityState === 'hidden') {
+        closeSse();
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        consecutiveErrors = 0;
+        openSseStream();
         void checkVersionHeartbeat();
       }
     };
@@ -1307,7 +1339,13 @@ export const cmsStore = {
     const probeAndConnect = async () => {
       if (backendDisabled) return;
       try {
-        const res = await fetch('/api/cms/version', { cache: 'no-cache' });
+        const res = await fetch('/api/cms/version', {
+          cache: 'no-cache',
+          signal:
+            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(6000)
+              : undefined,
+        });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
           stopRealtime();
@@ -1326,6 +1364,7 @@ export const cmsStore = {
       if (backendDisabled) return;
 
       document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('pagehide', closeSse);
       openSseStream();
 
       // Lightweight visibility-gated version heartbeat for peak traffic & multi-instance setups
@@ -1337,7 +1376,7 @@ export const cmsStore = {
     startTimer = window.setTimeout(() => {
       startTimer = null;
       void probeAndConnect();
-    }, 1400);
+    }, 1800);
 
     return () => {
       stopRealtime();

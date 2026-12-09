@@ -1,17 +1,26 @@
 import { motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  Headphones,
   Loader2,
   Mail,
   MessageSquare,
   Send,
+  Youtube,
 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  OFFICIAL_DICE_SOCIAL_LINKS,
+  OFFICIAL_DICE_STREAMING_LINKS,
+  OFFICIAL_DICE_YOUTUBE_CHANNELS,
+  OFFICIAL_SONRAY_EMAILS,
+} from '../data/artists';
 import { SiteSettings } from '../types/cms';
 import { DiceMark, DicePrismStrip } from './DiceMark';
 import { PageCustomBlocks, usePageContent } from './PageCustomBlocks';
@@ -46,6 +55,7 @@ export function ContactPage({ settings, onNavigate }: ContactPageProps) {
     emailDispatched: boolean;
   } | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedSonrayEmail, setCopiedSonrayEmail] = useState<string | null>(null);
 
   const pageContent = usePageContent('contact', {
     eyebrow: 'PRIZE FOR DICE · CONTACT',
@@ -65,6 +75,18 @@ export function ContactPage({ settings, onNavigate }: ContactPageProps) {
       await navigator.clipboard.writeText(contactEmail);
       setCopiedEmail(true);
       window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleCopySonrayEmail = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedSonrayEmail(value);
+      window.setTimeout(() => {
+        setCopiedSonrayEmail((prev) => (prev === value ? null : prev));
+      }, 1800);
     } catch {
       // Ignore clipboard failure
     }
@@ -383,6 +405,179 @@ export function ContactPage({ settings, onNavigate }: ContactPageProps) {
             </form>
           </div>
         </div>
+
+        {/* Official DICE Channels & SONRAY MUSIC Contacts */}
+        <section className="rounded-2xl sm:rounded-3xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-4 sm:p-7 space-y-5 shadow-xs">
+          <div className="space-y-1">
+            <h2 className="text-base sm:text-xl font-bold text-[#22212A] dark:text-[#F4F3F8]">
+              {isEn
+                ? 'Official DICE Channels & SONRAY MUSIC Contacts'
+                : 'ช่องทางติดตาม DICE & ติดต่อ SONRAY MUSIC'}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#777584] dark:text-[#A19DB2]">
+              {isEn
+                ? 'Official YouTube channels, streaming platforms, social media, and SONRAY MUSIC agency emails.'
+                : 'รวมช่องทางติดตาม DICE อย่างเป็นทางการ ทั้ง YouTube, แพลตฟอร์มสตรีมมิ่ง และอีเมลติดต่อค่าย SONRAY MUSIC ค้าบ'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            {/* YouTube Channels */}
+            <div className="rounded-2xl bg-[#FAF8FF] dark:bg-[#1A1628] border border-[#E6E0F5] dark:border-[#2C2545] p-4 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Youtube className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                    YouTube Channels
+                  </h3>
+                  <p className="text-[11px] text-[#777584] dark:text-[#A19DB2]">
+                    {isEn ? 'Official MV & DICE video channels' : 'ช่อง YouTube ทางการของค่ายและวง DICE'}
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-[#EAE4F8] dark:divide-[#2A2440]">
+                {OFFICIAL_DICE_YOUTUBE_CHANNELS.map((ch) => (
+                  <a
+                    key={ch.id}
+                    href={ch.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-1 group"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] transition-colors">
+                        {ch.label}
+                      </p>
+                      <p className="text-[11px] text-[#777584] dark:text-[#A19DB2] truncate">
+                        {ch.handle}
+                      </p>
+                    </div>
+                    <ArrowUpRight className="w-4 h-4 text-[#777584] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] shrink-0" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            {/* Streaming Platforms */}
+            <div className="rounded-2xl bg-[#FAF8FF] dark:bg-[#1A1628] border border-[#E6E0F5] dark:border-[#2C2545] p-4 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#EFEAFF] dark:bg-[#241C42] text-[#6D4AFF] dark:text-[#B9A7FF] flex items-center justify-center shrink-0">
+                  <Headphones className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                    Streaming Platforms
+                  </h3>
+                  <p className="text-[11px] text-[#777584] dark:text-[#A19DB2]">
+                    {isEn ? 'Listen to DICE on music platforms' : 'ฟังเพลงของน้องไดซ์ได้ทุกแพลตฟอร์ม'}
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {OFFICIAL_DICE_STREAMING_LINKS.map((platform) => (
+                  <a
+                    key={platform.id}
+                    href={platform.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#14111F] border border-[#E6E3EF] dark:border-[#282438] px-3 py-2.5 hover:border-[#6D4AFF] dark:hover:border-[#8B6EFF] transition-colors group"
+                  >
+                    <span className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] truncate">
+                      {platform.label}
+                    </span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#777584] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] shrink-0" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Official DICE Socials strip */}
+          <div className="pt-2 border-t border-[#ECE9F4] dark:border-[#252136] flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#777584] dark:text-[#A19DB2] mr-1">
+              DICE Official:
+            </span>
+            {OFFICIAL_DICE_SOCIAL_LINKS.map((link) => (
+              <a
+                key={link.label}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FAF8FF] dark:bg-[#1A1628] border border-[#E6E0F5] dark:border-[#2C2545] text-xs font-medium text-[#22212A] dark:text-[#E8E4F8] hover:border-[#6D4AFF] hover:text-[#6D4AFF] transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>
+                  {link.label}: {link.handle}
+                </span>
+                <ExternalLink className="w-3 h-3 opacity-70" />
+              </a>
+            ))}
+          </div>
+
+          {/* SONRAY MUSIC Emails */}
+          <div className="pt-3 border-t border-[#ECE9F4] dark:border-[#252136] space-y-3">
+            <div className="flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#4930A8] dark:text-[#B9A7FF]" />
+              <h3 className="text-xs sm:text-sm font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                SONRAY MUSIC Emails
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {OFFICIAL_SONRAY_EMAILS.map((item) => {
+                const isCopied = copiedSonrayEmail === item.email;
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl bg-[#FAF8FF] dark:bg-[#1A1628] border border-[#E6E0F5] dark:border-[#2C2545] p-3.5 flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-bold text-[#4930A8] dark:text-[#C5B6FF]">
+                        {item.department}
+                      </p>
+                      <a
+                        href={`mailto:${item.email}`}
+                        className="block font-mono text-xs text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] break-all underline decoration-[#DFD6FF] dark:decoration-[#3A305E] underline-offset-4"
+                      >
+                        {item.email}
+                      </a>
+                      {item.note && (
+                        <p className="text-[11px] text-[#777584] dark:text-[#A19DB2] leading-snug pt-0.5">
+                          {item.note}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EAE4F8] dark:border-[#2A2440]">
+                      <a
+                        href={`mailto:${item.email}`}
+                        className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline whitespace-nowrap"
+                      >
+                        {isEn ? 'Send Email' : 'ส่งอีเมล'}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySonrayEmail(item.email)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#14111F] border border-[#E2DAF5] dark:border-[#342C54] text-[11px] font-medium text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                            <span>{isEn ? 'Copied' : 'คัดลอกแล้ว'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>{isEn ? 'Copy' : 'คัดลอก'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
         <PageCustomBlocks pageKey="contact" onNavigate={onNavigate} />
       </div>

@@ -1013,7 +1013,9 @@ const CLOUD_STALE_TTL_MS = 3_600_000;
 const SSR_CACHE_TTL_MS = 300_000;
 const MAX_SSR_CACHE_ENTRIES = 250;
 const MAX_SSE_CLIENTS = 1000;
+const SUPABASE_DOWN_COOLDOWN_MS = 60_000;
 let systemBucketReady = false;
+let supabaseDownUntilMs = 0;
 const cloudJsonCache = new Map<string, { data: unknown; fetchedAt: number }>();
 const inFlightCloudReads = new Map<string, Promise<unknown>>();
 const inFlightCloudBgRefresh = new Set<string>();
@@ -1243,21 +1245,31 @@ function hasMeaningfulJsonData(val: unknown): boolean {
   return Boolean(val && typeof val === 'object' && Object.keys(val as Record<string, unknown>).length > 0);
 }
 
-async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createServerSupabaseClient>>): Promise<void> {
-  if (systemBucketReady) return;
+async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createServerSupabaseClient>>): Promise<boolean> {
+  if (systemBucketReady) return true;
+  if (Date.now() < supabaseDownUntilMs) return false;
   try {
-    const { data } = await withTimeout(sb.storage.getBucket(SYSTEM_CLOUD_BUCKET), 2500, 'Supabase getBucket timeout');
+    const { data, error } = await withTimeout(
+      sb.storage.getBucket(SYSTEM_CLOUD_BUCKET),
+      2500,
+      'Supabase getBucket timeout'
+    );
+    if (error && /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(error.message || '')) {
+      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+      return false;
+    }
     if (!data) {
-      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 2500, 'Supabase createBucket timeout');
+      await withTimeout(
+        sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }),
+        2500,
+        'Supabase createBucket timeout'
+      );
     }
     systemBucketReady = true;
+    return true;
   } catch {
-    try {
-      await withTimeout(sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }), 2500, 'Supabase createBucket fallback timeout');
-      systemBucketReady = true;
-    } catch {
-      // Ignore if bucket already exists or race condition
-    }
+    supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+    return false;
   }
 }
 
@@ -1277,57 +1289,67 @@ async function fetchCloudJsonFromStorage<T>(
 ): Promise<T> {
   const cloudKey = path.basename(filePath);
   const sbConfig = getSupabaseConfig();
-  if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+  if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
     const sb = createServerSupabaseClient();
     if (sb) {
       try {
-        await ensureSystemCloudBucket(sb);
-        const dl = await withTimeout(
-          sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
-          2500,
-          `Supabase download timeout (${cloudKey})`
-        );
-        if (!dl.error && dl.data) {
-          const text = await dl.data.text();
-          const parsed = JSON.parse(text) as T;
-          const prev = cloudJsonCache.get(cloudKey);
-          cloudJsonCache.set(cloudKey, { data: parsed, fetchedAt: Date.now() });
-          if (
-            prev &&
-            (cloudKey === 'cms-state.json' || cloudKey === 'fan-gallery-backup.json')
-          ) {
-            const prevUpdated =
-              prev.data && typeof prev.data === 'object' && !Array.isArray(prev.data)
-                ? (prev.data as Record<string, unknown>)._updatedAt
-                : undefined;
-            const nextUpdated =
-              parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-                ? (parsed as Record<string, unknown>)._updatedAt
-                : undefined;
-            if (prevUpdated !== nextUpdated || cloudKey === 'fan-gallery-backup.json') {
-              invalidateCmsResponseCaches();
-            }
-          }
-          if (options?.syncToLocal) {
-            writeLocalJsonOnly(filePath, parsed).catch(() => {});
-          }
-          return parsed;
-        }
-
-        const localData = await readLocalJsonFallback<T>(filePath, fallback);
-        if (hasMeaningfulJsonData(localData)) {
-          const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
-          await withTimeout(
-            sb.storage
-              .from(SYSTEM_CLOUD_BUCKET)
-              .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
+        const bucketOk = await ensureSystemCloudBucket(sb);
+        if (bucketOk) {
+          const dl = await withTimeout(
+            sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
             2500,
-            'Supabase seed timeout'
-          ).catch(() => {});
+            `Supabase download timeout (${cloudKey})`
+          );
+          if (!dl.error && dl.data) {
+            const text = await dl.data.text();
+            const parsed = JSON.parse(text) as T;
+            const prev = cloudJsonCache.get(cloudKey);
+            cloudJsonCache.set(cloudKey, { data: parsed, fetchedAt: Date.now() });
+            if (
+              prev &&
+              (cloudKey === 'cms-state.json' || cloudKey === 'fan-gallery-backup.json')
+            ) {
+              const prevUpdated =
+                prev.data && typeof prev.data === 'object' && !Array.isArray(prev.data)
+                  ? (prev.data as Record<string, unknown>)._updatedAt
+                  : undefined;
+              const nextUpdated =
+                parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                  ? (parsed as Record<string, unknown>)._updatedAt
+                  : undefined;
+              if (prevUpdated !== nextUpdated || cloudKey === 'fan-gallery-backup.json') {
+                invalidateCmsResponseCaches();
+              }
+            }
+            if (options?.syncToLocal) {
+              writeLocalJsonOnly(filePath, parsed).catch(() => {});
+            }
+            return parsed;
+          }
+
+          if (
+            dl.error &&
+            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
+          ) {
+            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+          } else {
+            const localData = await readLocalJsonFallback<T>(filePath, fallback);
+            if (hasMeaningfulJsonData(localData)) {
+              const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
+              await withTimeout(
+                sb.storage
+                  .from(SYSTEM_CLOUD_BUCKET)
+                  .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
+                2500,
+                'Supabase seed timeout'
+              ).catch(() => {});
+            }
+            cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
+            return localData;
+          }
         }
-        cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
-        return localData;
       } catch {
+        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
         const prev = cloudJsonCache.get(cloudKey);
         if (prev) {
           cloudJsonCache.set(cloudKey, { data: prev.data, fetchedAt: Date.now() });
@@ -1352,7 +1374,7 @@ async function readCloudBackedJson<T>(
   const cached = cloudJsonCache.get(cloudKey);
   if (!options?.bypassCache && cached) {
     const age = now - cached.fetchedAt;
-    if (age < CLOUD_CACHE_TTL_MS) {
+    if (age < CLOUD_CACHE_TTL_MS || now < supabaseDownUntilMs) {
       return cached.data as T;
     }
     if (!inFlightCloudBgRefresh.has(cloudKey)) {
@@ -1365,14 +1387,14 @@ async function readCloudBackedJson<T>(
   }
 
   // On cold start, serve durable local JSON immediately (<1ms) if present and sync Supabase in background
-  if (!options?.bypassCache) {
+  if (!options?.bypassCache && existsSync(filePath)) {
     const localData = await readLocalJsonFallback<T>(filePath, fallback);
-    if (hasMeaningfulJsonData(localData)) {
+    if (hasMeaningfulJsonData(localData) || now < supabaseDownUntilMs) {
       cloudJsonCache.set(cloudKey, {
         data: localData,
         fetchedAt: now - CLOUD_CACHE_TTL_MS - 1,
       });
-      if (!inFlightCloudBgRefresh.has(cloudKey)) {
+      if (now >= supabaseDownUntilMs && !inFlightCloudBgRefresh.has(cloudKey)) {
         inFlightCloudBgRefresh.add(cloudKey);
         void fetchCloudJsonFromStorage<T>(filePath, fallback, { syncToLocal: true }).finally(() => {
           inFlightCloudBgRefresh.delete(cloudKey);
@@ -1995,14 +2017,15 @@ async function startServer() {
     const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]
       .trim()
-      .toLowerCase();
+      .toLowerCase()
+      .replace(/:\d+$/, '');
     const rawForwardedProto = String(req.headers['x-forwarded-proto'] || '')
       .split(',')[0]
       .trim()
       .toLowerCase();
     if (
       rawHost === 'www.prizefordice.com' ||
-      (rawHost === 'prizefordice.com' && rawForwardedProto === 'http')
+      (rawHost === 'prizefordice.com' && rawForwardedProto === 'http' && !req.secure)
     ) {
       const targetUrl = `https://prizefordice.com${req.originalUrl || '/'}`;
       res.redirect(301, targetUrl);
@@ -2200,7 +2223,7 @@ async function startServer() {
     }
     try {
       const sbConfig = getSupabaseConfig();
-      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
         const sb = createServerSupabaseClient();
         if (sb) {
           const dl = await withTimeout(
@@ -2239,9 +2262,16 @@ async function startServer() {
             }
             return;
           }
+          if (
+            dl.error &&
+            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
+          ) {
+            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+          }
         }
       }
     } catch {
+      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
       // Continue to fallback check
     }
 
@@ -2271,19 +2301,34 @@ async function startServer() {
   await fs.mkdir(mediaCacheDir, { recursive: true });
   const inFlightMediaOpt = new Map<string, Promise<string | null>>();
   const MEDIA_OPT_BUCKETS = [160, 480, 800, 1280, 1600] as const;
-  const MAX_MEDIA_OPT_WORKERS = 5;
+  const MAX_MEDIA_OPT_WORKERS = 2;
   let activeMediaOptWorkers = 0;
   const mediaOptWaitQueue: Array<() => void> = [];
-  const acquireMediaOptSlot = (): Promise<void> => {
+  const acquireMediaOptSlot = (waitTimeoutMs = 5000): Promise<boolean> => {
     if (activeMediaOptWorkers < MAX_MEDIA_OPT_WORKERS) {
       activeMediaOptWorkers += 1;
-      return Promise.resolve();
+      return Promise.resolve(true);
+    }
+    if (mediaOptWaitQueue.length >= 24) {
+      return Promise.resolve(false);
     }
     return new Promise((resolve) => {
-      mediaOptWaitQueue.push(() => {
+      let settled = false;
+      const grant = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         activeMediaOptWorkers += 1;
-        resolve();
-      });
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = mediaOptWaitQueue.indexOf(grant);
+        if (idx >= 0) mediaOptWaitQueue.splice(idx, 1);
+        resolve(false);
+      }, waitTimeoutMs);
+      mediaOptWaitQueue.push(grant);
     });
   };
   const releaseMediaOptSlot = () => {
@@ -2339,7 +2384,8 @@ async function startServer() {
       let job = inFlightMediaOpt.get(cacheKey);
       if (!job) {
         job = (async () => {
-          await acquireMediaOptSlot();
+          const acquired = await acquireMediaOptSlot(5000);
+          if (!acquired) return null;
           const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp.webp`;
           try {
             if (!existsSync(cacheFile)) {
@@ -2347,11 +2393,15 @@ async function startServer() {
               let convertedWithSharp = false;
               if (sharpFn) {
                 try {
-                  await sharpFn(sourcePath)
-                    .rotate()
-                    .resize({ width: bucketW, withoutEnlargement: true })
-                    .webp({ quality: 80, effort: 3 })
-                    .toFile(tmpFile);
+                  await withTimeout(
+                    sharpFn(sourcePath)
+                      .rotate()
+                      .resize({ width: bucketW, withoutEnlargement: true })
+                      .webp({ quality: 80, effort: 2 })
+                      .toFile(tmpFile),
+                    8000,
+                    'Sharp optimization timeout'
+                  );
                   convertedWithSharp = true;
                 } catch {
                   convertedWithSharp = false;
@@ -2369,10 +2419,10 @@ async function startServer() {
                     '-quality',
                     '82',
                     '-define',
-                    'webp:method=4',
+                    'webp:method=3',
                     tmpFile,
                   ],
-                  { timeout: 12000 }
+                  { timeout: 8000 }
                 );
               }
               await fs.rename(tmpFile, cacheFile);
@@ -2394,74 +2444,43 @@ async function startServer() {
     return existsSync(cacheFile) ? { cacheKey, cacheFile, etag } : null;
   };
 
-  // Non-blocking startup warm-up so critical logos, hero banners, and member portraits hit WebP cache immediately
+  // Gentle delayed background warm-up ONLY for tiny essential brand marks & 160px avatars (never blocks boot)
   const warmCoreMediaOptCache = async () => {
     const coreTargets: Array<{ file: string; width: number }> = [
-      { file: 'PRIZEFORDICEBKnoBG_f582355f.png', width: 480 },
-      { file: 'PRIZEFORDICEWTnoBG_29681887.png', width: 480 },
       { file: 'PRIZEFORDICEBKnoBG_f582355f.png', width: 160 },
-      { file: 'PRIZEGALLERYBK-Photoroom_61b5153e.png', width: 480 },
-      { file: 'PRIZEGALLERYWT-Photoroom_35bede9d.png', width: 480 },
-      { file: 'DICETUBEBK-Photoroom_63650f97.png', width: 480 },
-      { file: 'DICETUBEWT-Photoroom_c644f3c9.png', width: 480 },
+      { file: 'PRIZEFORDICEWTnoBG_29681887.png', width: 160 },
       { file: 'DICEPURPLE_1fa45834.png', width: 160 },
-      { file: '_______e3d7847a.png', width: 1280 },
-      { file: '_______e3d7847a.png', width: 800 },
-      { file: 'BANNER-SISTER_d2d2decb.png', width: 1600 },
-      { file: 'BANNER-SISTER_d2d2decb.png', width: 800 },
-      { file: 'BANNER-TEACHME_04fa8716.png', width: 1600 },
-      { file: 'BANNER-TEACHME_04fa8716.png', width: 800 },
-      { file: 'BTS_SISTER_fbd6989a.jpg', width: 1280 },
-      { file: 'BTS_SISTER_fbd6989a.jpg', width: 800 },
-      { file: 'X2Twitter.com_HYWINtUawAAW1vk_d2df071a.jpg', width: 800 },
-      { file: 'X2Twitter.com_HYWINtSbUAAnaTW_7ede1c30.jpg', width: 800 },
-      { file: 'DICE_26f69836.png', width: 800 },
-      { file: 'DICEBLUE_fa3c7675.png', width: 800 },
-      { file: 'DICERED_41e8cdc1.png', width: 800 },
       { file: 'ALEX_47ed7159.png', width: 160 },
-      { file: 'ALEX_47ed7159.png', width: 480 },
       { file: 'APO_7ea5e976.png', width: 160 },
-      { file: 'APO_7ea5e976.png', width: 480 },
       { file: 'CHEESE_78fd5ea5.png', width: 160 },
-      { file: 'CHEESE_78fd5ea5.png', width: 480 },
       { file: 'FRAME_77d21d59.png', width: 160 },
-      { file: 'FRAME_77d21d59.png', width: 480 },
       { file: 'JAY_e5dcc726.png', width: 160 },
-      { file: 'JAY_e5dcc726.png', width: 480 },
       { file: 'JISANG_a066692e.png', width: 160 },
-      { file: 'JISANG_a066692e.png', width: 480 },
       { file: 'MADDOC_1dfb81b7.png', width: 160 },
-      { file: 'MADDOC_1dfb81b7.png', width: 480 },
       { file: 'MIN_6a8944f1.png', width: 160 },
-      { file: 'MIN_6a8944f1.png', width: 480 },
       { file: 'OBO_0e1036c2.png', width: 160 },
-      { file: 'OBO_0e1036c2.png', width: 480 },
       { file: 'OTTO_b37eaa80.png', width: 160 },
-      { file: 'OTTO_b37eaa80.png', width: 480 },
     ];
-    for (let i = 0; i < coreTargets.length; i += 4) {
-      const batch = coreTargets.slice(i, i + 4);
-      await Promise.all(
-        batch.map(async (item) => {
-          const cleanSrc = `/assets/aistudio/${item.file}`;
-          const absPath = path.resolve(aistudioAssetsDir, item.file);
-          if (!absPath.startsWith(aistudioAssetsDir + path.sep) || !existsSync(absPath)) return;
-          try {
-            const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width);
-            if (resCache && mediaOptRamBytes < MEDIA_OPT_RAM_MAX_BYTES * 0.55) {
-              const buf = await fs.readFile(resCache.cacheFile).catch(() => null);
-              if (buf) setMediaOptRamCache(resCache.cacheKey, buf, resCache.etag);
-            }
-          } catch {
-            // Ignore non-critical warm-up failures
+    for (const item of coreTargets) {
+      const cleanSrc = `/assets/aistudio/${item.file}`;
+      const absPath = path.resolve(aistudioAssetsDir, item.file);
+      if (absPath.startsWith(aistudioAssetsDir + path.sep) && existsSync(absPath)) {
+        try {
+          const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width);
+          if (resCache && mediaOptRamBytes < MEDIA_OPT_RAM_MAX_BYTES * 0.45) {
+            const buf = await fs.readFile(resCache.cacheFile).catch(() => null);
+            if (buf) setMediaOptRamCache(resCache.cacheKey, buf, resCache.etag);
           }
-        })
-      );
+        } catch {
+          // Ignore non-critical warm-up failures
+        }
+      }
+      await new Promise((r) => setTimeout(r, 80));
     }
   };
   setTimeout(() => {
     void warmCoreMediaOptCache();
-  }, 450);
+  }, 4500);
 
   app.get('/api/media/opt', async (req: Request, res: Response) => {
     const rawSrc = typeof req.query.src === 'string' ? req.query.src.trim() : '';
@@ -2495,10 +2514,14 @@ async function startServer() {
       if (rel && !rel.includes('..')) {
         try {
           const sbConfig = getSupabaseConfig();
-          if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+          if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
             const sb = createServerSupabaseClient();
             if (sb) {
-              const dl = await sb.storage.from('pfd-media').download(rel);
+              const dl = await withTimeout(
+                sb.storage.from('pfd-media').download(rel),
+                2500,
+                `Supabase media opt timeout (${rel})`
+              );
               if (!dl.error && dl.data) {
                 const buf = Buffer.from(await dl.data.arrayBuffer());
                 const targetPublic = path.resolve(uploadsDir, rel);
@@ -2513,10 +2536,16 @@ async function startServer() {
                   await fs.writeFile(targetData, buf);
                   if (!sourcePath) sourcePath = targetData;
                 }
+              } else if (
+                dl.error &&
+                /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
+              ) {
+                supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
               }
             }
           }
         } catch {
+          supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
           // Continue to orphan fallback check
         }
         if (!sourcePath) {
@@ -2675,6 +2704,7 @@ async function startServer() {
     }, 25_000);
 
     req.on('close', cleanup);
+    req.on('aborted', cleanup);
     res.on('close', cleanup);
     res.on('error', cleanup);
   });
@@ -5955,7 +5985,9 @@ async function startServer() {
         isAutoBuildingDist = false;
       });
     };
-    ensureBackgroundDistBuild();
+    if (process.env.AUTO_BUILD_DIST === 'true') {
+      ensureBackgroundDistBuild();
+    }
 
     app.use(express.static(publicPath, { index: false, maxAge: '1d' }));
 

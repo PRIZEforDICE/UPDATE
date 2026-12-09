@@ -10,15 +10,23 @@ import {
   Flame,
   GraduationCap,
   Hash,
+  Headphones,
   Image as ImageIcon,
+  Mail,
   Snowflake,
   User,
   Users,
   X,
+  Youtube,
   ZoomIn,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  OFFICIAL_DICE_STREAMING_LINKS,
+  OFFICIAL_DICE_YOUTUBE_CHANNELS,
+  OFFICIAL_SONRAY_EMAILS,
+} from '../data/artists';
 import {
   ALL_MEMBER_HASHTAGS,
   ArtistMember,
@@ -958,14 +966,14 @@ export function DicePages({
             <span className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8]">
               {isEn ? 'Official DICE Channels (SONRAY MUSIC):' : 'ช่องทางทางการของ DICE (SONRAY MUSIC):'}
             </span>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               {socialLinks.map((link) => (
                 <a
                   key={link.label}
                   href={link.url}
                   target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#251D40] border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-medium text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] dark:hover:bg-[#2E2450] transition-colors"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#251D40] border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-medium text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] dark:hover:bg-[#2E2450] transition-colors whitespace-nowrap shrink-0"
                 >
                   <span>
                     {link.label}: {link.handle}
@@ -973,6 +981,70 @@ export function DicePages({
                   <ExternalLink className="w-3 h-3" />
                 </a>
               ))}
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#E6E3EF] dark:border-[#282438] grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div className="rounded-xl bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#282438] p-3.5 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                <Youtube className="w-4 h-4 text-rose-500" />
+                <span>YouTube Channels</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {OFFICIAL_DICE_YOUTUBE_CHANNELS.map((ch) => (
+                  <a
+                    key={ch.id}
+                    href={ch.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF8FF] dark:bg-[#14111F] border border-[#E6E0F5] dark:border-[#2C2545] text-xs font-medium text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{ch.label}</span>
+                    <ArrowUpRight className="w-3 h-3 opacity-75" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#282438] p-3.5 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                <Headphones className="w-4 h-4 text-[#6D4AFF]" />
+                <span>Streaming Platforms</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {OFFICIAL_DICE_STREAMING_LINKS.map((st) => (
+                  <a
+                    key={st.id}
+                    href={st.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF8FF] dark:bg-[#14111F] border border-[#E6E0F5] dark:border-[#2C2545] text-xs font-medium text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>{st.label}</span>
+                    <ArrowUpRight className="w-3 h-3 opacity-75" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#282438] p-3.5 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                <Mail className="w-4 h-4 text-[#6D4AFF]" />
+                <span>SONRAY MUSIC Emails</span>
+              </div>
+              <div className="space-y-1 text-[11px]">
+                {OFFICIAL_SONRAY_EMAILS.map((em) => (
+                  <div key={em.id} className="flex items-center justify-between gap-2">
+                    <span className="text-[#777584] dark:text-[#A19DB2] truncate">{em.department}</span>
+                    <a
+                      href={`mailto:${em.email}`}
+                      className="font-mono font-medium text-[#4930A8] dark:text-[#C5B6FF] hover:underline shrink-0"
+                    >
+                      {em.email}
+                    </a>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 

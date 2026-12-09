@@ -10,9 +10,16 @@ DirectoryIndex index.html
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
-  RewriteCond %{HTTP_HOST} ^(www\.)?prizefordice\.com$ [NC]
+  RewriteCond %{HTTP_HOST} ^www\.prizefordice\.com$ [NC]
+  RewriteRule ^ https://prizefordice.com%{REQUEST_URI} [L,R=301]
+
+  RewriteCond %{HTTP_HOST} ^prizefordice\.com$ [NC]
+  RewriteCond %{SERVER_PORT} =80 [OR]
+  RewriteCond %{HTTP:X-Forwarded-Proto} =http [NC]
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteCond %{HTTP:X-Forwarded-Ssl} !on [NC]
+  RewriteCond %{HTTP:CF-Visitor} !"scheme":"https" [NC]
   RewriteRule ^ https://prizefordice.com%{REQUEST_URI} [L,R=301]
 
   RewriteRule ^index\.html$ - [L]

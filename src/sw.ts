@@ -2,7 +2,7 @@ import { clientsClaim } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { cleanupOutdatedCaches, precacheAndRoute, type PrecacheEntry } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, NetworkOnly, StaleWhileRevalidate } from 'workbox-strategies';
+import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
 
 interface SwGlobalScope {
   __WB_MANIFEST: Array<PrecacheEntry | string>;
@@ -72,9 +72,39 @@ function isSensitiveOrDynamicPath(pathname: string): boolean {
   );
 }
 
-// Navigation requests: always use NetworkOnly so News, Schedule, Gallery, Member, and Admin data
-// are never served stale. Only fall back to precached /offline.html when truly offline.
-const networkOnlyNav = new NetworkOnly();
+// Navigation requests: always prefer fresh network with a strict timeout so stalled connections
+// or reverse-proxy hiccups never lock browser tabs spinning indefinitely.
+const NAV_TIMEOUT_MS = 10_000;
+
+async function fetchNavigationWithTimeout(
+  event: unknown,
+  request: Request
+): Promise<Response> {
+  const preloadPromise = (event as { preloadResponse?: Promise<Response | undefined> })
+    ?.preloadResponse;
+  if (preloadPromise) {
+    try {
+      const preloadResp = await Promise.race([
+        preloadPromise,
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3500)),
+      ]);
+      if (preloadResp) {
+        return preloadResp;
+      }
+    } catch {
+      // Ignore preload errors and continue with direct bounded fetch
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NAV_TIMEOUT_MS);
+  try {
+    const netReq = new Request(request, { signal: controller.signal });
+    return await fetch(netReq);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 registerRoute(
   ({ request, url }) => {
@@ -93,20 +123,14 @@ registerRoute(
   },
   async ({ event, request }) => {
     try {
-      const preloadResp = await (event as { preloadResponse?: Promise<Response | undefined> })
-        ?.preloadResponse;
-      if (preloadResp) {
-        return preloadResp;
-      }
-      const response = await networkOnlyNav.handle({ event, request });
-      return response;
+      return await fetchNavigationWithTimeout(event, request);
     } catch {
       const cachedOffline = await caches.match(OFFLINE_FALLBACK_URL, { ignoreSearch: true });
       if (cachedOffline) {
         return cachedOffline;
       }
       return new Response(
-        '<!doctype html><html lang="th"><meta charset="utf-8"><title>Offline · PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>คุณกำลังออฟไลน์อยู่</h1><p>กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">ลองใหม่</button></body></html>',
+        '<!doctype html><html lang="th"><meta charset="utf-8"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>การเชื่อมต่อใช้เวลานานเกินไป</h1><p>กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">โหลดหน้าใหม่</button></body></html>',
         {
           status: 503,
           headers: { 'Content-Type': 'text/html; charset=utf-8' },

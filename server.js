@@ -16,8 +16,7 @@ const tsEntryPath = path.join(__dirname, 'server.ts');
 async function startEntry() {
   const shouldBuildBundle =
     existsSync(tsEntryPath) &&
-    (!existsSync(bundlePath) ||
-      statSync(tsEntryPath).mtimeMs > statSync(bundlePath).mtimeMs);
+    (!existsSync(bundlePath) || process.env.FORCE_REBUILD_SERVER === '1');
 
   if (shouldBuildBundle) {
     try {

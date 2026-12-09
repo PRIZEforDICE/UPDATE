@@ -146,7 +146,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                 const isVideo = isVideoMediaUrl(banner.image);
                 const isCurrent = idx === safeIndex;
                 const isNext = banners.length > 1 && idx === (safeIndex + 1) % banners.length;
-                const shouldAttachVideo = isCurrent || isNext;
+                const shouldAttachVideo = isCurrent;
                 const directUrl = resolveAppAssetUrl(banner.image);
                 const fastBannerUrl = resolveOptimizedImageUrl(banner.image, 1280);
                 const bannerSrcSet = resolveOptimizedImageSrcSet(banner.image, 1280);
@@ -184,7 +184,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
                         autoPlay={isCurrent}
                         loop
                         playsInline
-                        preload={isCurrent ? 'auto' : isNext ? 'metadata' : 'none'}
+                        preload={isCurrent ? 'metadata' : 'none'}
                         className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.015]"
                       />
                     ) : (

@@ -86,10 +86,23 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
   let retryDelayMs = 2000;
   let closed = false;
 
-  const connect = () => {
-    if (closed) return;
+  const closeStream = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     try {
       es?.close();
+    } catch {
+      // ignore
+    }
+    es = null;
+  };
+
+  const connect = () => {
+    if (closed || es) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    try {
       es = new EventSource('/api/galaxy/stream');
       es.addEventListener('open', () => {
         retryDelayMs = 2000;
@@ -106,41 +119,48 @@ export function subscribeGalaxyStream(onEvent: (evt: GalaxyStreamEvent) => void)
         }
       });
       es.onerror = () => {
-        if (closed) return;
-        try {
-          es?.close();
-        } catch {
-          // ignore
+        closeStream();
+        if (closed || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+          return;
         }
-        es = null;
-        if (reconnectTimer === null) {
-          const wait = retryDelayMs;
-          retryDelayMs = Math.min(20_000, Math.round(retryDelayMs * 1.6));
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = null;
-            connect();
-          }, wait);
-        }
+        const wait = retryDelayMs;
+        retryDelayMs = Math.min(20_000, Math.round(retryDelayMs * 1.6));
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, wait);
       };
     } catch {
       es = null;
     }
   };
 
+  const onVisibility = () => {
+    if (closed) return;
+    if (document.visibilityState === 'hidden') {
+      closeStream();
+    } else if (document.visibilityState === 'visible') {
+      connect();
+    }
+  };
+
+  const onPageHide = () => {
+    closeStream();
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility);
+  }
+  window.addEventListener('pagehide', onPageHide);
   connect();
 
   return () => {
     closed = true;
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibility);
     }
-    try {
-      es?.close();
-    } catch {
-      // ignore
-    }
-    es = null;
+    window.removeEventListener('pagehide', onPageHide);
+    closeStream();
   };
 }
 
