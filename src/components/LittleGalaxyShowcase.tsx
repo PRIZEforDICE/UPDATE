@@ -38,6 +38,7 @@ export function LittleGalaxyShowcase({ onEnterGalaxy }: LittleGalaxyShowcaseProp
           viewport={{ once: true, amount: 0.12 }}
           transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           onMouseEnter={preloadGalaxy}
+          onTouchStart={preloadGalaxy}
           onFocusCapture={preloadGalaxy}
           className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-[radial-gradient(ellipse_at_top,#1D1148_0%,#0E0728_52%,#050212_100%)] border border-[#433185]/80 text-white px-5 py-12 sm:px-10 sm:py-16 lg:py-20 shadow-[0_26px_72px_-20px_rgba(37,20,96,0.68)]"
         >

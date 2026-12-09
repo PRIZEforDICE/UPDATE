@@ -496,31 +496,26 @@ body {
 @keyframes galaxyStarBloom {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.9);
-    filter: blur(8px);
+    transform: translate3d(0, 12px, 0) scale(0.94);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0px);
   }
 }
 
 @keyframes galaxyComposeUnfold {
   0% {
     opacity: 0;
-    transform: translate3d(0, 26px, 0) scale(0.88);
-    filter: blur(10px);
+    transform: translate3d(0, 20px, 0) scale(0.92);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: translate3d(0, -2px, 0) scale(1.012);
-    filter: blur(0px);
+    transform: translate3d(0, -1px, 0) scale(1.01);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0px);
   }
 }
 
@@ -586,13 +581,11 @@ body {
 @keyframes galaxyWelcomeRise {
   0% {
     opacity: 0;
-    transform: translate3d(0, 14px, 0);
-    filter: blur(4px);
+    transform: translate3d(0, 14px, 0) scale(0.98);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
-    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

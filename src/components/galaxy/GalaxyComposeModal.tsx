@@ -8,6 +8,7 @@ interface GalaxyComposeModalProps {
   defaultSenderName?: string;
   memberToken?: string | null;
   onClose: () => void;
+  onStarCreated?: (star: GalaxyMessageStar) => void;
   onStarLaunched: (star: GalaxyMessageStar) => void;
 }
 
@@ -15,6 +16,7 @@ export function GalaxyComposeModal({
   defaultSenderName = '',
   memberToken,
   onClose,
+  onStarCreated,
   onStarLaunched,
 }: GalaxyComposeModalProps) {
   const { isEn } = useLanguage();
@@ -44,6 +46,7 @@ export function GalaxyComposeModal({
         memberToken
       );
       setLaunchedStar(res.star);
+      onStarCreated?.(res.star);
     } catch (err) {
       setErrorMsg(translateGalaxyError((err as Error).message, isEn));
     } finally {
@@ -69,7 +72,7 @@ export function GalaxyComposeModal({
           role="dialog"
           aria-modal="true"
           onClick={(e) => e.stopPropagation()}
-          className="galaxy-compose-unfold relative w-full max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/20 bg-[#120A2A]/64 backdrop-blur-2xl px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_20px_76px_rgba(6,3,20,0.7),0_0_54px_rgba(109,74,255,0.24)]"
+          className="galaxy-compose-unfold relative w-full max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/22 bg-[#120A2A]/82 backdrop-blur-md px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_20px_76px_rgba(6,3,20,0.7),0_0_54px_rgba(109,74,255,0.24)]"
         >
           <div
             aria-hidden="true"

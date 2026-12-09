@@ -22,6 +22,7 @@ import {
   buildSitemapXml,
   handleMcpJsonRpc,
   injectSeoAndSsrIntoHtml,
+  isCrawlerOrBotUserAgent,
   isKnownSpaRoute,
   isStaticFileLikePath,
   normalizeRoutePath,
@@ -1956,6 +1957,18 @@ async function syncUploadSubdirBidirectional(dirA: string, dirB: string): Promis
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (rawHost === 'www.prizefordice.com' || (rawHost === 'prizefordice.com' && req.protocol === 'http')) {
+      const targetUrl = `https://prizefordice.com${req.originalUrl || '/'}`;
+      res.redirect(301, targetUrl);
+      return;
+    }
+    next();
+  });
   const PORT = Number(process.env.PORT) || 3000;
   const HOST = (process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
   const uploadsDir = path.resolve(__dirname, 'public', 'uploads');
@@ -5637,10 +5650,12 @@ async function startServer() {
       try {
         const origin = resolveSiteOrigin(req);
         const cmsState = await readCmsStateFile(cmsStateFile).catch(() => ({}));
-        const isNotFound = !isKnownSpaRoute(pathname);
+        const isNotFound = !isKnownSpaRoute(pathname, cmsState);
         const statusCode = isNotFound ? 404 : 200;
 
-        safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
+        const isCrawler = isCrawlerOrBotUserAgent(req.headers['user-agent']);
+
+        safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding, User-Agent');
         safeSetHeader(res, 'Link', buildLinkHeader(origin, pathname));
         safeSetHeader(res, 'Cache-Control', 'no-cache');
 
@@ -5662,7 +5677,8 @@ async function startServer() {
           pathname,
           cmsState,
           isNotFound,
-          runtimeClientConfig
+          runtimeClientConfig,
+          { includeVisibleSsrBody: isCrawler }
         );
         await sendTextOrHtmlWithGzip(req, res, statusCode, html, 'text/html; charset=utf-8');
       } catch (err) {
@@ -5860,16 +5876,23 @@ async function startServer() {
           return;
         }
 
-        const isNotFound = !isKnownSpaRoute(pathname) && pathname !== '/index.html';
         const effectivePath = pathname === '/index.html' ? '/' : pathname;
         const isAdminPage = effectivePath === '/admin' || effectivePath.startsWith('/admin/');
-        const statusCode = isNotFound ? 404 : 200;
         const wantsMd = acceptsMarkdown(req);
-        const ssrKey = `${origin}|${effectivePath}|${wantsMd ? 'md' : 'html'}|${statusCode}`;
+        const isCrawler = !wantsMd && isCrawlerOrBotUserAgent(req.headers['user-agent']);
+        const needsDynamicCmsCheck =
+          effectivePath.startsWith('/news/') || effectivePath.startsWith('/schedule/');
+        const preloadedCmsState = needsDynamicCmsCheck
+          ? await readCmsStateFile(cmsStateFile).catch(() => ({}))
+          : undefined;
+        const isNotFound =
+          !isKnownSpaRoute(pathname, preloadedCmsState) && pathname !== '/index.html';
+        const statusCode = isNotFound ? 404 : 200;
+        const ssrKey = `${origin}|${effectivePath}|${wantsMd ? 'md' : isCrawler ? 'bot-html' : 'html'}|${statusCode}`;
 
         const cachedSsr = !isAdminPage ? ssrHtmlCache.get(ssrKey) : undefined;
         if (cachedSsr && Date.now() - cachedSsr.builtAt < SSR_CACHE_TTL_MS) {
-          safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
+          safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding, User-Agent');
           safeSetHeader(res, 'Link', cachedSsr.linkHeader);
           safeSetHeader(res, 'Cache-Control', 'no-cache');
           sendCachedBufferResponse(req, res, cachedSsr, cachedSsr.contentType, cachedSsr.statusCode);
@@ -5880,7 +5903,9 @@ async function startServer() {
         if (!buildPromise) {
           buildPromise = (async (): Promise<SsrHtmlCacheEntry | null> => {
             const [cmsState, templateHtml] = await Promise.all([
-              readCmsStateFile(cmsStateFile).catch(() => ({})),
+              preloadedCmsState
+                ? Promise.resolve(preloadedCmsState)
+                : readCmsStateFile(cmsStateFile).catch(() => ({})),
               wantsMd ? Promise.resolve('md') : readDistIndexTemplate(),
             ]);
             if (!wantsMd && !templateHtml) {
@@ -5902,7 +5927,8 @@ async function startServer() {
                   effectivePath,
                   cmsState,
                   isNotFound,
-                  runtimeClientConfig
+                  runtimeClientConfig,
+                  { includeVisibleSsrBody: isCrawler }
                 );
             const raw = Buffer.from(body, 'utf8');
             const etag = `"${crypto.createHash('sha1').update(raw).digest('hex')}"`;
@@ -5947,7 +5973,7 @@ async function startServer() {
           return;
         }
 
-        safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
+        safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding, User-Agent');
         safeSetHeader(res, 'Link', builtSsr.linkHeader);
         safeSetHeader(
           res,

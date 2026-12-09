@@ -262,10 +262,31 @@ export function PrizeGuidePage({ onNavigate }: PrizeGuidePageProps) {
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
 
   const handleCopyEmail = (email: string) => {
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = email;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Ignore fallback failure
+      }
+    };
     try {
-      void navigator.clipboard?.writeText(email);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard.writeText(email).catch(() => {
+          fallbackCopy();
+        });
+      } else {
+        fallbackCopy();
+      }
     } catch {
-      // Ignore clipboard failure in restricted contexts
+      fallbackCopy();
     }
     setCopiedEmail(email);
     window.setTimeout(() => {

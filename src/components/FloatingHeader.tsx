@@ -35,6 +35,7 @@ import { useMemberAuth } from '../context/MemberAuthContext';
 import { MegaMenuColumn, MegaMenuSpotlight, NavMenuItem } from '../types/cms';
 import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
 import { PWAInstallButton } from './PWAInstallControls';
+import { useBodyScrollLock } from './ModalPortal';
 import { PrizeVerifiedBadge } from './PrizeVerifiedBadge';
 import { SmartMedia } from './SmartMedia';
 
@@ -114,16 +115,12 @@ export function FloatingHeader({
   const headerWrapperRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
+  useBodyScrollLock(isMobileOpen);
+
   useEffect(() => {
     if (!isMobileOpen) {
       setIsMobileLangOpen(false);
-      return;
     }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
   }, [isMobileOpen]);
 
   useEffect(() => {
@@ -144,7 +141,7 @@ export function FloatingHeader({
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: PointerEvent) => {
       if (
         headerWrapperRef.current &&
         !headerWrapperRef.current.contains(event.target as Node)
@@ -162,10 +159,10 @@ export function FloatingHeader({
         setIsProfileMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       window.removeEventListener('keydown', handleKeyDown);
       if (closeTimerRef.current) {
         window.clearTimeout(closeTimerRef.current);
@@ -841,10 +838,19 @@ export function FloatingHeader({
                     };
 
                     return (
-                      <button
+                      <a
                         key={item.id}
-                        type="button"
-                        onClick={() => handleLinkClick(item.href)}
+                        href={item.href}
+                        target={isExternal ? '_blank' : undefined}
+                        rel={isExternal ? 'noopener noreferrer' : undefined}
+                        onClick={(e) => {
+                          if (!isExternal && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            handleLinkClick(item.href);
+                          } else if (isExternal) {
+                            setIsMobileOpen(false);
+                          }
+                        }}
                         className={`min-h-[46px] px-3 py-2 rounded-2xl border text-left text-xs font-semibold transition-colors flex items-center gap-2.5 min-w-0 cursor-pointer ${
                           isActive
                             ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-[0_8px_20px_-8px_rgba(109,74,255,0.6)]'
@@ -862,7 +868,7 @@ export function FloatingHeader({
                         </span>
                         <span className="truncate flex-1">{item.label}</span>
                         {isExternal && <ArrowUpRight className="w-3.5 h-3.5 opacity-65 shrink-0" />}
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -929,10 +935,19 @@ export function FloatingHeader({
                                   ? currentPath === '/'
                                   : currentPath === link.href || currentPath.startsWith(`${link.href}/`));
                               return (
-                                <button
+                                <a
                                   key={link.id}
-                                  type="button"
-                                  onClick={() => handleLinkClick(link.href)}
+                                  href={link.href}
+                                  target={isExternal ? '_blank' : undefined}
+                                  rel={isExternal ? 'noopener noreferrer' : undefined}
+                                  onClick={(e) => {
+                                    if (!isExternal && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                      e.preventDefault();
+                                      handleLinkClick(link.href);
+                                    } else if (isExternal) {
+                                      setIsMobileOpen(false);
+                                    }
+                                  }}
                                   className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center justify-between gap-1.5 min-w-0 transition-colors cursor-pointer ${
                                     isLinkActive
                                       ? 'bg-[#EFEAFF] dark:bg-[#271F47] text-[#4930A8] dark:text-[#D5C9FF] font-semibold'
@@ -943,7 +958,7 @@ export function FloatingHeader({
                                   {isExternal && (
                                     <ArrowUpRight className="w-3.5 h-3.5 opacity-65 shrink-0" />
                                   )}
-                                </button>
+                                </a>
                               );
                             })}
                           </div>
@@ -986,27 +1001,42 @@ export function FloatingHeader({
 
                     {openMobileCategory === 'info-support' && (
                       <div className="px-3 pb-3 pt-1 bg-white/75 dark:bg-[#14111F]/70 grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleLinkClick('/about')}
-                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        <a
+                          href="/about"
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              handleLinkClick('/about');
+                            }
+                          }}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] flex items-center justify-center cursor-pointer truncate"
                         >
                           {isEn ? 'About' : 'เกี่ยวกับ'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLinkClick('/contact')}
-                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        </a>
+                        <a
+                          href="/contact"
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              handleLinkClick('/contact');
+                            }
+                          }}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] flex items-center justify-center cursor-pointer truncate"
                         >
                           {isEn ? 'Contact' : 'ติดต่อ'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLinkClick('/help')}
-                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] text-center cursor-pointer truncate"
+                        </a>
+                        <a
+                          href="/help"
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              handleLinkClick('/help');
+                            }
+                          }}
+                          className="min-h-[40px] px-2 rounded-xl bg-[#F8F6FC] dark:bg-[#1D192B] text-xs font-medium text-[#22212A] dark:text-[#E8E5F5] hover:text-[#6D4AFF] flex items-center justify-center cursor-pointer truncate"
                         >
                           {isEn ? 'Help' : 'ช่วยเหลือ'}
-                        </button>
+                        </a>
                       </div>
                     )}
                   </div>

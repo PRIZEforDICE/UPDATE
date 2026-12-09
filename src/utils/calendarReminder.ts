@@ -242,10 +242,11 @@ export function downloadScheduleIcs(
 
   link.href = objectUrl;
   link.download = `${safeSlug || 'dice-schedule'}-${range.ymdStart}.ics`;
+  link.rel = 'noopener';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
 }
 
 const MY_REMINDERS_STORAGE_KEY = 'pfd_my_schedule_reminders_v1';

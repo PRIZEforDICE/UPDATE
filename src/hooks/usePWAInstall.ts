@@ -103,13 +103,29 @@ export function usePWAInstall() {
     window.addEventListener('pfd-pwa-prompt-ready', syncEarlyPrompt);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
-    mediaQuery?.addEventListener('change', handleDisplayModeChange);
+    try {
+      if (mediaQuery && typeof mediaQuery.addEventListener === 'function') {
+        mediaQuery.addEventListener('change', handleDisplayModeChange);
+      } else if (mediaQuery && typeof mediaQuery.addListener === 'function') {
+        mediaQuery.addListener(handleDisplayModeChange);
+      }
+    } catch {
+      // Ignore MediaQueryList listener unsupported browsers
+    }
 
     return () => {
       window.removeEventListener('pfd-pwa-prompt-ready', syncEarlyPrompt);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
-      mediaQuery?.removeEventListener('change', handleDisplayModeChange);
+      try {
+        if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
+          mediaQuery.removeEventListener('change', handleDisplayModeChange);
+        } else if (mediaQuery && typeof mediaQuery.removeListener === 'function') {
+          mediaQuery.removeListener(handleDisplayModeChange);
+        }
+      } catch {
+        // Ignore MediaQueryList cleanup errors
+      }
     };
   }, []);
 

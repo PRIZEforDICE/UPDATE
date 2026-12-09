@@ -197,13 +197,18 @@ export function NewsSection({
             )}
 
             {!isFullPage && onOpenFullPage && (
-              <button
-                type="button"
-                onClick={onOpenFullPage}
-                className="px-5 py-2.5 rounded-full border border-[#DFD6FF]/85 dark:border-[#392E63] bg-[#EFEAFF] dark:bg-[#251D40] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] transition-colors cursor-pointer"
+              <a
+                href="/news"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    onOpenFullPage();
+                  }
+                }}
+                className="px-5 py-2.5 rounded-full border border-[#DFD6FF]/85 dark:border-[#392E63] bg-[#EFEAFF] dark:bg-[#251D40] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] transition-colors cursor-pointer inline-flex items-center"
               >
                 {isEn ? 'All News →' : 'อ่านข่าวทั้งหมด →'}
-              </button>
+              </a>
             )}
           </div>
         </motion.div>

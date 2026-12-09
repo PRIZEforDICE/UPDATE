@@ -895,9 +895,14 @@ export function ScheduleSection({
             </div>
           ) : (
             onOpenFullPage && (
-              <button
-                type="button"
-                onClick={onOpenFullPage}
+              <a
+                href="/schedule"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    onOpenFullPage();
+                  }
+                }}
                 className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl sm:rounded-full bg-[#6D4AFF] hover:bg-[#5B35F0] text-white text-xs sm:text-sm font-semibold shadow-[0_12px_28px_-10px_rgba(109,74,255,0.55)] transition-colors cursor-pointer self-stretch lg:self-end whitespace-nowrap"
               >
                 <CalendarIcon className="w-4 h-4 shrink-0" />
@@ -907,7 +912,7 @@ export function ScheduleSection({
                     : `ดูปฏิทินตารางงานเต็ม (${events.length} งาน)`}
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
+              </a>
             )
           )}
         </div>
@@ -959,14 +964,19 @@ export function ScheduleSection({
                   </p>
                 </div>
                 {onOpenFullPage && (
-                  <button
-                    type="button"
-                    onClick={onOpenFullPage}
+                  <a
+                    href="/schedule"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        onOpenFullPage();
+                      }
+                    }}
                     className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl sm:rounded-full bg-[#EFEAFF] dark:bg-[#261E42] border border-[#DFD6FF]/85 dark:border-[#392E63] hover:bg-[#6D4AFF] text-[#4930A8] dark:text-[#D5C9FF] hover:text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <span>{isEn ? 'Browse Full Calendar' : 'เปิดปฏิทินตารางงานทั้งหมด'}</span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                  </button>
+                  </a>
                 )}
               </div>
             ) : (

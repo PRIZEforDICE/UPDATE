@@ -67,7 +67,7 @@ export function GalaxyMessageModal({ star, onClose }: GalaxyMessageModalProps) {
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="galaxy-star-bloom relative w-full max-w-[420px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/20 bg-[#100826]/54 backdrop-blur-2xl px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_18px_70px_rgba(6,3,20,0.62),0_0_52px_rgba(109,74,255,0.22)]"
+        className="galaxy-star-bloom relative w-full max-w-[420px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-[#C4B5FD]/22 bg-[#100826]/78 backdrop-blur-md px-5 py-5 sm:px-7 sm:py-7 text-[#F8F6FF] shadow-[0_18px_70px_rgba(6,3,20,0.62),0_0_52px_rgba(109,74,255,0.22)]"
       >
         <div
           aria-hidden="true"

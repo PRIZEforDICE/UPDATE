@@ -157,17 +157,22 @@ export function ArtistInfoSection({
 
             <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-3 sm:gap-3.5">
               {members.map((member) => (
-                <button
+                <a
                   key={member.id}
-                  type="button"
-                  onClick={onOpenFullPage}
+                  href="/dice/members"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && onOpenFullPage) {
+                      e.preventDefault();
+                      onOpenFullPage();
+                    }
+                  }}
                   className="group flex flex-col items-center text-center p-2.5 rounded-2xl border border-transparent hover:border-[#DFD6FF] dark:hover:border-[#342B59] hover:bg-[#F8F5FF]/70 dark:hover:bg-[#1B172C]/70 transition-[transform,background-color,border-color] duration-200 hover:-translate-y-0.5 cursor-pointer"
                 >
                   <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 border-[#DFD6FF] dark:border-[#392E63] bg-[#F1ECFF] dark:bg-[#1E1833] shadow-xs group-hover:border-[#6D4AFF] transition-colors shrink-0">
                     {member.photo ? (
                       <SmartMedia
                         src={member.photo}
-                        alt={member.stageName}
+                        alt={`${member.stageName}${member.thaiName ? ` (${member.thaiName})` : ''} — DICE`}
                         optWidth={160}
                         className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
                       />
@@ -190,7 +195,7 @@ export function ArtistInfoSection({
                       </p>
                     )}
                   </div>
-                </button>
+                </a>
               ))}
             </div>
 
@@ -214,9 +219,14 @@ export function ArtistInfoSection({
 
             {onOpenFullPage && (
               <div className="pt-1 flex justify-center">
-                <button
-                  type="button"
-                  onClick={onOpenFullPage}
+                <a
+                  href="/dice/members"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onOpenFullPage();
+                    }
+                  }}
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#6D4AFF]/90 hover:bg-[#5B35F0] text-white text-xs sm:text-sm font-semibold shadow-[0_12px_28px_-10px_rgba(109,74,255,0.55)] transition-colors cursor-pointer"
                 >
                   <span>
@@ -225,7 +235,7 @@ export function ArtistInfoSection({
                       : `เข้าดูข้อมูลศิลปินวง DICE ครบทั้ง ${members.length} คนแบบเต็ม`}
                   </span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
+                </a>
               </div>
             )}
           </div>

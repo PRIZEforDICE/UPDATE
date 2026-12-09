@@ -373,7 +373,12 @@ export function DiceRollGimmick({ picks, onNavigate }: DiceRollGimmickProps) {
   };
 
   const handleStagePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (!e.isPrimary) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is rejected on mobile
+    }
     setIsDraggingCube(true);
     dragStartRef.current = {
       x: e.clientX,
@@ -414,19 +419,37 @@ export function DiceRollGimmick({ picks, onNavigate }: DiceRollGimmickProps) {
     });
   };
 
+  const releaseStageDrag = (el: HTMLDivElement, pointerId?: number) => {
+    dragStartRef.current = null;
+    setIsDraggingCube(false);
+    if (typeof pointerId === 'number') {
+      try {
+        if (typeof el.hasPointerCapture !== 'function' || el.hasPointerCapture(pointerId)) {
+          el.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if not captured
+      }
+    }
+  };
+
   const handleStagePointerUp = (e: PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
     const wasClick = !dragStartRef.current.moved;
-    dragStartRef.current = null;
-    setIsDraggingCube(false);
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore if not captured
-    }
+    releaseStageDrag(e.currentTarget, e.pointerId);
     if (wasClick) {
       handleRoll();
     }
+  };
+
+  const handleStagePointerCancel = (e: PointerEvent<HTMLDivElement>) => {
+    if (pointerRafRef.current !== null) {
+      window.cancelAnimationFrame(pointerRafRef.current);
+      pointerRafRef.current = null;
+    }
+    pendingPointerRef.current = null;
+    setHoverTilt({ x: 0, y: 0 });
+    releaseStageDrag(e.currentTarget, e.pointerId);
   };
 
   return (
@@ -504,6 +527,7 @@ export function DiceRollGimmick({ picks, onNavigate }: DiceRollGimmickProps) {
               onPointerDown={handleStagePointerDown}
               onPointerMove={handleStagePointerMove}
               onPointerUp={handleStagePointerUp}
+              onPointerCancel={handleStagePointerCancel}
               onPointerLeave={() => {
                 if (pointerRafRef.current !== null) {
                   window.cancelAnimationFrame(pointerRafRef.current);

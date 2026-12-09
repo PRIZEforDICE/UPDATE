@@ -8,6 +8,8 @@ export interface RouteSeoMeta {
   breadcrumbLabel: string;
   parentPath?: string;
   noIndex?: boolean;
+  ogType?: 'website' | 'article';
+  ogImage?: string;
 }
 
 export interface PrimarySitelinkItem {
@@ -18,28 +20,28 @@ export interface PrimarySitelinkItem {
 }
 
 export const HOME_DEFAULT_TITLE =
-  'PRIZE FOR DICE - เว็บไซต์ที่จัดทำขึ้นเพื่อประชาสัมพันธ์ข่าวสาร ตารางงาน และผลงานของวง DICE เพื่อให้แฟนคลับและผู้ที่สนใจรู้จัก DICE มากขึ้น';
+  'PRIZE FOR DICE | ข่าวสาร ตารางงาน และผลงานวง DICE (SONRAY MUSIC)';
 
 export const HOME_DEFAULT_DESCRIPTION =
-  'PRIZE FOR DICE - เว็บไซต์ที่จัดทำขึ้นเพื่อประชาสัมพันธ์ข่าวสาร ตารางงาน และผลงานของวง DICE เพื่อให้แฟนคลับและผู้ที่สนใจรู้จัก DICE มากขึ้น';
+  'เว็บไซต์แฟนคลับ PRIZE FOR DICE รวบรวมข่าว DICE ตารางงาน DICE (#DICESCHEDULE) ประวัติสมาชิกทั้ง 10 คน ผลงานเพลง และคลังภาพวงไดซ์ (SONRAY MUSIC)';
 
 export const PRIMARY_SITELINK_ITEMS: PrimarySitelinkItem[] = [
   {
     path: '/schedule',
     navLabel: 'Schedule | ตารางงาน DICE',
-    schemaName: 'Schedule | ตารางงาน DICE (#DICESCHEDULE)',
-    description: 'รวมตารางงาน อีเวนต์ งานเปิด งานปิด และรายการออกอากาศของวง DICE',
+    schemaName: 'ตารางงาน DICE (#DICESCHEDULE)',
+    description: 'อัปเดตตารางงาน DICE งานเปิด งานปิด คอนเสิร์ต และรายการออกอากาศของวงไดซ์',
   },
   {
-    path: '/prize-guide',
-    navLabel: "P'PRIZE Guide | คู่มือแฟนคลับ",
-    schemaName: "P'PRIZE Guide | คู่มือแฟนคลับ DICE",
-    description: 'คู่มือพี่ไพรซ์สำหรับผู้เริ่มต้นติดตามวง DICE และช่องทาง Official',
+    path: '/news',
+    navLabel: 'News | ข่าว DICE',
+    schemaName: 'ข่าว DICE & Updates',
+    description: 'ติดตามข่าวสาร ประกาศสำคัญ ผลงาน และความเคลื่อนไหวล่าสุดของวง DICE',
   },
   {
     path: '/dice/members',
     navLabel: 'DICE Members | สมาชิก 10 คน',
-    schemaName: 'DICE Members | สมาชิกทั้ง 10 คน',
+    schemaName: 'สมาชิกวง DICE ทั้ง 10 คน',
     description: 'ประวัติ ข้อมูล และช่องทางติดตามสมาชิกวง DICE ทั้ง 10 คน (SONRAY MUSIC)',
   },
   {
@@ -49,34 +51,34 @@ export const PRIMARY_SITELINK_ITEMS: PrimarySitelinkItem[] = [
     description: 'รวมผลงานเพลง อัลบั้ม POSSIBILITIES และซิงเกิลยูนิต DICEBLUE / DICERED',
   },
   {
-    path: '/news',
-    navLabel: 'News | ข่าวสาร DICE',
-    schemaName: 'News & Updates | ข่าวสาร DICE',
-    description: 'อัปเดตข่าวสาร ประกาศสำคัญ อีเวนต์ และความเคลื่อนไหวล่าสุดของวง DICE',
-  },
-  {
     path: '/gallery',
     navLabel: 'Gallery | คลังภาพ DICE',
     schemaName: 'Gallery | คลังภาพและวิดีโอ DICE',
-    description: 'คลังภาพถ่ายและวิดีโอโมเมนต์สเตจของวง DICE และแฟนคลับ PRIZE',
+    description: 'คลังภาพถ่ายและวิดีโอโมเมนต์สเตจของวง DICE โดยแฟนคลับ PRIZE',
+  },
+  {
+    path: '/prize-guide',
+    navLabel: "P'PRIZE Guide | คู่มือแฟนคลับ",
+    schemaName: "P'PRIZE Guide | คู่มือแฟนคลับ DICE",
+    description: 'คู่มือเริ่มต้นติดตามวง DICE สำหรับแฟนคลับใหม่และช่องทาง Official',
   },
   {
     path: '/little-galaxy',
     navLabel: 'Little Galaxy | กาแล็กซีแห่งความทรงจำ',
     schemaName: 'A Little Galaxy for DICE — PRIZE FOR DICE',
-    description: 'กาแล็กซีเล็ก ๆ ที่แฟนคลับสามารถฝากข้อความ ความรู้สึก และความทรงจำดี ๆ ถึงน้องไดซ์ทั้ง 10 คน',
+    description: 'กาแล็กซีเล็ก ๆ ที่แฟนคลับสามารถฝากข้อความและกำลังใจถึงน้องไดซ์ทั้ง 10 คน',
   },
   {
     path: '/about',
     navLabel: 'About Website | เกี่ยวกับเว็บ',
     schemaName: 'About Website | เกี่ยวกับ PRIZE FOR DICE',
-    description: 'ข้อมูลความเป็นมาและวัตถุประสงค์ของเว็บไซต์แฟนคลับ PRIZE FOR DICE',
+    description: 'ข้อมูลความเป็นมาและเจตนารมณ์ของเว็บไซต์แฟนคลับ PRIZE FOR DICE',
   },
   {
     path: '/contact',
     navLabel: 'Contact | ติดต่อทีมงาน',
     schemaName: 'Contact | ติดต่อ PRIZE FOR DICE',
-    description: 'ช่องทางติดต่อผู้ดูแลเว็บไซต์ PRIZE FOR DICE',
+    description: 'ช่องทางติดต่อผู้ดูแลเว็บไซต์แฟนคลับ PRIZE FOR DICE',
   },
 ];
 
@@ -88,13 +90,101 @@ export function normalizeSeoPath(rawPath: string): string {
   return clean;
 }
 
+export function slugifySeoSlug(input: string, fallbackPrefix = 'item'): string {
+  const ascii = (input || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0E00-\u0E7F]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+  return ascii || `${fallbackPrefix}-${Date.now()}`;
+}
+
+export function truncateSeoText(text: string, maxLen: number): string {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(10, maxLen - 1)).trim()}…`;
+}
+
+export interface DynamicNewsMetaInput {
+  id: string;
+  slug?: string;
+  title: string;
+  description?: string;
+  displayDate?: string;
+  coverImage?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+}
+
+export function buildNewsItemSeoMeta(item: DynamicNewsMetaInput): RouteSeoMeta {
+  const slugOrId = (item.slug || item.id).trim();
+  const baseTitle = item.seoTitle?.trim()
+    ? item.seoTitle.trim()
+    : `${truncateSeoText(item.title, 62)} | ข่าว DICE — PRIZE FOR DICE`;
+  const rawDesc =
+    item.seoDescription?.trim() ||
+    item.description?.trim() ||
+    `${item.title}${item.displayDate ? ` (${item.displayDate})` : ''} — อ่านข่าวสารและอัปเดตวง DICE บน PRIZE FOR DICE`;
+  return {
+    title: baseTitle,
+    description: truncateSeoText(rawDesc, 160),
+    h1: item.title,
+    lead: truncateSeoText(item.description?.trim() || item.title, 220),
+    pageType: 'NewsArticle',
+    canonicalPath: `/news/${encodeURIComponent(slugOrId)}`,
+    breadcrumbLabel: truncateSeoText(item.title, 42),
+    parentPath: '/news',
+    ogType: 'article',
+    ogImage: item.coverImage?.trim() || undefined,
+  };
+}
+
+export interface DynamicScheduleMetaInput {
+  id: string;
+  title: string;
+  date?: string;
+  timeDisplay?: string;
+  location?: string;
+  relatedArtist?: string;
+  description?: string;
+  posterImage?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+}
+
+export function buildScheduleItemSeoMeta(item: DynamicScheduleMetaInput): RouteSeoMeta {
+  const datePart = item.date ? ` (${item.date})` : '';
+  const baseTitle = item.seoTitle?.trim()
+    ? item.seoTitle.trim()
+    : `${truncateSeoText(item.title, 52)}${datePart} | ตารางงาน DICE`;
+  const locationPart = item.location && item.location !== '-' ? ` สถานที่: ${item.location}` : '';
+  const timePart = item.timeDisplay ? ` เวลา ${item.timeDisplay}` : '';
+  const artistPart = item.relatedArtist ? ` ศิลปิน: ${item.relatedArtist}` : '';
+  const autoDesc = `ตารางงาน DICE วันที่ ${item.date || ''}${timePart} — ${item.title}${locationPart}${artistPart}`.trim();
+  const rawDesc = item.seoDescription?.trim() || item.description?.trim() || autoDesc;
+  return {
+    title: baseTitle,
+    description: truncateSeoText(rawDesc, 160),
+    h1: `${item.title} — ตารางงาน DICE (${item.date || 'TBA'})`,
+    lead: truncateSeoText(item.description?.trim() || autoDesc, 220),
+    pageType: 'WebPage',
+    canonicalPath: `/schedule/${encodeURIComponent(item.id)}`,
+    breadcrumbLabel: truncateSeoText(item.title, 40),
+    parentPath: '/schedule',
+    ogType: 'website',
+    ogImage: item.posterImage?.trim() || undefined,
+  };
+}
+
 export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMeta {
   const pathname = normalizeSeoPath(rawPath);
 
   if (isNotFound) {
     return {
-      title: '404 Page Not Found — PRIZE FOR DICE',
-      description: 'ไม่พบหน้าที่คุณต้องการบนเว็บไซต์ PRIZE FOR DICE (prizefordice.com)',
+      title: 'ไม่พบหน้าที่ต้องการ (404) — PRIZE FOR DICE',
+      description: 'ไม่พบหน้าที่คุณต้องการบนเว็บไซต์แฟนคลับ PRIZE FOR DICE (prizefordice.com)',
       h1: '404 — ไม่พบหน้าที่ต้องการ (Page Not Found)',
       lead: 'ลิงก์หรือเส้นทางที่คุณเปิดไม่มีอยู่ในระบบ กรุณากลับสู่หน้าหลักหรือเลือกหมวดหมู่ที่ต้องการ',
       pageType: 'WebPage',
@@ -127,24 +217,34 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
   }
 
   switch (pathname) {
+    case '/':
+      return {
+        title: HOME_DEFAULT_TITLE,
+        description: HOME_DEFAULT_DESCRIPTION,
+        h1: 'PRIZE FOR DICE — รวมข่าวสาร ตารางงาน และข้อมูลวง DICE โดยแฟนคลับ',
+        lead: 'พื้นที่แฟนคลับอิสระสำหรับติดตามวง DICE (ไดซ์) ค่าย SONRAY MUSIC ทั้งข่าว DICE ตารางงาน #DICESCHEDULE ผลงานเพลง คลังภาพ และประวัติสมาชิกทั้ง 10 คน',
+        pageType: 'WebPage',
+        canonicalPath: '/',
+        breadcrumbLabel: 'Home',
+      };
     case '/about':
       return {
-        title: 'About Website | เกี่ยวกับ PRIZE FOR DICE',
+        title: 'เกี่ยวกับ PRIZE FOR DICE (Fan Website for DICE) — prizefordice.com',
         description:
-          'เกี่ยวกับเว็บไซต์ PRIZE FOR DICE แพลตฟอร์มแฟนคลับอิสระสำหรับข่าวสาร ตารางงาน ผลงาน และข้อมูลสมาชิกวง DICE (SONRAY MUSIC)',
-        h1: 'เกี่ยวกับเว็บไซต์ PRIZE FOR DICE (About Website)',
-        lead: 'แพลตฟอร์มแฟนคลับอิสระที่รวบรวมข่าวสาร ตารางงาน #DICESCHEDULE ผลงานเพลง คลังภาพ และประวัติสมาชิกวง DICE ทั้ง 10 คน',
+          'ทำความรู้จักเว็บไซต์ PRIZE FOR DICE เว็บไซต์แฟนคลับอิสระของวง DICE (ไดซ์) ค่าย SONRAY MUSIC ที่รวบรวมข่าว ตารางงาน ผลงาน และข้อมูลสมาชิกทั้ง 10 คน',
+        h1: 'เกี่ยวกับเว็บไซต์แฟนคลับ PRIZE FOR DICE',
+        lead: 'เว็บไซต์ที่จัดทำขึ้นโดยแฟนคลับเพื่อประชาสัมพันธ์ข่าวสาร ตารางงาน #DICESCHEDULE ผลงานเพลง คลังภาพ และข้อมูลวง DICE ให้แฟนคลับและผู้สนใจรู้จัก DICE มากขึ้น',
         pageType: 'AboutPage',
         canonicalPath: '/about',
         breadcrumbLabel: 'About Website',
       };
     case '/contact':
       return {
-        title: 'Contact | ติดต่อ PRIZE FOR DICE',
+        title: 'ติดต่อทีมงาน PRIZE FOR DICE (Contact Fan Site Admins)',
         description:
-          'ช่องทางติดต่อผู้ดูแลเว็บไซต์ PRIZE FOR DICE สำหรับแจ้งปัญหา สอบถามข้อมูล หรือส่งข้อเสนอแนะบน prizefordice.com',
+          'ช่องทางติดต่อผู้ดูแลเว็บไซต์แฟนคลับ PRIZE FOR DICE สำหรับแจ้งแก้ไขข้อมูลข่าว ตารางงาน แจ้งปัญหาการใช้งาน หรือส่งข้อเสนอแนะ',
         h1: 'ติดต่อทีมงาน PRIZE FOR DICE (Contact)',
-        lead: 'สอบถาม แจ้งปัญหาการใช้งานเว็บไซต์ หรือส่งข้อเสนอแนะได้ทางอีเมลและช่องทางโซเชียลอย่างเป็นทางการของเรา',
+        lead: 'สอบถาม แจ้งปัญหาการใช้งานเว็บไซต์ หรือส่งข้อมูลเพิ่มเติมถึงผู้ดูแล PRIZE FOR DICE ได้ทางอีเมลและช่องทางทางการของเรา',
         pageType: 'ContactPage',
         canonicalPath: '/contact',
         breadcrumbLabel: 'Contact',
@@ -152,11 +252,11 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
     case '/terms':
     case '/terms-of-service':
       return {
-        title: 'Terms of Service — PRIZE FOR DICE',
+        title: 'ข้อกำหนดการใช้งาน (Terms of Service) — PRIZE FOR DICE',
         description:
-          'ข้อกำหนดการใช้งานเว็บไซต์ PRIZE FOR DICE (prizefordice.com) สำหรับผู้เข้าชมและสมาชิกแฟนคลับ',
+          'ข้อกำหนดและเงื่อนไขการใช้งานเว็บไซต์แฟนคลับ PRIZE FOR DICE (prizefordice.com) และกติกาการแบ่งปันสื่อในคลังภาพวง DICE',
         h1: 'ข้อกำหนดการใช้งาน (Terms of Service)',
-        lead: 'เงื่อนไขและข้อกำหนดการใช้งานแพลตฟอร์มแฟนคลับอิสระ prizefordice.com รวมถึงแนวทางการอัปโหลดภาพในคลังแกลเลอรี่',
+        lead: 'เงื่อนไขการใช้งานแพลตฟอร์มแฟนคลับอิสระ prizefordice.com และแนวทางการอัปโหลดภาพถ่ายในคลังแกลเลอรี่',
         pageType: 'WebPage',
         canonicalPath: '/terms',
         breadcrumbLabel: 'Terms of Service',
@@ -164,9 +264,9 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
     case '/privacy':
     case '/privacy-policy':
       return {
-        title: 'Privacy Policy — PRIZE FOR DICE',
+        title: 'นโยบายความเป็นส่วนตัว (Privacy Policy) — PRIZE FOR DICE',
         description:
-          'นโยบายความเป็นส่วนตัวและการคุ้มครองข้อมูลส่วนบุคคลของเว็บไซต์ PRIZE FOR DICE (prizefordice.com)',
+          'นโยบายความเป็นส่วนตัวและการคุ้มครองข้อมูลส่วนบุคคลสำหรับสมาชิกและผู้เข้าชมเว็บไซต์ PRIZE FOR DICE (prizefordice.com)',
         h1: 'นโยบายความเป็นส่วนตัว (Privacy Policy)',
         lead: 'รายละเอียดการเก็บรวบรวม ใช้ และคุ้มครองข้อมูลของสมาชิกบนเว็บไซต์ prizefordice.com',
         pageType: 'WebPage',
@@ -175,55 +275,55 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       };
     case '/help':
       return {
-        title: 'Help & FAQ | ศูนย์ช่วยเหลือ — PRIZE FOR DICE',
+        title: 'ศูนย์ช่วยเหลือและคำถามที่พบบ่อย (Help & FAQ) — PRIZE FOR DICE',
         description:
-          'ศูนย์ช่วยเหลือ คำถามที่พบบ่อย และวิธีใช้งานปฏิทินตารางงาน คลังภาพ และการค้นหาข้อมูลบน PRIZE FOR DICE',
+          'คู่มือการใช้งานเว็บไซต์ PRIZE FOR DICE วิธีบันทึกตารางงาน DICE ลงปฏิทิน การติดตั้งแอป และคำถามที่พบบ่อยสำหรับแฟนคลับ',
         h1: 'ศูนย์ช่วยเหลือและคำถามที่พบบ่อย (Help & FAQ)',
-        lead: 'คู่มือการใช้งานปฏิทินตารางงาน คลังภาพแกลเลอรี่ ระบบสมาชิก และการค้นหาข้อมูลบน PRIZE FOR DICE',
+        lead: 'รวมคำตอบและวิธีใช้งานปฏิทินตารางงาน #DICESCHEDULE คลังภาพ Gallery ระบบสมาชิก และการติดตั้งแอป',
         pageType: 'FAQPage',
         canonicalPath: '/help',
         breadcrumbLabel: 'Help & FAQ',
       };
     case '/schedule':
       return {
-        title: 'Schedule | ตารางงาน DICE — PRIZE FOR DICE',
+        title: 'ตารางงาน DICE (#DICESCHEDULE) อัปเดตอีเวนต์ล่าสุด — PRIZE FOR DICE',
         description:
-          'รวมตารางงาน อีเวนต์ งานเปิด งานปิด รายการทีวี และ #DICESCHEDULE ปัจจุบันทั้งหมดของศิลปิน T-POP วง DICE (SONRAY MUSIC)',
+          'เช็กตารางงานวง DICE (#DICESCHEDULE) ครบทุกงานเปิด งานปิด รายการทีวี คอนเสิร์ต และไลฟ์สตรีม พร้อมเวลา สถานที่ และรายชื่อสมาชิกที่เข้าร่วม',
         h1: 'ตารางงานวง DICE (#DICESCHEDULE)',
-        lead: 'ติดตามกำหนดการอีเวนต์ งานเปิด งานปิด รายการทีวี และไลฟ์สตรีมของวง DICE ครบในปฏิทินเดียว',
+        lead: 'ติดตามกำหนดการอีเวนต์ งานเปิด งานปิด รายการออกอากาศ และตารางงานทั้งหมดของวง DICE (SONRAY MUSIC) ในปฏิทินเดียว',
         pageType: 'CollectionPage',
         canonicalPath: '/schedule',
-        breadcrumbLabel: 'Schedule | ตารางงาน',
+        breadcrumbLabel: 'ตารางงาน DICE',
       };
     case '/news':
       return {
-        title: 'News & Updates | ข่าวสาร DICE — PRIZE FOR DICE',
+        title: 'ข่าว DICE อัปเดตข่าวสารและประกาศล่าสุดของวงไดซ์ — PRIZE FOR DICE',
         description:
-          'ข่าวสาร ประกาศสำคัญ อัปเดตผลงาน อีเวนต์ และความเคลื่อนไหวล่าสุดของวง DICE (SONRAY MUSIC)',
-        h1: 'ข่าวสารและประกาศล่าสุดของ DICE',
-        lead: 'อัปเดตข่าวสาร ประกาศอีเวนต์ แฟนคอนเสิร์ต และกิจกรรมของสมาชิก DICE ทั้ง 10 คน',
+          'รวมข่าว DICE ประกาศสำคัญ รีแคปงานอีเวนต์ สถิติยอดสตรีม และความเคลื่อนไหวล่าสุดของสมาชิกวง DICE (SONRAY MUSIC)',
+        h1: 'ข่าวสารและประกาศล่าสุดของวง DICE',
+        lead: 'ติดตามข่าว DICE ประกาศงานแฟนคอนเสิร์ต ผลงานเพลงใหม่ และกิจกรรมของสมาชิกทั้ง 10 คน',
         pageType: 'CollectionPage',
         canonicalPath: '/news',
-        breadcrumbLabel: 'News & Updates',
+        breadcrumbLabel: 'ข่าวสาร DICE',
       };
     case '/works':
       return {
-        title: 'Works & Discography | ผลงานเพลง DICE — PRIZE FOR DICE',
+        title: 'ผลงานเพลงและอัลบั้มวง DICE (Discography) — PRIZE FOR DICE',
         description:
-          'รวมผลงานเพลงและอัลบั้มทั้งหมดของ DICE (POSSIBILITIES, DICE 1st Single Album 2, DICEBLUE, DICERED) พร้อมลิงก์ฟังเพลงอย่างเป็นทางการ',
-        h1: 'ผลงานเพลงและอัลบั้มของ DICE (Works & Discography)',
-        lead: 'สตูดิโออัลบั้ม POSSIBILITIES (9 เพลง), DICE 1st Single Album 2 และซิงเกิลจากยูนิต DICEBLUE / DICERED',
+          'รวมผลงานเพลงและอัลบั้มทั้งหมดของวง DICE ค่าย SONRAY MUSIC ทั้งอัลบั้ม POSSIBILITIES, DICE 1st Single Album 2 และยูนิต DICEBLUE / DICERED',
+        h1: 'ผลงานเพลงและอัลบั้มของวง DICE (Works & Discography)',
+        lead: 'สำรวจสตูดิโออัลบั้ม POSSIBILITIES (9 เพลง), DICE 1st Single Album 2 และซิงเกิลจากยูนิต DICEBLUE / DICERED พร้อมลิงก์ฟังเพลง Official',
         pageType: 'CollectionPage',
         canonicalPath: '/works',
-        breadcrumbLabel: 'Works & Discography',
+        breadcrumbLabel: 'ผลงานเพลง DICE',
       };
     case '/works/music':
       return {
-        title: 'All Songs | เพลงและซิงเกิล DICE — PRIZE FOR DICE',
+        title: 'รวมเพลงทั้งหมดของ DICE (All Songs & Singles) — PRIZE FOR DICE',
         description:
-          'รวมซิงเกิลและเพลงทั้งหมดของวง DICE และยูนิต DICEBLUE / DICERED พร้อมลิงก์ฟังเพลงและรับชมมิวสิกวิดีโออย่างเป็นทางการ',
-        h1: 'ผลงานเพลงทั้งหมดของ DICE (All Songs)',
-        lead: 'รวมเพลงทุกซิงเกิลและเพลงในอัลบั้มของวง DICE ค่าย SONRAY MUSIC พร้อมลิงก์สตรีมมิง Official',
+          'ฟังและดูรายชื่อซิงเกิลทั้งหมดของวง DICE ตั้งแต่ Mona Lisa ถึงเพลงล่าสุดและยูนิต DICEBLUE / DICERED พร้อมลิงก์สตรีมมิงทางการ',
+        h1: 'เพลงและซิงเกิลทั้งหมดของ DICE (All Songs)',
+        lead: 'รวมเพลงทุกซิงเกิลของวง DICE ค่าย SONRAY MUSIC และยูนิตย่อย พร้อมลิงก์รับฟังและรับชม MV อย่างเป็นทางการ',
         pageType: 'CollectionPage',
         canonicalPath: '/works/music',
         breadcrumbLabel: 'All Songs',
@@ -231,71 +331,97 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       };
     case '/works/albums':
       return {
-        title: 'Albums & Units | อัลบั้มและยูนิต DICE — PRIZE FOR DICE',
+        title: 'อัลบั้มและยูนิตวง DICE (Albums & Units) — PRIZE FOR DICE',
         description:
-          'รวมอัลบั้ม POSSIBILITIES, DICE 1st Single Album 2 และโปรเจกต์ยูนิตพิเศษ DICEBLUE และ DICERED ของวง DICE',
-        h1: 'อัลบั้มและยูนิตของ DICE (Albums & Units)',
-        lead: 'รายละเอียดอัลบั้มเต็ม ซิงเกิลอัลบั้ม และโปรเจกต์ยูนิต DICEBLUE / DICERED ของวง DICE',
+          'รายละเอียดอัลบั้ม POSSIBILITIES, DICE 1st Single Album 2 และยูนิตพิเศษ DICEBLUE / DICERED ของวง DICE พร้อมรายชื่อแทร็กครบทุกเพลง',
+        h1: 'อัลบั้มและยูนิตของวง DICE (Albums & Units)',
+        lead: 'รวบรวมข้อมูลสตูดิโออัลบั้ม ซิงเกิลอัลบั้ม และโปรเจกต์ยูนิต DICEBLUE / DICERED ของ DICE',
         pageType: 'CollectionPage',
         canonicalPath: '/works/albums',
         breadcrumbLabel: 'Albums & Units',
         parentPath: '/works',
       };
+    case '/dice':
+      return {
+        title: 'วง DICE (ไดซ์) ค่าย SONRAY MUSIC ข้อมูลและภาพรวมวง — PRIZE FOR DICE',
+        description:
+          'ทำความรู้จักวง DICE (ไดซ์) บอยกรุ๊ป T-Pop 10 สมาชิกภายใต้สังกัด SONRAY MUSIC (TADA Entertainment) เดบิวต์ 19 มีนาคม 2567 พร้อมสมาชิก ผลงาน และข้อมูลวง',
+        h1: 'ทำความรู้จักวง DICE (ไดซ์) — SONRAY MUSIC',
+        lead: 'ศูนย์รวมข้อมูลวง DICE บอยกรุ๊ป T-Pop 10 คนจากรายการ 789 SURVIVAL สู่การเดบิวต์ภายใต้ SONRAY MUSIC',
+        pageType: 'ProfilePage',
+        canonicalPath: '/dice',
+        breadcrumbLabel: 'รู้จักวง DICE',
+      };
     case '/dice/members':
       return {
-        title: 'DICE Members | สมาชิกทั้ง 10 คน — PRIZE FOR DICE',
+        title: 'สมาชิกวง DICE ทั้ง 10 คน ประวัติและช่องทางติดตาม — PRIZE FOR DICE',
         description:
-          'ประวัติ ข้อมูลส่วนตัว ตำแหน่ง และช่องทางติดตามสมาชิกวง DICE ทั้ง 10 คน (MIN, ALEX, JAY, APO, JISANG, OBO, CHEESE, MADDOC, OTTO, FRAME)',
-        h1: 'สมาชิกวง DICE ทั้ง 10 คน (SONRAY MUSIC)',
-        lead: 'ทำความรู้จักสมาชิกทั้ง 10 คนของวง DICE ยูนิต DICEBLUE & DICERED พร้อมโปรไฟล์และช่องทาง Official',
+          'ประวัติสมาชิกวง DICE ทั้ง 10 คน: MIN (มิน), ALEX (อเล็กซ์), JAY (เจย์), APO (อาโป), JISANG (จีซัง), OBO (โอโบ), CHEESE (ชีส), MADDOC (แมดดอค), OTTO (อ๊อตโต้), FRAME (เฟรม)',
+        h1: 'สมาชิกวง DICE ทั้ง 10 คน (DICE Members)',
+        lead: 'ทำความรู้จักสมาชิกทั้ง 10 คนของวง DICE ยูนิต DICEBLUE และ DICERED พร้อมวันเกิด ตำแหน่ง และช่องทาง IG / X / TikTok',
         pageType: 'ProfilePage',
         canonicalPath: '/dice/members',
-        breadcrumbLabel: 'DICE Members',
+        breadcrumbLabel: 'สมาชิก DICE',
         parentPath: '/dice',
       };
-    case '/dice':
     case '/dice/about':
+    case '/dice/meaning':
+      return {
+        title: 'ความหมายชื่อวง DICE, แฟนคลับ PRIZE และยูนิตย่อย — PRIZE FOR DICE',
+        description:
+          'ความหมายของชื่อวง DICE (Every Roll Moves Forward), ที่มาของชื่อแฟนคลับ PRIZE และแนวคิดยูนิต DICEBLUE กับ DICERED',
+        h1: 'ความหมายชื่อวง DICE, ยูนิต และแฟนคลับ PRIZE',
+        lead: 'เจาะลึกความหมายชื่อวง DICE สัญลักษณ์ลูกเต๋า ความหมายของคำว่า PRIZE และความแตกต่างของยูนิต DICEBLUE และ DICERED',
+        pageType: 'AboutPage',
+        canonicalPath: '/dice/about',
+        breadcrumbLabel: 'ความหมายวง DICE',
+        parentPath: '/dice',
+      };
     case '/dice/information':
     case '/dice/history':
-    case '/dice/meaning':
     case '/information':
       return {
-        title: 'About DICE | ข้อมูลวง DICE — PRIZE FOR DICE',
+        title: 'ประวัติและเส้นทางเดบิวต์วง DICE (789 SURVIVAL สู่ SONRAY MUSIC) — PRIZE FOR DICE',
         description:
-          'ข้อมูลวง DICE ค่าย SONRAY MUSIC ประวัติสมาชิกทั้ง 10 คน เส้นทางเดบิวต์ 19 มีนาคม 2567 ความหมายชื่อวง และช่องทางติดตาม',
-        h1: 'ทำความรู้จักวง DICE (SONRAY MUSIC)',
-        lead: 'ข้อมูลสมาชิกทั้ง 10 คน ยูนิต DICEBLUE & DICERED เส้นทางเดบิวต์ 19 มีนาคม 2567 และความหมายของแฟนคลับ PRIZE',
-        pageType: 'ProfilePage',
-        canonicalPath:
-          pathname === '/dice/history'
-            ? '/dice/information'
-            : pathname === '/dice/meaning'
-            ? '/dice/about'
-            : pathname,
-        breadcrumbLabel: pathname === '/dice' ? 'DICE Info' : 'About DICE',
-        parentPath: pathname === '/dice' ? undefined : '/dice',
+          'ประวัติวง DICE ตั้งแต่จุดเริ่มต้นในรายการ 789 SURVIVAL การฟอร์มวง 10 สมาชิก และวันเดบิวต์ 19 มีนาคม 2567 ด้วยซิงเกิล Mona Lisa',
+        h1: 'เส้นทางและประวัติของวง DICE (SONRAY MUSIC)',
+        lead: 'ไทม์ไลน์เส้นทางการเติบโตของสมาชิกวง DICE ตั้งแต่ช่วงฝึกซ้อม 789 SURVIVAL จนถึงการเดบิวต์และผลงานปัจจุบัน',
+        pageType: 'AboutPage',
+        canonicalPath: pathname === '/information' ? '/dice' : '/dice/information',
+        breadcrumbLabel: 'ประวัติวง DICE',
+        parentPath: '/dice',
       };
     case '/gallery':
     case '/dice/gallery':
+      return {
+        title: 'Gallery คลังภาพและวิดีโอวง DICE & PRIZE — PRIZE FOR DICE',
+        description:
+          'ชมภาพถ่ายและวิดีโอสเตจของวง DICE จากแฟนคลับ PRIZE แบ่งปันโมเมนต์ความทรงจำของสมาชิกทั้ง 10 คนในงานอีเวนต์และคอนเสิร์ต',
+        h1: 'คลังภาพและวิดีโอวง DICE (PRIZE Gallery)',
+        lead: 'พื้นที่รวบรวมภาพถ่าย วิดีโอโมเมนต์สเตจ และความทรงจำร่วมกันของชาว PRIZE และวง DICE',
+        pageType: 'ImageGallery',
+        canonicalPath: '/gallery',
+        breadcrumbLabel: 'Gallery',
+      };
     case '/gallery/upload':
       return {
-        title: 'Gallery | คลังภาพและวิดีโอ DICE — PRIZE FOR DICE',
+        title: 'อัปโหลดภาพและวิดีโอเข้าคลัง Gallery DICE — PRIZE FOR DICE',
         description:
-          'คลังภาพถ่ายและวิดีโอสเตจของวง DICE และชุมชนแฟนคลับ PRIZE แบ่งปันโมเมนต์ความประทับใจบน prizefordice.com',
-        h1: 'คลังภาพและวิดีโอ DICE & PRIZE Gallery',
-        lead: 'พื้นที่รวบรวมภาพถ่าย วิดีโอโมเมนต์ และบันทึกความทรงจำร่วมกันของชาว PRIZE และวง DICE',
-        pageType: 'ImageGallery',
-        canonicalPath: pathname === '/dice/gallery' ? '/gallery' : pathname,
-        breadcrumbLabel: pathname === '/gallery/upload' ? 'Upload Gallery' : 'Gallery',
-        parentPath: pathname === '/gallery/upload' ? '/gallery' : undefined,
+          'ร่วมแบ่งปันภาพถ่ายและคลิปโมเมนต์น่ารักของวง DICE เข้าสู่คลังแกลเลอรี่ชุมชนแฟนคลับ PRIZE FOR DICE',
+        h1: 'แบ่งปันภาพถ่ายและวิดีโอเข้าคลังแกลเลอรี่ DICE',
+        lead: 'อัปโหลดภาพถ่ายหรืองานสเตจของวง DICE พร้อมระบุเครดิตผู้ถ่ายเพื่อแบ่งปันให้ชาว PRIZE',
+        pageType: 'WebPage',
+        canonicalPath: '/gallery/upload',
+        breadcrumbLabel: 'Upload Gallery',
+        parentPath: '/gallery',
       };
     case '/prize-guide':
       return {
-        title: "P'PRIZE Guide | คู่มือแฟนคลับ DICE — PRIZE FOR DICE",
+        title: "P'PRIZE Guide | คู่มือเริ่มต้นติดตามวง DICE สำหรับแฟนคลับใหม่",
         description:
-          'คู่มือพี่ไพรซ์สำหรับแฟนคลับใหม่ของวง DICE รวมประวัติสมาชิก ผลงานเพลง ตารางงาน และช่องทางติดตาม Official ทั้งหมด',
-        h1: "คู่มือพี่ไพรซ์ (P'PRIZE Guide)",
-        lead: 'เริ่มต้นติดตามวง DICE อย่างครบถ้วน ทั้งประวัติสมาชิก ผลงานเพลง ตารางงาน และช่องทาง Official',
+          'คู่มือพี่ไพรซ์สำหรับผู้ที่เพิ่งเริ่มรู้จักวง DICE รวมขั้นตอนติดตามประวัติสมาชิก ผลงานเพลง ตารางงาน #DICESCHEDULE และลิงก์ Official ครบทุกช่องทาง',
+        h1: "คู่มือพี่ไพรซ์ (P'PRIZE Guide) สำหรับติดตามวง DICE",
+        lead: 'เริ่มต้นทำความรู้จักวง DICE อย่างเป็นระบบ ตั้งแต่สมาชิก 10 คน เพลงแนะนำ ตารางงาน ไปจนถึงช่องทาง Official ของ SONRAY MUSIC',
         pageType: 'WebPage',
         canonicalPath: '/prize-guide',
         breadcrumbLabel: "P'PRIZE Guide",
@@ -303,67 +429,102 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
     case '/fanbase':
     case '/fanbases':
       return {
-        title: 'Fanbase Info | ข้อมูลแฟนเบส — PRIZE FOR DICE',
+        title: 'ข้อมูลแฟนเบสวง DICE (PRIZE Fanbases) — PRIZE FOR DICE',
         description:
-          'หน้าข้อมูลแฟนเบสของวง DICE และชาว PRIZE (อยู่ในระหว่างรวบรวมข้อมูล)',
-        h1: 'ข้อมูลแฟนเบส PRIZE FOR DICE',
-        lead: 'พื้นที่รวบรวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตวง DICE (อยู่ในระหว่างรวบรวมข้อมูล)',
+          'ศูนย์รวบรวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตสมาชิกวง DICE ทั้ง 10 คนของชาว PRIZE',
+        h1: 'ข้อมูลบ้านแฟนเบสวง DICE (PRIZE Fanbases)',
+        lead: 'พื้นที่รวบรวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตวง DICE (อยู่ในระหว่างรวบรวมข้อมูลเพิ่มเติม)',
         pageType: 'WebPage',
         canonicalPath: '/fanbase',
         breadcrumbLabel: 'ข้อมูลแฟนเบส',
       };
     case '/roadmap':
       return {
-        title: 'Roadmap | แผนพัฒนาเว็บไซต์ — PRIZE FOR DICE',
+        title: 'แผนพัฒนาเว็บไซต์ (Roadmap) — PRIZE FOR DICE',
         description:
-          'แผนพัฒนาฟีเจอร์และอัปเดตเวอร์ชันต่าง ๆ ของเว็บไซต์ PRIZE FOR DICE (prizefordice.com)',
+          'ติดตามแผนพัฒนาฟีเจอร์ใหม่และการปรับปรุงประสบการณ์ใช้งานเว็บไซต์แฟนคลับ PRIZE FOR DICE',
         h1: 'แผนพัฒนาเว็บไซต์ PRIZE FOR DICE (Roadmap)',
-        lead: 'ติดตามการอัปเดตฟีเจอร์และเส้นทางการพัฒนาเว็บไซต์ PRIZE FOR DICE สำหรับชาว PRIZE',
+        lead: 'อัปเดตฟีเจอร์ใหม่และเป้าหมายการพัฒนาแพลตฟอร์ม PRIZE FOR DICE สำหรับแฟนคลับวง DICE',
         pageType: 'WebPage',
         canonicalPath: '/roadmap',
         breadcrumbLabel: 'Roadmap',
       };
     case '/search':
       return {
-        title: 'Search | ค้นหาข้อมูล DICE — PRIZE FOR DICE',
+        title: 'ค้นหาข้อมูลวง DICE — PRIZE FOR DICE',
         description:
-          'ค้นหาข่าวสาร ตารางงาน #DICESCHEDULE ผลงานเพลง สมาชิก และภาพในคลังแกลเลอรี่บน PRIZE FOR DICE',
+          'ค้นหาข่าว DICE ตารางงาน #DICESCHEDULE ผลงานเพลง สมาชิก และภาพในคลังแกลเลอรี่บน PRIZE FOR DICE',
         h1: 'ค้นหาข้อมูลใน PRIZE FOR DICE',
         lead: 'ค้นหาข่าวสาร ตารางงาน เพลง อัลบั้ม และข้อมูลสมาชิกวง DICE ทั้งหมดในเว็บไซต์',
         pageType: 'SearchResultsPage',
         canonicalPath: '/search',
         breadcrumbLabel: 'Search',
+        noIndex: true,
       };
     case '/extension':
+      return {
+        title: 'Extensions & Tools | เครื่องมือติดตามชาร์ตและสถิติวง DICE — PRIZE FOR DICE',
+        description:
+          'รวมเครื่องมือเสริมสำหรับแฟนคลับ PRIZE ทั้ง DICE Chart, DICE Live Count และ Trends on X สำหรับติดตามผลงานวง DICE',
+        h1: 'ส่วนเสริมและเครื่องมือติดตามสถิติวง DICE',
+        lead: 'รวมหน้า DICE Chart, DICE Live Count และ Trends on X สำหรับติดตามกระแสและสถิติของวง DICE',
+        pageType: 'WebPage',
+        canonicalPath: '/extension',
+        breadcrumbLabel: 'Extensions',
+      };
     case '/extension/dice-chart':
+      return {
+        title: 'DICE Chart | ติดตามอันดับชาร์ตเพลงวง DICE — PRIZE FOR DICE',
+        description:
+          'หน้าส่วนเสริม DICE Chart สำหรับติดตามอันดับชาร์ตเพลงและสถิติสตรีมมิงของซิงเกิลและอัลบั้มวง DICE',
+        h1: 'DICE Chart — ติดตามชาร์ตเพลงวง DICE',
+        lead: 'เครื่องมือช่วยแฟนคลับติดตามอันดับชาร์ตเพลงของวง DICE บนแพลตฟอร์มสตรีมมิง',
+        pageType: 'WebPage',
+        canonicalPath: '/extension/dice-chart',
+        breadcrumbLabel: 'DICE Chart',
+        parentPath: '/extension',
+      };
     case '/extension/dice-live-count':
+      return {
+        title: 'DICE Live Count | ติดตามยอดวิวและสตรีมวง DICE — PRIZE FOR DICE',
+        description:
+          'หน้าส่วนเสริม DICE Live Count สำหรับติดตามการเติบโตของยอดวิว MV และยอดสตรีมเพลงวง DICE',
+        h1: 'DICE Live Count — สถิติยอดชมและสตรีมวง DICE',
+        lead: 'ติดตามตัวเลขยอดรับชมมิวสิกวิดีโอและผลงานเพลงของวง DICE แบบใกล้ชิด',
+        pageType: 'WebPage',
+        canonicalPath: '/extension/dice-live-count',
+        breadcrumbLabel: 'DICE Live Count',
+        parentPath: '/extension',
+      };
     case '/extension/dice-trends-x':
     case '/trendsxdice':
       return {
-        title: 'Extensions & Charts | เครื่องมือติดตาม DICE — PRIZE FOR DICE',
+        title: 'Trends on X (#DICE_SONRAY) | เทรนด์ทวิตเตอร์วง DICE — PRIZE FOR DICE',
         description:
-          'ส่วนเสริมติดตามชาร์ตเพลง สถิติยอดสตรีม และเทรนด์ X (#DICE_SONRAY) แบบเรียลไทม์บน PRIZE FOR DICE',
-        h1: 'ส่วนเสริมและเครื่องมือติดตามสถิติ DICE',
-        lead: 'รวม DICE Chart, DICE Live Count และ Trends on X สำหรับติดตามกระแสผลงานวง DICE',
+          'รวมแฮชแท็กและเครื่องมือติดตามเทรนด์บน X (Twitter) สำหรับกิจกรรมและงานอีเวนต์ของวง DICE และชาว PRIZE',
+        h1: 'Trends on X — แฮชแท็กและเทรนด์วง DICE',
+        lead: 'ติดตามเทรนด์และแฮชแท็กประจำกิจกรรมของวง DICE (#DICESCHEDULE, #DICE_SONRAY) บน X',
         pageType: 'WebPage',
-        canonicalPath: pathname === '/trendsxdice' ? '/extension/dice-trends-x' : pathname,
-        breadcrumbLabel: 'Extensions',
+        canonicalPath: '/extension/dice-trends-x',
+        breadcrumbLabel: 'Trends on X',
+        parentPath: '/extension',
       };
     case '/letter-to-sonray':
       return {
-        title: 'Letter to SONRAY — PRIZE FOR DICE',
+        title: 'Letter to SONRAY | ข้อความจากแฟนคลับ PRIZE ถึง DICE — PRIZE FOR DICE',
         description:
-          'ข้อความและกำลังใจจากแฟนคลับ PRIZE ถึงศิลปินวง DICE และค่าย SONRAY MUSIC บน prizefordice.com',
-        h1: 'Letter to SONRAY',
-        lead: 'พื้นที่ส่งต่อข้อความและกำลังใจจากแฟนคลับถึงวง DICE และทีมงาน SONRAY MUSIC',
+          'พื้นที่รวบรวมจดหมายและกำลังใจจากแฟนคลับ PRIZE ส่งถึงสมาชิกวง DICE และทีมงาน SONRAY MUSIC',
+        h1: 'Letter to SONRAY — จดหมายถึงวง DICE',
+        lead: 'พื้นที่ส่งต่อความรู้สึกและกำลังใจจากแฟนคลับถึงน้องไดซ์และทีมงาน SONRAY MUSIC',
         pageType: 'WebPage',
         canonicalPath: '/letter-to-sonray',
         breadcrumbLabel: 'Letter to SONRAY',
       };
     case '/documentary':
       return {
-        title: 'DOCUMENTARY OF DICE — PRIZE FOR DICE',
-        description: 'DOCUMENTARY OF DICE — เรื่องราวและเส้นทางของสมาชิกวง DICE ค่าย SONRAY MUSIC',
+        title: 'DOCUMENTARY OF DICE | เส้นทางเรื่องราวของวง DICE — PRIZE FOR DICE',
+        description:
+          'DOCUMENTARY OF DICE รวบรวมเรื่องราว จุดเริ่มต้น และการเดินทางของสมาชิกวง DICE ทั้ง 10 คนภายใต้ค่าย SONRAY MUSIC',
         h1: 'DOCUMENTARY OF DICE',
         lead: 'เรื่องราว เส้นทางความฝัน และการเดินทางของสมาชิกวง DICE ค่าย SONRAY MUSIC',
         pageType: 'WebPage',
@@ -372,11 +533,11 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       };
     case '/little-galaxy':
       return {
-        title: 'A Little Galaxy for DICE — PRIZE FOR DICE',
+        title: 'A Little Galaxy for DICE | กาแล็กซีฝากข้อความถึงวง DICE — PRIZE FOR DICE',
         description:
-          'ในจักรวาลที่กว้างใหญ่ขนาดนี้ ดีใจจังที่เราได้มาเจอกัน — กาแล็กซีแห่งความทรงจำและข้อความจากแฟนคลับถึง DICE ทั้ง 10 คน',
-        h1: 'A Little Galaxy for DICE',
-        lead: 'กาแล็กซีเล็ก ๆ ที่เต็มไปด้วยดวงดาว ลูกเต๋า และข้อความดี ๆ ที่ชาว PRIZE อยากส่งถึงน้องไดซ์',
+          'กาแล็กซี 3 มิติสำหรับแฟนคลับ PRIZE ร่วมฝากดวงดาว ข้อความ และกำลังใจถึงสมาชิกวง DICE ทั้ง 10 คน (ในจักรวาลที่กว้างใหญ่ ดีใจที่ได้มาเจอกัน)',
+        h1: 'A Little Galaxy for DICE — กาแล็กซีแห่งความทรงจำ',
+        lead: 'กาแล็กซีเล็ก ๆ ที่เต็มไปด้วยดวงดาว ลูกเต๋า และข้อความดี ๆ ที่ชาว PRIZE อยากส่งถึงน้องไดซ์ทั้ง 10 คน',
         pageType: 'CollectionPage',
         canonicalPath: '/little-galaxy',
         breadcrumbLabel: 'A Little Galaxy for DICE',
@@ -384,9 +545,9 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
     default:
       if (pathname.startsWith('/gallery/uploader/')) {
         return {
-          title: 'Contributor Gallery | แกลเลอรี่สมาชิก — PRIZE FOR DICE',
+          title: 'Contributor Gallery | แกลเลอรี่ภาพถ่ายวง DICE — PRIZE FOR DICE',
           description: 'รวมภาพถ่ายและวิดีโอวง DICE จากผู้ร่วมแบ่งปันบน PRIZE FOR DICE Gallery',
-          h1: 'ผลงานภาพถ่ายและวิดีโอในคลังแกลเลอรี่',
+          h1: 'ผลงานภาพถ่ายและวิดีโอในคลังแกลเลอรี่ DICE',
           lead: 'รวมภาพถ่ายและวิดีโอวง DICE ที่แบ่งปันโดยสมาชิกชาว PRIZE',
           pageType: 'ImageGallery',
           canonicalPath: pathname,
@@ -397,8 +558,8 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       return {
         title: HOME_DEFAULT_TITLE,
         description: HOME_DEFAULT_DESCRIPTION,
-        h1: HOME_DEFAULT_TITLE,
-        lead: 'เว็บไซต์ที่จัดทำขึ้นเพื่อประชาสัมพันธ์ข่าวสาร ตารางงาน #DICESCHEDULE ผลงานเพลง อัลบั้ม คลังภาพ และข้อมูลสมาชิกทั้ง 10 คนของวง DICE ค่าย SONRAY MUSIC เพื่อให้แฟนคลับและผู้ที่สนใจรู้จัก DICE มากขึ้น',
+        h1: 'PRIZE FOR DICE — รวมข่าวสาร ตารางงาน และข้อมูลวง DICE โดยแฟนคลับ',
+        lead: 'พื้นที่แฟนคลับอิสระสำหรับติดตามวง DICE (ไดซ์) ค่าย SONRAY MUSIC ทั้งข่าว DICE ตารางงาน #DICESCHEDULE ผลงานเพลง คลังภาพ และประวัติสมาชิกทั้ง 10 คน',
         pageType: 'WebPage',
         canonicalPath: '/',
         breadcrumbLabel: 'Home',

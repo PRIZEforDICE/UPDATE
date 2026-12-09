@@ -22,6 +22,8 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const pointerStartX = useRef<number | null>(null);
+  const pointerStartY = useRef<number | null>(null);
+  const activePointerId = useRef<number | null>(null);
   const didSwipe = useRef(false);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
@@ -60,17 +62,40 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
   };
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary) {
+      activePointerId.current = null;
+      pointerStartX.current = null;
+      pointerStartY.current = null;
+      return;
+    }
+    activePointerId.current = e.pointerId;
     pointerStartX.current = e.clientX;
+    pointerStartY.current = e.clientY;
     didSwipe.current = false;
   };
 
-  const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    if (pointerStartX.current === null || banners.length <= 1) return;
-    const delta = e.clientX - pointerStartX.current;
+  const resetBannerPointer = () => {
+    activePointerId.current = null;
     pointerStartX.current = null;
-    if (Math.abs(delta) > 48) {
+    pointerStartY.current = null;
+  };
+
+  const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (
+      activePointerId.current !== e.pointerId ||
+      pointerStartX.current === null ||
+      pointerStartY.current === null ||
+      banners.length <= 1
+    ) {
+      resetBannerPointer();
+      return;
+    }
+    const deltaX = e.clientX - pointerStartX.current;
+    const deltaY = e.clientY - pointerStartY.current;
+    resetBannerPointer();
+    if (Math.abs(deltaX) > 48 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
       didSwipe.current = true;
-      if (delta < 0) handleNext();
+      if (deltaX < 0) handleNext();
       else handlePrev();
     }
   };
@@ -88,7 +113,7 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
         onBlurCapture={() => setIsPaused(false)}
       >
         <h1 className="sr-only">
-          PRIZE FOR DICE — DICE (SONRAY MUSIC) Fan Information Platform
+          PRIZE FOR DICE — รวมข่าวสาร ตารางงาน และข้อมูลวง DICE (SONRAY MUSIC) โดยแฟนคลับ
         </h1>
 
         {/* Ambient Layered Purple Halo Behind 16:9 Banner */}
@@ -106,7 +131,8 @@ export function HeroBanner({ banners, onNavigateInternal }: HeroBannerProps) {
           <div
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
-            className="relative rounded-3xl overflow-hidden border border-[#E6E3EF] dark:border-[#342C54] bg-[#140F26] aspect-[16/9] shadow-[0_28px_70px_-18px_rgba(73,48,168,0.28)] dark:shadow-[0_32px_80px_-18px_rgba(0,0,0,0.75)] ring-1 ring-white/50 dark:ring-white/10 select-none"
+            onPointerCancel={resetBannerPointer}
+            className="relative rounded-3xl overflow-hidden border border-[#E6E3EF] dark:border-[#342C54] bg-[#140F26] aspect-[16/9] shadow-[0_28px_70px_-18px_rgba(73,48,168,0.28)] dark:shadow-[0_32px_80px_-18px_rgba(0,0,0,0.75)] ring-1 ring-white/50 dark:ring-white/10 select-none touch-pan-y"
           >
             <motion.div
               animate={{ x: `-${safeIndex * 100}%` }}

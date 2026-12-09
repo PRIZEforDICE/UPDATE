@@ -128,6 +128,7 @@ const MAX_GALLERY_VIDEOS = 5;
 interface PendingUploadAsset {
   id: string;
   file: File;
+  mimeType: string;
   previewUrl: string;
   mediaKind: 'image' | 'video';
   uploadedUrl?: string;
@@ -633,6 +634,8 @@ export function GallerySection({
   const commentsPanelRef = useRef<HTMLDivElement>(null);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const lightboxSwipeStartX = useRef<number | null>(null);
+  const lightboxSwipeStartY = useRef<number | null>(null);
+  const lightboxSwipePointerId = useRef<number | null>(null);
   const lightboxSwipeTriggered = useRef(false);
   const [swipeDragOffset, setSwipeDragOffset] = useState(0);
   const [slideDirection, setSlideDirection] = useState<1 | -1>(1);
@@ -1376,8 +1379,25 @@ export function GallerySection({
     setUploadError(null);
     if (!fileList || fileList.length === 0) return;
 
-    const allowedImageTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+    const allowedImageTypes = ['image/png', 'image/jpeg', 'image/webp'];
     const allowedVideoTypes = ['video/mp4', 'video/webm'];
+    const extMimeMap: Record<string, string> = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      mp4: 'video/mp4',
+      webm: 'video/webm',
+    };
+
+    const resolveNormalizedMime = (f: File): string => {
+      const raw = (f.type || '').trim().toLowerCase();
+      if (raw === 'image/jpg') return 'image/jpeg';
+      if (allowedImageTypes.includes(raw) || allowedVideoTypes.includes(raw)) return raw;
+      const extMatch = f.name.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+      const inferred = extMatch ? extMimeMap[extMatch[1]] : '';
+      return inferred || raw;
+    };
 
     let runningImages = uploadQueue.filter((item) => item.mediaKind === 'image').length;
     let runningVideos = uploadQueue.filter((item) => item.mediaKind === 'video').length;
@@ -1385,8 +1405,9 @@ export function GallerySection({
     const warnings: string[] = [];
 
     for (const file of Array.from(fileList)) {
-      const isImage = allowedImageTypes.includes(file.type);
-      const isVideo = allowedVideoTypes.includes(file.type);
+      const mimeType = resolveNormalizedMime(file);
+      const isImage = allowedImageTypes.includes(mimeType);
+      const isVideo = allowedVideoTypes.includes(mimeType);
       if (!isImage && !isVideo) {
         warnings.push(
           isEn
@@ -1446,6 +1467,7 @@ export function GallerySection({
       nextAdditions.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         file,
+        mimeType,
         previewUrl: URL.createObjectURL(file),
         mediaKind: isVideo ? 'video' : 'image',
       });
@@ -1562,7 +1584,7 @@ export function GallerySection({
         );
 
         const uploadHeaders: Record<string, string> = {
-          'Content-Type': entry.file.type,
+          'Content-Type': entry.mimeType || entry.file.type || 'application/octet-stream',
           'x-file-name': encodeURIComponent(entry.file.name),
         };
         if (memberToken) {
@@ -1782,14 +1804,16 @@ export function GallerySection({
       const link = document.createElement('a');
       link.href = objectUrl;
       link.download = filename;
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
     } catch {
       const link = document.createElement('a');
       link.href = resolvedImageUrl;
       link.download = filename;
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -2756,28 +2780,65 @@ export function GallerySection({
                 >
                   <div
                     onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) => {
-                      if ((e.target as HTMLElement).closest('button, video')) return;
+                      if ((e.target as HTMLElement).closest('button, video') || !e.isPrimary) {
+                        lightboxSwipeStartX.current = null;
+                        lightboxSwipeStartY.current = null;
+                        lightboxSwipePointerId.current = null;
+                        setSwipeDragOffset(0);
+                        return;
+                      }
+                      lightboxSwipePointerId.current = e.pointerId;
                       lightboxSwipeStartX.current = e.clientX;
+                      lightboxSwipeStartY.current = e.clientY;
                       lightboxSwipeTriggered.current = false;
                     }}
                     onPointerMove={(e: ReactPointerEvent<HTMLDivElement>) => {
-                      if (lightboxSwipeStartX.current === null) return;
-                      const rawDelta = e.clientX - lightboxSwipeStartX.current;
-                      const clamped = Math.max(-72, Math.min(72, rawDelta * 0.45));
+                      if (
+                        lightboxSwipePointerId.current !== e.pointerId ||
+                        lightboxSwipeStartX.current === null ||
+                        lightboxSwipeStartY.current === null
+                      ) {
+                        return;
+                      }
+                      const rawDx = e.clientX - lightboxSwipeStartX.current;
+                      const rawDy = e.clientY - lightboxSwipeStartY.current;
+                      if (Math.abs(rawDy) > Math.abs(rawDx) * 1.15 && Math.abs(rawDy) > 10) {
+                        lightboxSwipeStartX.current = null;
+                        lightboxSwipeStartY.current = null;
+                        lightboxSwipePointerId.current = null;
+                        setSwipeDragOffset(0);
+                        return;
+                      }
+                      const clamped = Math.max(-72, Math.min(72, rawDx * 0.45));
                       setSwipeDragOffset(clamped);
                     }}
                     onPointerCancel={() => {
                       lightboxSwipeStartX.current = null;
+                      lightboxSwipeStartY.current = null;
+                      lightboxSwipePointerId.current = null;
                       setSwipeDragOffset(0);
                     }}
                     onPointerUp={(e: ReactPointerEvent<HTMLDivElement>) => {
-                      if (lightboxSwipeStartX.current === null) return;
-                      const delta = e.clientX - lightboxSwipeStartX.current;
+                      if (
+                        lightboxSwipePointerId.current !== e.pointerId ||
+                        lightboxSwipeStartX.current === null ||
+                        lightboxSwipeStartY.current === null
+                      ) {
+                        lightboxSwipeStartX.current = null;
+                        lightboxSwipeStartY.current = null;
+                        lightboxSwipePointerId.current = null;
+                        setSwipeDragOffset(0);
+                        return;
+                      }
+                      const deltaX = e.clientX - lightboxSwipeStartX.current;
+                      const deltaY = e.clientY - lightboxSwipeStartY.current;
                       lightboxSwipeStartX.current = null;
+                      lightboxSwipeStartY.current = null;
+                      lightboxSwipePointerId.current = null;
                       setSwipeDragOffset(0);
-                      if (Math.abs(delta) > 42) {
+                      if (Math.abs(deltaX) > 42 && Math.abs(deltaX) > Math.abs(deltaY) * 1.1) {
                         lightboxSwipeTriggered.current = true;
-                        if (delta < 0) handleNextLightboxMedia();
+                        if (deltaX < 0) handleNextLightboxMedia();
                         else handlePrevLightboxMedia();
                       }
                     }}

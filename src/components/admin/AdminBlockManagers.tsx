@@ -63,6 +63,7 @@ import {
   WorkItem,
   WorkSectionSlug,
 } from '../../types/cms';
+import { slugifySeoSlug, truncateSeoText } from '../../utils/seoMeta';
 import { isAnyVideoUrl, SmartMedia } from '../SmartMedia';
 import { AdminMediaUploader } from './AdminMediaUploader';
 import {
@@ -1304,6 +1305,9 @@ export function AdminNewsManager() {
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceName, setSourceName] = useState('');
   const [isFeatured, setIsFeatured] = useState(false);
+  const [seoSlug, setSeoSlug] = useState('');
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
 
   const persistNews = async (list: NewsItem[]) => {
     setIsSaving(true);
@@ -1325,15 +1329,20 @@ export function AdminNewsManager() {
       : description.trim()
         ? [description.trim()]
         : [title.trim()];
+    const cleanId = `news-${Date.now()}`;
+    const rawDesc = description.trim() || paragraphs[0] || title.trim();
+    const resolvedSlug = seoSlug.trim()
+      ? slugifySeoSlug(seoSlug.trim(), cleanId)
+      : `${slugifySeoSlug(title.trim(), 'news')}-${cleanId.slice(-6)}`;
     const nextItem: NewsItem = {
-      id: `news-${Date.now()}`,
-      slug: `news-${Date.now()}`,
+      id: cleanId,
+      slug: resolvedSlug,
       title: title.trim(),
       category,
       publishedAt: new Date().toISOString().slice(0, 10),
       displayDate: displayDate.trim() || new Date().toLocaleDateString('th-TH'),
       readTime: readTime.trim() || '2 นาทีในการอ่าน',
-      description: description.trim() || paragraphs[0] || title.trim(),
+      description: rawDesc,
       content: paragraphs,
       coverImage: coverImage.trim() || undefined,
       author: author.trim() || 'PRIZE FOR DICE Admin',
@@ -1342,6 +1351,8 @@ export function AdminNewsManager() {
       sourceName: sourceName.trim() || undefined,
       isFeatured,
       status,
+      seoTitle: seoTitle.trim() || undefined,
+      seoDescription: seoDescription.trim() || truncateSeoText(rawDesc, 155),
     };
     const nextList = [nextItem, ...items];
     const resetForm = () => {
@@ -1356,6 +1367,9 @@ export function AdminNewsManager() {
       setSourceUrl('');
       setSourceName('');
       setIsFeatured(false);
+      setSeoSlug('');
+      setSeoTitle('');
+      setSeoDescription('');
       setShowAdd(false);
       setPendingConfirm(null);
     };
@@ -1530,6 +1544,40 @@ export function AdminNewsManager() {
                 placeholder="ตัวอย่าง: พิมพ์รายละเอียดข่าว (ขึ้นบรรทัดใหม่เพื่อแบ่งย่อหน้า)"
               />
             </div>
+            <details className="rounded-xl border border-[#EAE4FC] dark:border-[#2C2642] bg-white/75 dark:bg-[#0F0E15]/75 p-3">
+              <summary className="text-xs font-semibold text-[#4930A8] dark:text-[#C5B6FF] cursor-pointer select-none">
+                SEO Metadata สำหรับ Google Search (สร้างให้อัตโนมัติ / แก้ไขเพิ่มเติมได้)
+              </summary>
+              <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div>
+                  <label className={labelCls}>URL Slug (เช่น dice-new-single)</label>
+                  <input
+                    className={inputCls}
+                    value={seoSlug}
+                    onChange={(e) => setSeoSlug(e.target.value)}
+                    placeholder="เว้นว่างไว้เพื่อสร้างจากหัวข้อข่าวอัตโนมัติ"
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>SEO Title (ถ้าต้องการกำหนดเอง)</label>
+                  <input
+                    className={inputCls}
+                    value={seoTitle}
+                    onChange={(e) => setSeoTitle(e.target.value)}
+                    placeholder="ค่าเริ่มต้น: [หัวข้อข่าว] | ข่าว DICE — PRIZE FOR DICE"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className={labelCls}>Meta Description (แนะนำไม่เกิน 160 ตัวอักษร)</label>
+                  <input
+                    className={inputCls}
+                    value={seoDescription}
+                    onChange={(e) => setSeoDescription(e.target.value)}
+                    placeholder="ค่าเริ่มต้น: ใช้สรุปข่าวสั้นด้านบนโดยอัตโนมัติ"
+                  />
+                </div>
+              </div>
+            </details>
             <div className="flex justify-end">
               <button
                 type="submit"
@@ -1877,6 +1925,63 @@ export function AdminNewsManager() {
                           }
                         />
                       </div>
+                      <details className="rounded-xl border border-[#EAE4FC] dark:border-[#2C2642] bg-[#FAF9FC] dark:bg-[#110F18] p-3">
+                        <summary className="text-xs font-semibold text-[#4930A8] dark:text-[#C5B6FF] cursor-pointer select-none">
+                          SEO Metadata · URL: /news/{item.slug || item.id}
+                        </summary>
+                        <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className={labelCls}>URL Slug</label>
+                            <input
+                              className={inputCls}
+                              value={item.slug ?? ''}
+                              onChange={(e) =>
+                                setItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id
+                                      ? { ...x, slug: e.target.value.replace(/\s+/g, '-') }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>SEO Title (ไม่เกิน 70 ตัวอักษรแนะนำ)</label>
+                            <input
+                              className={inputCls}
+                              value={item.seoTitle ?? ''}
+                              placeholder={`${truncateSeoText(item.title, 48)} | ข่าว DICE`}
+                              onChange={(e) =>
+                                setItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id
+                                      ? { ...x, seoTitle: e.target.value || undefined }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className={labelCls}>Meta Description (ไม่เกิน 160 ตัวอักษรแนะนำ)</label>
+                            <input
+                              className={inputCls}
+                              value={item.seoDescription ?? ''}
+                              placeholder={truncateSeoText(item.description || item.title, 155)}
+                              onChange={(e) =>
+                                setItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id
+                                      ? { ...x, seoDescription: e.target.value || undefined }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                        </div>
+                      </details>
                       <div className="flex justify-end pt-1">
                         <button
                           type="button"
@@ -2196,6 +2301,8 @@ export function AdminScheduleManager() {
   const [officialLink, setOfficialLink] = useState('');
   const [streamingLink, setStreamingLink] = useState('');
   const [ticketLink, setTicketLink] = useState('');
+  const [scheduleSeoTitle, setScheduleSeoTitle] = useState('');
+  const [scheduleSeoDescription, setScheduleSeoDescription] = useState('');
 
   const activeCalendarMeta = buildScheduleDateMeta(calendarYm, selectedCalendarDay);
   const selectedAddMonth = buildScheduleDateMeta(monthYm, Number(dayOfMonth) || 1);
@@ -2243,6 +2350,7 @@ export function AdminScheduleManager() {
     if (!title.trim()) return;
     const meta = buildScheduleDateMeta(monthYm, Number(dayOfMonth) || 1);
     const artist = relatedArtist.trim() || 'ALL MEMBERS';
+    const resolvedDesc = description.trim() || `${title.trim()} (${artist})`;
     const nextItem: ScheduleEvent = {
       id: `sch-${Date.now()}`,
       title: title.trim(),
@@ -2262,7 +2370,7 @@ export function AdminScheduleManager() {
       location: location.trim() || '-',
       eventType,
       accessType,
-      description: description.trim() || `${title.trim()} (${artist})`,
+      description: resolvedDesc,
       relatedArtist: artist,
       artistTokens: extractScheduleArtistTokens(artist),
       posterImage: posterImage.trim() || undefined,
@@ -2273,6 +2381,8 @@ export function AdminScheduleManager() {
       status,
       timeBucket: 'upcoming',
       isFeatured: isFeatured || undefined,
+      seoTitle: scheduleSeoTitle.trim() || undefined,
+      seoDescription: scheduleSeoDescription.trim() || truncateSeoText(resolvedDesc, 155),
     };
     const nextList = [nextItem, ...items];
     const resetForm = () => {
@@ -2294,6 +2404,8 @@ export function AdminScheduleManager() {
       setOfficialLink('');
       setStreamingLink('');
       setTicketLink('');
+      setScheduleSeoTitle('');
+      setScheduleSeoDescription('');
       setShowAdd(false);
       setPendingConfirm(null);
       setCalendarYm(monthYm);
@@ -2871,6 +2983,32 @@ export function AdminScheduleManager() {
               </div>
             </div>
 
+            <details className="rounded-xl border border-[#EAE4FC] dark:border-[#2C2642] bg-white/75 dark:bg-[#0F0E15]/75 p-3">
+              <summary className="text-xs font-semibold text-[#4930A8] dark:text-[#C5B6FF] cursor-pointer select-none">
+                SEO Metadata สำหรับ Google Search (สร้างให้อัตโนมัติ / แก้ไขเพิ่มเติมได้)
+              </summary>
+              <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div>
+                  <label className={labelCls}>SEO Title (ไม่บังคับ)</label>
+                  <input
+                    className={inputCls}
+                    value={scheduleSeoTitle}
+                    onChange={(e) => setScheduleSeoTitle(e.target.value)}
+                    placeholder="ค่าเริ่มต้น: [ชื่องาน] ([วันที่]) | ตารางงาน DICE"
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Meta Description (ไม่บังคับ)</label>
+                  <input
+                    className={inputCls}
+                    value={scheduleSeoDescription}
+                    onChange={(e) => setScheduleSeoDescription(e.target.value)}
+                    placeholder="ค่าเริ่มต้น: สร้างจากวันที่ เวลา สถานที่ และรายละเอียดงาน"
+                  />
+                </div>
+              </div>
+            </details>
+
             <div className="pt-2 flex justify-end gap-2 border-t border-[#E6E3EF] dark:border-[#282438]">
               <button
                 type="button"
@@ -3312,6 +3450,36 @@ export function AdminScheduleManager() {
                           </div>
                         </div>
                       </div>
+
+                      <details className="rounded-xl border border-[#EAE4FC] dark:border-[#2C2642] bg-[#FAF9FC] dark:bg-[#110F18] p-3">
+                        <summary className="text-xs font-semibold text-[#4930A8] dark:text-[#C5B6FF] cursor-pointer select-none">
+                          SEO Metadata · URL: /schedule/{ev.id}
+                        </summary>
+                        <div className="pt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className={labelCls}>SEO Title (ไม่บังคับ)</label>
+                            <input
+                              className={inputCls}
+                              value={ev.seoTitle ?? ''}
+                              placeholder={`${truncateSeoText(ev.title, 44)} (${ev.date}) | ตารางงาน DICE`}
+                              onChange={(e) =>
+                                patchEvent({ seoTitle: e.target.value || undefined })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Meta Description (ไม่บังคับ)</label>
+                            <input
+                              className={inputCls}
+                              value={ev.seoDescription ?? ''}
+                              placeholder={truncateSeoText(ev.description || ev.title, 155)}
+                              onChange={(e) =>
+                                patchEvent({ seoDescription: e.target.value || undefined })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </details>
                     </div>
                   )}
                 </div>

@@ -173,13 +173,18 @@ export function WorksSection({
                 </span>
                 <ExternalLink className="w-3 h-3 text-[#6D4AFF] dark:text-[#C5B6FF] group-hover:translate-x-0.5 transition-transform shrink-0" />
               </a>
-              <button
-                type="button"
-                onClick={() => onNavigateWorks('/works')}
-                className="px-5 py-2.5 rounded-full border border-[#DFD6FF]/85 dark:border-[#392E63] bg-[#EFEAFF] dark:bg-[#251D40] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] transition-colors cursor-pointer"
+              <a
+                href="/works"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    onNavigateWorks('/works');
+                  }
+                }}
+                className="px-5 py-2.5 rounded-full border border-[#DFD6FF]/85 dark:border-[#392E63] bg-[#EFEAFF] dark:bg-[#251D40] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] transition-colors cursor-pointer inline-flex items-center"
               >
                 {isEn ? 'All Song & Album →' : 'ดู All Song & Album →'}
-              </button>
+              </a>
             </div>
           )}
         </div>
@@ -206,10 +211,15 @@ export function WorksSection({
                 ][idx % 2];
 
                 return (
-                  <button
+                  <a
                     key={block.slug}
-                    type="button"
-                    onClick={() => onNavigateWorks(block.href)}
+                    href={block.href}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        onNavigateWorks(block.href);
+                      }
+                    }}
                     className="group relative overflow-hidden text-left rounded-3xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] hover:border-[#6D4AFF] flex flex-col justify-between transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 shadow-xs hover:shadow-[0_18px_36px_-14px_rgba(109,74,255,0.2)] cursor-pointer"
                   >
                     <span
@@ -259,7 +269,7 @@ export function WorksSection({
                         <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
                       </div>
                     </div>
-                  </button>
+                  </a>
                 );
               })}
             </div>

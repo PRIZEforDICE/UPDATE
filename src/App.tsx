@@ -30,7 +30,11 @@ import { TodayUpdateSection } from './components/TodayUpdateSection';
 import { ProtectedAdminRoute } from './components/admin/ProtectedAdminRoute';
 import { useAdminAuth } from './context/AdminAuthContext';
 import { PWAInstallProvider } from './context/PWAInstallContext';
-import { getRouteSeoMeta } from './utils/seoMeta';
+import {
+  buildNewsItemSeoMeta,
+  buildScheduleItemSeoMeta,
+  getRouteSeoMeta,
+} from './utils/seoMeta';
 
 const ArtistInfoSection = lazy(() =>
   import('./components/ArtistInfoSection').then((m) => ({ default: m.ArtistInfoSection }))
@@ -412,55 +416,6 @@ function AppContent() {
     }
   }, [pathname]);
 
-  useEffect(() => {
-    const seoMeta = getRouteSeoMeta(pathname);
-    document.title = seoMeta.title;
-
-    const origin =
-      window.location.hostname.includes('prizefordice.com')
-        ? 'https://prizefordice.com'
-        : window.location.origin;
-    const canonicalUrl = `${origin}${seoMeta.canonicalPath}`;
-
-    const setMeta = (selector: string, attrName: 'name' | 'property', attrKey: string, val: string) => {
-      let el = document.querySelector(selector) as HTMLMetaElement | null;
-      if (!el) {
-        el = document.createElement('meta');
-        el.setAttribute(attrName, attrKey);
-        document.head.appendChild(el);
-      }
-      el.setAttribute('content', val);
-    };
-
-    setMeta('meta[name="description"]', 'name', 'description', seoMeta.description);
-    setMeta('meta[property="og:title"]', 'property', 'og:title', seoMeta.title);
-    setMeta('meta[property="og:description"]', 'property', 'og:description', seoMeta.description);
-    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
-    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seoMeta.title);
-    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', seoMeta.description);
-
-    const existingRobots = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
-    if (seoMeta.noIndex) {
-      if (existingRobots) {
-        existingRobots.setAttribute('content', 'noindex, nofollow');
-      } else {
-        const robotsEl = document.createElement('meta');
-        robotsEl.name = 'robots';
-        robotsEl.content = 'noindex, nofollow';
-        document.head.appendChild(robotsEl);
-      }
-    } else if (existingRobots) {
-      existingRobots.remove();
-    }
-
-    let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-    if (!canonicalEl) {
-      canonicalEl = document.createElement('link');
-      canonicalEl.rel = 'canonical';
-      document.head.appendChild(canonicalEl);
-    }
-    canonicalEl.href = canonicalUrl;
-  }, [pathname]);
 
   const {
     siteSettings,
@@ -529,19 +484,191 @@ function AppContent() {
 
   // Title, OpenGraph, Twitter, canonical, and robots meta are kept synced in the pathname effect above.
 
-  // Resolve active modals from current localized datasets
+  // Resolve active modals from current localized datasets or direct item URLs (/news/:slug, /schedule/:id)
+  const routeArticle = useMemo(() => {
+    if (!pathname.startsWith('/news/')) return null;
+    const raw = pathname.slice('/news/'.length).trim();
+    if (!raw || raw.includes('/')) return null;
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      decoded = raw;
+    }
+    return news.find((n) => n.slug === decoded || n.id === decoded || n.slug === raw || n.id === raw) ?? null;
+  }, [pathname, news]);
+
+  const routeScheduleEvent = useMemo(() => {
+    if (!pathname.startsWith('/schedule/')) return null;
+    const raw = pathname.slice('/schedule/'.length).trim();
+    if (!raw || raw.includes('/')) return null;
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      decoded = raw;
+    }
+    return schedules.find((s) => s.id === decoded || s.id === raw) ?? null;
+  }, [pathname, schedules]);
+
   const activeArticle = selectedArticle
     ? news.find((n) => n.id === selectedArticle.id) ?? selectedArticle
-    : null;
+    : routeArticle;
   const activeEvent = selectedEvent
     ? schedules.find((s) => s.id === selectedEvent.id) ?? selectedEvent
-    : null;
+    : routeScheduleEvent;
   const activeWork = selectedWork
     ? works.find((w) => w.id === selectedWork.id) ?? selectedWork
     : null;
   const activePhoto = selectedPhoto
     ? gallery.items.find((g) => g.id === selectedPhoto.id) ?? selectedPhoto
     : null;
+
+  useEffect(() => {
+    const normalizePathSeg = (p: string, prefix: string) => {
+      if (!p.startsWith(prefix)) return null;
+      const raw = p.slice(prefix.length).trim();
+      if (!raw || raw.includes('/')) return null;
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    };
+
+    const newsRouteSeg = normalizePathSeg(pathname, '/news/');
+    const routeNewsMatch = newsRouteSeg
+      ? news.find(
+          (n) =>
+            n.slug === newsRouteSeg ||
+            n.id === newsRouteSeg ||
+            encodeURIComponent(n.slug || n.id) === newsRouteSeg
+        ) ?? null
+      : null;
+
+    const scheduleRouteSeg = normalizePathSeg(pathname, '/schedule/');
+    const routeScheduleMatch = scheduleRouteSeg
+      ? schedules.find(
+          (s) => s.id === scheduleRouteSeg || encodeURIComponent(s.id) === scheduleRouteSeg
+        ) ?? null
+      : null;
+
+    const knownStaticOrPrefix =
+      pathname === '/' ||
+      pathname === '/about' ||
+      pathname === '/contact' ||
+      pathname === '/terms' ||
+      pathname === '/terms-of-service' ||
+      pathname === '/privacy' ||
+      pathname === '/privacy-policy' ||
+      pathname === '/help' ||
+      pathname === '/schedule' ||
+      pathname === '/news' ||
+      pathname === '/works' ||
+      pathname === '/works/music' ||
+      pathname === '/works/albums' ||
+      pathname === '/dice' ||
+      pathname.startsWith('/dice/') ||
+      pathname === '/information' ||
+      pathname === '/gallery' ||
+      pathname === '/gallery/upload' ||
+      pathname.startsWith('/gallery/uploader/') ||
+      pathname === '/prize-guide' ||
+      pathname === '/fanbase' ||
+      pathname === '/fanbases' ||
+      pathname === '/roadmap' ||
+      pathname === '/search' ||
+      pathname === '/extension' ||
+      pathname === '/extension/dice-chart' ||
+      pathname === '/extension/dice-live-count' ||
+      pathname === '/extension/dice-trends-x' ||
+      pathname === '/trendsxdice' ||
+      pathname === '/letter-to-sonray' ||
+      pathname === '/documentary' ||
+      pathname === '/dicetube' ||
+      pathname === '/little-galaxy' ||
+      pathname.startsWith('/little-galaxy/') ||
+      pathname === '/login' ||
+      pathname === '/signup' ||
+      pathname === '/forgot-password' ||
+      pathname === '/dashboard' ||
+      pathname === '/account' ||
+      pathname === '/admin' ||
+      pathname.startsWith('/admin/');
+
+    const isUnknownRoute = !knownStaticOrPrefix && !routeNewsMatch && !routeScheduleMatch;
+
+    const seoMeta =
+      activeArticle && (pathname === '/news' || pathname.startsWith('/news/'))
+        ? buildNewsItemSeoMeta(activeArticle)
+        : routeNewsMatch
+          ? buildNewsItemSeoMeta(routeNewsMatch)
+          : activeEvent && (pathname === '/schedule' || pathname.startsWith('/schedule/'))
+            ? buildScheduleItemSeoMeta(activeEvent)
+            : routeScheduleMatch
+              ? buildScheduleItemSeoMeta(routeScheduleMatch)
+              : getRouteSeoMeta(pathname, isUnknownRoute);
+
+    document.title = seoMeta.title;
+
+    const origin =
+      window.location.hostname.includes('prizefordice.com')
+        ? 'https://prizefordice.com'
+        : window.location.origin;
+    const canonicalUrl = `${origin}${seoMeta.canonicalPath}`;
+    const rawOgImg = seoMeta.ogImage?.trim() || '';
+    const isVideoOgImg = /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(rawOgImg);
+    const resolvedOgImg =
+      rawOgImg && !rawOgImg.startsWith('data:') && !isVideoOgImg
+        ? /^https?:\/\//i.test(rawOgImg)
+          ? rawOgImg
+          : rawOgImg.startsWith('/')
+            ? `${origin}${rawOgImg}`
+            : `${origin}/pwa-512x512.png`
+        : `${origin}/pwa-512x512.png`;
+
+    const setMeta = (selector: string, attrName: 'name' | 'property', attrKey: string, val: string) => {
+      let el = document.querySelector(selector) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, attrKey);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', val);
+    };
+
+    setMeta('meta[name="description"]', 'name', 'description', seoMeta.description);
+    setMeta('meta[property="og:title"]', 'property', 'og:title', seoMeta.title);
+    setMeta('meta[property="og:description"]', 'property', 'og:description', seoMeta.description);
+    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    setMeta('meta[property="og:type"]', 'property', 'og:type', seoMeta.ogType || 'website');
+    setMeta('meta[property="og:image"]', 'property', 'og:image', resolvedOgImg);
+    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seoMeta.title);
+    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', seoMeta.description);
+    setMeta('meta[name="twitter:image"]', 'name', 'twitter:image', resolvedOgImg);
+
+    const existingRobots = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (seoMeta.noIndex) {
+      if (existingRobots) {
+        existingRobots.setAttribute('content', 'noindex, nofollow');
+      } else {
+        const robotsEl = document.createElement('meta');
+        robotsEl.name = 'robots';
+        robotsEl.content = 'noindex, nofollow';
+        document.head.appendChild(robotsEl);
+      }
+    } else if (existingRobots) {
+      existingRobots.remove();
+    }
+
+    let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalEl) {
+      canonicalEl = document.createElement('link');
+      canonicalEl.rel = 'canonical';
+      document.head.appendChild(canonicalEl);
+    }
+    canonicalEl.href = canonicalUrl;
+  }, [pathname, activeArticle, activeEvent, news, schedules]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -613,6 +740,38 @@ function AppContent() {
         } catch {
           // Ignore URL sync failure
         }
+      }
+    },
+    [pathname]
+  );
+
+  const handleSelectNewsArticle = useCallback(
+    (article: NewsItem | null) => {
+      setSelectedArticle(article);
+      if (pathname === '/news' || pathname.startsWith('/news/')) {
+        const nextPath = article
+          ? toBrowserHistoryPath(`/news/${encodeURIComponent(article.slug || article.id)}`)
+          : toBrowserHistoryPath('/news');
+        if (window.location.pathname !== nextPath) {
+          window.history.replaceState({}, '', nextPath);
+        }
+        setPathname(article ? `/news/${article.slug || article.id}` : '/news');
+      }
+    },
+    [pathname]
+  );
+
+  const handleSelectScheduleEvent = useCallback(
+    (event: ScheduleEvent | null) => {
+      setSelectedEvent(event);
+      if (pathname === '/schedule' || pathname.startsWith('/schedule/')) {
+        const nextPath = event
+          ? toBrowserHistoryPath(`/schedule/${encodeURIComponent(event.id)}`)
+          : toBrowserHistoryPath('/schedule');
+        if (window.location.pathname !== nextPath) {
+          window.history.replaceState({}, '', nextPath);
+        }
+        setPathname(event ? `/schedule/${event.id}` : '/schedule');
       }
     },
     [pathname]
@@ -846,23 +1005,23 @@ function AppContent() {
       return <DiceTrendsXPage onNavigate={(path) => navigateTo(path)} />;
     }
 
-    if (pathname === '/news') {
+    if (pathname === '/news' || (pathname.startsWith('/news/') && routeArticle)) {
       return (
         <NewsSection
           items={news}
           selectedArticle={activeArticle}
-          onSelectArticle={setSelectedArticle}
+          onSelectArticle={handleSelectNewsArticle}
           isFullPage
         />
       );
     }
 
-    if (pathname === '/schedule') {
+    if (pathname === '/schedule' || (pathname.startsWith('/schedule/') && routeScheduleEvent)) {
       return (
         <ScheduleSection
           events={schedules}
           selectedEvent={activeEvent}
-          onSelectEvent={setSelectedEvent}
+          onSelectEvent={handleSelectScheduleEvent}
           isFullPage
         />
       );

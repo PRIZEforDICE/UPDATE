@@ -78,6 +78,10 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   const [loadError, setLoadError] = useState(false);
   const starsLengthRef = useRef(0);
   starsLengthRef.current = stars.length;
+  const knownStarIdsRef = useRef<Set<string>>(new Set());
+  const locallyCreatedIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadedOnceRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
 
   const [hasStartedJourney, setHasStartedJourney] = useState(false);
   const [selectedStar, setSelectedStar] = useState<GalaxyMessageStar | null>(null);
@@ -95,6 +99,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   );
 
   const [launchRequest, setLaunchRequest] = useState<GalaxyLaunchRequest | null>(null);
+  const [remoteArrivalRequest, setRemoteArrivalRequest] = useState<GalaxyLaunchRequest | null>(null);
   const [entrySeqNonce, setEntrySeqNonce] = useState(0);
   const [resetViewNonce, setResetViewNonce] = useState(0);
   const [zoomTarget, setZoomTarget] = useState<number | null>(null);
@@ -111,19 +116,70 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     }
   }, []);
 
-  const loadStars = useCallback(async (limit = 150) => {
-    try {
-      const data = await fetchGalaxyMessages({ limit, offset: 0 });
+  const upsertStar = useCallback(
+    (newStar: GalaxyMessageStar, options?: { fromRemote?: boolean }) => {
+      if (knownStarIdsRef.current.has(newStar.id)) return;
+      knownStarIdsRef.current.add(newStar.id);
       setLoadError(false);
-      setStars(data.stars);
+      setStars((prev) => {
+        if (prev.some((s) => s.id === newStar.id)) return prev;
+        return [newStar, ...prev];
+      });
+      setTotalCount((c) => c + 1);
+
+      if (options?.fromRemote && !locallyCreatedIdsRef.current.has(newStar.id)) {
+        setRemoteArrivalRequest({ star: newStar, nonce: Date.now() });
+      }
+    },
+    []
+  );
+
+  const loadStars = useCallback(async (limit = 150, options?: { detectNew?: boolean }) => {
+    try {
+      lastSyncAtRef.current = Date.now();
+      const data = await fetchGalaxyMessages({ limit, offset: 0 });
+      const prevKnown = knownStarIdsRef.current;
+      const newlyArrived =
+        options?.detectNew && hasLoadedOnceRef.current
+          ? data.stars.filter(
+              (s) => !prevKnown.has(s.id) && !locallyCreatedIdsRef.current.has(s.id)
+            )
+          : [];
+
+      hasLoadedOnceRef.current = true;
+      setLoadError(false);
+      const oldestIncomingIso = data.stars[data.stars.length - 1]?.createdAt || '';
+      setStars((prev) => {
+        if (!data.hasMore || prev.length <= data.stars.length) {
+          knownStarIdsRef.current = new Set(data.stars.map((s) => s.id));
+          return data.stars;
+        }
+        const incomingIds = new Set(data.stars.map((s) => s.id));
+        const extraOlder = prev.filter(
+          (s) => !incomingIds.has(s.id) && (!oldestIncomingIso || s.createdAt <= oldestIncomingIso)
+        );
+        const merged = [...data.stars, ...extraOlder];
+        knownStarIdsRef.current = new Set(merged.map((s) => s.id));
+        return merged;
+      });
       setTotalCount(data.totalCount);
       setHasMore(data.hasMore);
-      setSelectedStar((prev) =>
-        prev && !data.stars.some((s) => s.id === prev.id) ? null : prev
-      );
-      setHighlightedStarId((prev) =>
-        prev && !data.stars.some((s) => s.id === prev) ? null : prev
-      );
+      setSelectedStar((prev) => {
+        if (!prev) return null;
+        if (data.stars.some((s) => s.id === prev.id)) return prev;
+        if (data.hasMore && oldestIncomingIso && prev.createdAt <= oldestIncomingIso) return prev;
+        return null;
+      });
+      setHighlightedStarId((prev) => {
+        if (!prev) return null;
+        if (data.stars.some((s) => s.id === prev)) return prev;
+        if (data.hasMore) return prev;
+        return null;
+      });
+
+      if (newlyArrived.length > 0 && newlyArrived.length <= 4) {
+        setRemoteArrivalRequest({ star: newlyArrived[0], nonce: Date.now() });
+      }
     } catch {
       if (starsLengthRef.current === 0) {
         setLoadError(true);
@@ -137,11 +193,39 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
   }, [loadStars]);
 
   useEffect(() => {
-    const unsubscribe = subscribeGalaxyStream(() => {
-      void loadStars(Math.max(150, starsLengthRef.current));
+    const triggerBackgroundSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastSyncAtRef.current < 4000) return;
+      void loadStars(Math.max(150, starsLengthRef.current), { detectNew: true });
+    };
+
+    const unsubscribe = subscribeGalaxyStream((evt) => {
+      if (evt.type === 'star_created' && evt.star) {
+        upsertStar(evt.star, { fromRemote: true });
+        return;
+      }
+      void loadStars(Math.max(150, starsLengthRef.current), { detectNew: true });
     });
-    return unsubscribe;
-  }, [loadStars]);
+
+    const intervalId = window.setInterval(triggerBackgroundSync, 22_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerBackgroundSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', triggerBackgroundSync);
+    window.addEventListener('online', triggerBackgroundSync);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', triggerBackgroundSync);
+      window.removeEventListener('online', triggerBackgroundSync);
+    };
+  }, [loadStars, upsertStar]);
 
   useEffect(() => {
     let cancelled = false;
@@ -278,6 +362,9 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
     setLoadingMore(true);
     try {
       const data = await fetchGalaxyMessages({ limit: 150, offset: stars.length });
+      for (const s of data.stars) {
+        knownStarIdsRef.current.add(s.id);
+      }
       setStars((prev) => {
         const seen = new Set(prev.map((s) => s.id));
         const merged = [...prev];
@@ -302,9 +389,9 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
 
   return (
     <div
-      className={`relative w-screen h-[100dvh] overflow-hidden bg-[#04020D] text-[#F8F6FF] select-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`relative w-screen h-[100dvh] overflow-hidden bg-[#04020D] text-[#F8F6FF] select-none transition-[transform,opacity] duration-450 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         isExiting
-          ? 'opacity-0 scale-105 blur-[4px] pointer-events-none'
+          ? 'opacity-0 scale-[1.03] pointer-events-none'
           : 'galaxy-page-enter opacity-100 scale-100'
       }`}
     >
@@ -314,6 +401,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           stars={stars}
           activeStarId={activeStarId}
           launchRequest={launchRequest}
+          remoteArrivalRequest={remoteArrivalRequest}
           entrySeqNonce={entrySeqNonce}
           resetViewNonce={resetViewNonce}
           zoomTarget={zoomTarget}
@@ -586,10 +674,14 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           defaultSenderName={memberUser?.displayName || ''}
           memberToken={memberToken}
           onClose={() => setIsComposeOpen(false)}
+          onStarCreated={(newStar) => {
+            locallyCreatedIdsRef.current.add(newStar.id);
+            upsertStar(newStar);
+          }}
           onStarLaunched={(newStar) => {
             setIsComposeOpen(false);
-            setStars((prev) => [newStar, ...prev.filter((s) => s.id !== newStar.id)]);
-            setTotalCount((c) => c + 1);
+            locallyCreatedIdsRef.current.add(newStar.id);
+            upsertStar(newStar);
             setHighlightedStarId(null);
             setLaunchRequest({ star: newStar, nonce: Date.now() });
           }}
@@ -606,7 +698,7 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="galaxy-compose-unfold relative w-full max-w-[380px] rounded-3xl border border-[#C4B5FD]/25 bg-[#120A2A]/78 backdrop-blur-2xl px-6 py-6 text-center text-[#F8F6FF] shadow-[0_20px_70px_rgba(6,3,20,0.7),0_0_48px_rgba(109,74,255,0.22)] space-y-4"
+            className="galaxy-compose-unfold relative w-full max-w-[380px] rounded-3xl border border-[#C4B5FD]/25 bg-[#120A2A]/86 backdrop-blur-md px-6 py-6 text-center text-[#F8F6FF] shadow-[0_20px_70px_rgba(6,3,20,0.7),0_0_48px_rgba(109,74,255,0.22)] space-y-4"
           >
             <button
               type="button"

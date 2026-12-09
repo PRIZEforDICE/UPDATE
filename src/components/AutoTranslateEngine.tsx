@@ -166,6 +166,19 @@ function isFieldExcluded(el: Element): boolean {
   return false;
 }
 
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url);
+  }
+  const controller = new AbortController();
+  const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    window.clearTimeout(timerId);
+  }
+}
+
 async function fetchSingleBrowserGtx(
   text: string,
   tl: string,
@@ -175,7 +188,7 @@ async function fetchSingleBrowserGtx(
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
       tl
     )}&dt=t&q=${encodeURIComponent(text)}`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    const resp = await fetchWithTimeout(url, 4500);
     if (resp.status === 429) return { rateLimited: true };
     if (!resp.ok) return {};
     const json = (await resp.json()) as unknown;
@@ -248,7 +261,7 @@ async function fetchBrowserGtxFallback(
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
         tl
       )}&dt=t&q=${encodeURIComponent(joined)}`;
-      const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      const resp = await fetchWithTimeout(url, 5000);
       if (resp.status === 429) {
         rateLimited = true;
         break;

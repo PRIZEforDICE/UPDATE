@@ -50,5 +50,6 @@ export interface GalaxyAdminOverviewResponse {
 export interface GalaxyStreamEvent {
   type: 'connected' | 'star_created' | 'moderation_updated';
   starId?: string;
+  star?: GalaxyMessageStar;
   at: number;
 }

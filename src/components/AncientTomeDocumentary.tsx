@@ -185,13 +185,19 @@ interface DustParticle {
   isBokeh: boolean;
 }
 
-function createOffscreenSprite(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void): HTMLCanvasElement {
-  const off = document.createElement('canvas');
-  off.width = size;
-  off.height = size;
-  const octx = off.getContext('2d');
-  if (octx) draw(octx, size);
-  return off;
+function createOffscreenSprite(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || size <= 0) return null;
+  try {
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx || off.width <= 0 || off.height <= 0) return null;
+    draw(octx, size);
+    return off;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -199,19 +205,21 @@ function createOffscreenSprite(size: number, draw: (ctx: CanvasRenderingContext2
  * using a 4-edge BFS flood-fill + anti-aliased edge feathering & warm dark de-fringing.
  */
 function removeStudioBackground(img: HTMLImageElement): string | null {
-  const maxDim = 960;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const w = Math.max(1, Math.round((img.naturalWidth || 768) * scale));
-  const h = Math.max(1, Math.round((img.naturalHeight || 1024) * scale));
+  if (!img.naturalWidth || !img.naturalHeight) return null;
+  try {
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 768) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || 1024) * scale));
 
-  const off = document.createElement('canvas');
-  off.width = w;
-  off.height = h;
-  const ctx = off.getContext('2d');
-  if (!ctx) return null;
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const ctx = off.getContext('2d');
+    if (!ctx) return null;
 
-  ctx.drawImage(img, 0, 0, w, h);
-  const imageData = ctx.getImageData(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const imageData = ctx.getImageData(0, 0, w, h);
   const data = imageData.data;
   const total = w * h;
   const visited = new Uint8Array(total);
@@ -301,8 +309,7 @@ function removeStudioBackground(img: HTMLImageElement): string | null {
     }
   }
 
-  ctx.putImageData(imageData, 0, 0);
-  try {
+    ctx.putImageData(imageData, 0, 0);
     return off.toDataURL('image/png');
   } catch {
     return null;
@@ -343,8 +350,10 @@ export function AncientTomeDocumentary({
     const stageEl = stageRef.current;
     if (!stageEl) return;
 
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    if (motionQuery.matches) return;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    if (reducedMotion) return;
 
     let targetNx = 0;
     let targetNy = 0;
@@ -377,20 +386,23 @@ export function AncientTomeDocumentary({
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        isVisible = entries[0]?.isIntersecting ?? true;
-      },
-      { threshold: 0.05 }
-    );
-    observer.observe(stageEl);
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              isVisible = entries[0]?.isIntersecting ?? true;
+            },
+            { threshold: 0.05 }
+          )
+        : null;
+    observer?.observe(stageEl);
 
     stageEl.addEventListener('pointermove', handlePointerMove, { passive: true });
     stageEl.addEventListener('pointerleave', handlePointerLeave);
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       stageEl.removeEventListener('pointermove', handlePointerMove);
       stageEl.removeEventListener('pointerleave', handlePointerLeave);
       window.cancelAnimationFrame(rafId);
@@ -405,8 +417,9 @@ export function AncientTomeDocumentary({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const reducedMotion = motionQuery.matches;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
     const dustSprite = createOffscreenSprite(32, (octx, s) => {
       const r = s / 2;
@@ -463,11 +476,11 @@ export function AncientTomeDocumentary({
 
     const updateSize = () => {
       const rect = stageEl.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
       width = Math.max(320, Math.floor(rect.width));
       height = Math.max(480, Math.floor(rect.height));
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -475,8 +488,9 @@ export function AncientTomeDocumentary({
     };
 
     updateSize();
-    const resizeObserver = new ResizeObserver(updateSize);
-    resizeObserver.observe(stageEl);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
+    resizeObserver?.observe(stageEl);
+    window.addEventListener('resize', updateSize);
 
     let isVisible = true;
     let rafId = 0;
@@ -541,7 +555,9 @@ export function AncientTomeDocumentary({
       const cy = height * 0.48;
       const coreSize = Math.min(width, height) * (0.68 + surgeLevel * 0.24);
       ctx.globalAlpha = Math.min(1, 0.58 + surgeLevel * 0.42);
-      ctx.drawImage(coreGlowSprite, cx - coreSize * 0.5, cy - coreSize * 0.5, coreSize, coreSize);
+      if (coreGlowSprite && coreGlowSprite.width > 0 && coreGlowSprite.height > 0) {
+        ctx.drawImage(coreGlowSprite, cx - coreSize * 0.5, cy - coreSize * 0.5, coreSize, coreSize);
+      }
 
       const numRays = 12;
       const maxRayR = Math.min(width, height) * (0.58 + surgeLevel * 0.34);
@@ -622,7 +638,9 @@ export function AncientTomeDocumentary({
         const twinkle = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(t * 2.4 + p.phase);
         ctx.globalAlpha = Math.min(1, p.alpha * twinkle * (1 + surgeLevel * 0.45));
         const sprite = p.isBokeh ? bokehSprite : dustSprite;
-        ctx.drawImage(sprite, p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+        if (sprite && sprite.width > 0 && sprite.height > 0) {
+          ctx.drawImage(sprite, p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+        }
       }
 
       ctx.restore();
@@ -634,20 +652,23 @@ export function AncientTomeDocumentary({
       }
     };
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const nextVisible = entries[0]?.isIntersecting ?? true;
-        if (nextVisible && !isVisible && !reducedMotion) {
-          isVisible = true;
-          lastTs = performance.now();
-          rafId = window.requestAnimationFrame(renderFrame);
-        } else {
-          isVisible = nextVisible;
-        }
-      },
-      { threshold: 0.05 }
-    );
-    observer.observe(stageEl);
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const nextVisible = entries[0]?.isIntersecting ?? true;
+              if (nextVisible && !isVisible && !reducedMotion) {
+                isVisible = true;
+                lastTs = performance.now();
+                rafId = window.requestAnimationFrame(renderFrame);
+              } else {
+                isVisible = nextVisible;
+              }
+            },
+            { threshold: 0.05 }
+          )
+        : null;
+    observer?.observe(stageEl);
 
     if (reducedMotion) {
       renderFrame(performance.now());
@@ -656,8 +677,9 @@ export function AncientTomeDocumentary({
     }
 
     return () => {
-      observer.disconnect();
-      resizeObserver.disconnect();
+      observer?.disconnect();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', updateSize);
       window.cancelAnimationFrame(rafId);
     };
   }, []);

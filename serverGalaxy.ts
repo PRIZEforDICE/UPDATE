@@ -799,8 +799,15 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           ...lastKnownGoodSupabaseMessages.filter((s) => s.id !== newStar.id),
         ];
       }
-      broadcastEvent({ type: 'star_created', starId: newStar.id });
-      res.status(201).json({ star: toPublicStar(newStar) });
+      if (!sb && lastKnownGoodFallbackMessages) {
+        lastKnownGoodFallbackMessages = [
+          newStar,
+          ...lastKnownGoodFallbackMessages.filter((s) => s.id !== newStar.id),
+        ];
+      }
+      const publicStar = toPublicStar(newStar);
+      broadcastEvent({ type: 'star_created', starId: newStar.id, star: publicStar });
+      res.status(201).json({ star: publicStar });
     } catch {
       res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
     }
@@ -925,10 +932,16 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       if (action === 'delete') {
         const { error } = await sb.from('galaxy_messages').delete().eq('id', messageId);
         if (error) throw error;
+        if (lastKnownGoodSupabaseMessages) {
+          lastKnownGoodSupabaseMessages = lastKnownGoodSupabaseMessages.filter(
+            (m) => m.id !== messageId
+          );
+        }
         await enqueueJsonMutation(async () => {
           const current = await readFallbackStore(true);
           current.seededSamples = true;
           current.messages = current.messages.filter((m) => m.id !== messageId);
+          lastKnownGoodFallbackMessages = current.messages;
           await writeJsonAtomic(galaxyFile, current);
         });
       } else {
@@ -937,6 +950,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           .update({ is_hidden: action === 'hide' })
           .eq('id', messageId);
         if (error) throw error;
+        if (lastKnownGoodSupabaseMessages) {
+          lastKnownGoodSupabaseMessages = lastKnownGoodSupabaseMessages.map((m) =>
+            m.id === messageId ? { ...m, isHidden: action === 'hide' } : m
+          );
+        }
       }
     } else {
       await enqueueJsonMutation(async () => {
@@ -948,6 +966,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           const target = current.messages.find((m) => m.id === messageId);
           if (target) target.isHidden = action === 'hide';
         }
+        lastKnownGoodFallbackMessages = current.messages;
         await writeJsonAtomic(galaxyFile, current);
       });
     }
@@ -1030,12 +1049,18 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         if (sb) {
           const { error } = await sb.from('galaxy_messages').delete().in('id', targetIds);
           if (error) throw error;
+          if (lastKnownGoodSupabaseMessages) {
+            lastKnownGoodSupabaseMessages = lastKnownGoodSupabaseMessages.filter(
+              (m) => !idSet.has(m.id)
+            );
+          }
         }
 
         await enqueueJsonMutation(async () => {
           const current = await readFallbackStore(true);
           current.seededSamples = true;
           current.messages = current.messages.filter((m) => !idSet.has(m.id));
+          lastKnownGoodFallbackMessages = current.messages;
           await writeJsonAtomic(galaxyFile, current);
         });
 
@@ -1075,12 +1100,23 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
               .from('galaxy_messages')
               .update({ is_hidden: true })
               .eq('id', report.messageId);
+            if (lastKnownGoodSupabaseMessages) {
+              lastKnownGoodSupabaseMessages = lastKnownGoodSupabaseMessages.map((m) =>
+                m.id === report.messageId ? { ...m, isHidden: true } : m
+              );
+            }
           } else if (action === 'delete_target') {
             await sb.from('galaxy_messages').delete().eq('id', report.messageId);
+            if (lastKnownGoodSupabaseMessages) {
+              lastKnownGoodSupabaseMessages = lastKnownGoodSupabaseMessages.filter(
+                (m) => m.id !== report.messageId
+              );
+            }
             await enqueueJsonMutation(async () => {
               const current = await readFallbackStore(true);
               current.seededSamples = true;
               current.messages = current.messages.filter((m) => m.id !== report.messageId);
+              lastKnownGoodFallbackMessages = current.messages;
               await writeJsonAtomic(galaxyFile, current);
             });
           }
@@ -1108,6 +1144,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
               r.resolvedBy = admin?.email || 'admin';
               r.resolvedAt = nowIso;
             }
+            lastKnownGoodFallbackMessages = current.messages;
             await writeJsonAtomic(galaxyFile, current);
           });
         }

@@ -28,6 +28,8 @@ export interface NewsItem {
   status: PublishStatus;
   likesCount?: number;
   viewsCount?: number;
+  seoTitle?: string;
+  seoDescription?: string;
 }
 
 export type EventType =
@@ -88,6 +90,8 @@ export interface ScheduleEvent {
   timeBucket: ScheduleTimeBucket;
   isPinned?: boolean;
   isFeatured?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
 }
 
 export type WorkSectionSlug = 'music' | 'albums';
