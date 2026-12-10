@@ -10,9 +10,12 @@ import { megaMenuSpotlights, navMenuItems } from '../data/navigation';
 import { newsItems } from '../data/news';
 import { scheduleEvents } from '../data/schedules';
 import {
+  defaultChangelogEntries,
   defaultDicePicks,
   defaultHeroBanners,
+  defaultNotificationCenterConfig,
   defaultPrizeGuideConfig,
+  defaultSystemNotices,
   defaultTodayUpdates,
   homepageSections,
   siteSettings,
@@ -20,6 +23,7 @@ import {
 import { workCategoryBlocks, workItems } from '../data/works';
 import {
   ArtistMember,
+  ChangelogEntry,
   CmsTranslationsMap,
   DiceCategoryBlock,
   DiceChartEntry,
@@ -36,9 +40,11 @@ import {
   MegaMenuSpotlight,
   NavMenuItem,
   NewsItem,
+  NotificationCenterConfig,
   PrizeGuideConfig,
   ScheduleEvent,
   SiteSettings,
+  SystemNoticeItem,
   TodayUpdateItem,
   WorkCategoryBlock,
   WorkItem,
@@ -68,6 +74,9 @@ const KEYS = {
   homepageSections: 'pfd_homepage_sections_v2',
   prizeGuide: 'pfd_prize_guide_v1',
   faqs: 'pfd_faqs_v1',
+  systemNotices: 'pfd_system_notices_v1',
+  changelogEntries: 'pfd_changelog_v1',
+  notificationCenter: 'pfd_notification_center_v1',
   cmsTranslations: 'pfd_cms_translations_v1',
 } as const;
 
@@ -1064,7 +1073,17 @@ export const cmsStore = {
   saveGalleryAlbums: (items: GalleryAlbum[]) => writeValue('galleryAlbums', items),
 
   // 8. Artists, Facts & DICE Category Blocks
-  getArtists: () => readArray<ArtistMember>(KEYS.artists, artistMembers),
+  getArtists: () =>
+    readArray<ArtistMember>(KEYS.artists, artistMembers).map((member) => {
+      const tag = (member?.hashtag || '').trim();
+      if (tag === '#OTTOsippavich' || member?.id === 'mem-otto' && !tag) {
+        return { ...member, hashtag: '#OTTOsippavitch' };
+      }
+      if (tag === '#FRAMEthanannat' || tag === '#FRAMEthanapat' || (member?.id === 'mem-frame' && !tag)) {
+        return { ...member, hashtag: '#FRAMEtanannat' };
+      }
+      return member;
+    }),
   saveArtists: (items: ArtistMember[]) => writeValue('artists', items),
   resetArtists: () => removeKey(KEYS.artists, artistMembers),
   getArtistFacts: () =>
@@ -1238,6 +1257,84 @@ export const cmsStore = {
       items.map((item, idx) => ({ ...item, order: idx + 1 }))
     ),
   resetFaqs: () => removeKey(KEYS.faqs, defaultFaqs),
+
+  getSystemNotices: (): SystemNoticeItem[] =>
+    readArray<SystemNoticeItem>(KEYS.systemNotices, defaultSystemNotices),
+  saveSystemNotices: (items: SystemNoticeItem[]) => writeValue('systemNotices', items),
+  resetSystemNotices: () => removeKey(KEYS.systemNotices, defaultSystemNotices),
+
+  getChangelogEntries: (): ChangelogEntry[] =>
+    readArray<ChangelogEntry>(KEYS.changelogEntries, defaultChangelogEntries),
+  saveChangelogEntries: (items: ChangelogEntry[]) => writeValue('changelogEntries', items),
+  resetChangelogEntries: () => removeKey(KEYS.changelogEntries, defaultChangelogEntries),
+
+  getNotificationCenterConfig: (): NotificationCenterConfig => {
+    const saved = readObject<Partial<NotificationCenterConfig>>(
+      KEYS.notificationCenter,
+      defaultNotificationCenterConfig
+    );
+    const clampMax = (v: unknown, fallback: number) => {
+      const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : fallback;
+      return Math.max(0, Math.min(5, n));
+    };
+    return {
+      ...defaultNotificationCenterConfig,
+      ...saved,
+      enabled:
+        typeof saved.enabled === 'boolean'
+          ? saved.enabled
+          : defaultNotificationCenterConfig.enabled,
+      headerTitle:
+        typeof saved.headerTitle === 'string' && saved.headerTitle.trim()
+          ? saved.headerTitle
+          : defaultNotificationCenterConfig.headerTitle,
+      headerTitleEn:
+        typeof saved.headerTitleEn === 'string' && saved.headerTitleEn.trim()
+          ? saved.headerTitleEn
+          : defaultNotificationCenterConfig.headerTitleEn,
+      showTodayUpdates:
+        typeof saved.showTodayUpdates === 'boolean'
+          ? saved.showTodayUpdates
+          : defaultNotificationCenterConfig.showTodayUpdates,
+      maxTodayUpdates: clampMax(
+        saved.maxTodayUpdates,
+        defaultNotificationCenterConfig.maxTodayUpdates
+      ),
+      showSchedules:
+        typeof saved.showSchedules === 'boolean'
+          ? saved.showSchedules
+          : defaultNotificationCenterConfig.showSchedules,
+      maxSchedules: clampMax(
+        saved.maxSchedules,
+        defaultNotificationCenterConfig.maxSchedules
+      ),
+      showNews:
+        typeof saved.showNews === 'boolean'
+          ? saved.showNews
+          : defaultNotificationCenterConfig.showNews,
+      maxNews: clampMax(saved.maxNews, defaultNotificationCenterConfig.maxNews),
+      showSystemNotices:
+        typeof saved.showSystemNotices === 'boolean'
+          ? saved.showSystemNotices
+          : defaultNotificationCenterConfig.showSystemNotices,
+      maxSystemNotices: clampMax(
+        saved.maxSystemNotices,
+        defaultNotificationCenterConfig.maxSystemNotices
+      ),
+      excludedAutoIds: Array.isArray(saved.excludedAutoIds)
+        ? saved.excludedAutoIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      customItems: Array.isArray(saved.customItems)
+        ? saved.customItems.filter((item) => Boolean(item && typeof item === 'object' && item.id))
+        : [],
+      lastUpdatedOverride:
+        typeof saved.lastUpdatedOverride === 'string' ? saved.lastUpdatedOverride : '',
+    };
+  },
+  saveNotificationCenterConfig: (config: NotificationCenterConfig) =>
+    writeValue('notificationCenter', config),
+  resetNotificationCenterConfig: () =>
+    removeKey(KEYS.notificationCenter, defaultNotificationCenterConfig),
 
   getCmsTranslations: (): CmsTranslationsMap => {
     if (cachedCmsTranslations !== null) return cachedCmsTranslations;

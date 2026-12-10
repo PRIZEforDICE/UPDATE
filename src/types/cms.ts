@@ -252,8 +252,8 @@ export const MEMBER_HASHTAGS: Record<string, string> = {
   'mem-obo': '#OBOaphinat',
   'mem-cheese': '#CHEESEchayapol',
   'mem-maddoc': '#MADDOCdavies',
-  'mem-otto': '#OTTOsippavich',
-  'mem-frame': '#FRAMEthanannat',
+  'mem-otto': '#OTTOsippavitch',
+  'mem-frame': '#FRAMEtanannat',
 };
 
 export const ALL_MEMBER_HASHTAGS = Object.values(MEMBER_HASHTAGS);
@@ -400,6 +400,7 @@ export type EditablePageKey =
   | 'help'
   | 'status'
   | 'disclaimer'
+  | 'copyright'
   | 'roadmap'
   | 'letter-to-sonray';
 
@@ -597,3 +598,71 @@ export interface FaqItem {
   order: number;
   isVisible: boolean;
 }
+
+export type SystemNoticeType =
+  | 'announcement'
+  | 'update'
+  | 'incident'
+  | 'maintenance'
+  | 'reopened';
+
+export type SystemNoticeSeverity = 'info' | 'success' | 'warning' | 'critical';
+
+export interface SystemNoticeItem {
+  id: string;
+  type: SystemNoticeType;
+  severity: SystemNoticeSeverity;
+  title: string;
+  titleEn?: string;
+  summary: string;
+  summaryEn?: string;
+  date: string;
+  isPinned?: boolean;
+  isVisible: boolean;
+}
+
+export type ChangelogCategory = 'release' | 'feature' | 'fix' | 'security';
+
+export interface ChangelogEntry {
+  id: string;
+  version: string;
+  date: string;
+  title: string;
+  titleEn?: string;
+  category: ChangelogCategory;
+  items: string[];
+  itemsEn?: string[];
+  isVisible: boolean;
+}
+
+export interface CustomNotificationItem {
+  id: string;
+  badge: string;
+  badgeEn?: string;
+  title: string;
+  titleEn?: string;
+  meta: string;
+  metaEn?: string;
+  href: string;
+  isPinned?: boolean;
+  isVisible: boolean;
+  createdAt?: string;
+}
+
+export interface NotificationCenterConfig {
+  enabled: boolean;
+  headerTitle: string;
+  headerTitleEn?: string;
+  showTodayUpdates: boolean;
+  maxTodayUpdates: number;
+  showSchedules: boolean;
+  maxSchedules: number;
+  showNews: boolean;
+  maxNews: number;
+  showSystemNotices: boolean;
+  maxSystemNotices: number;
+  excludedAutoIds: string[];
+  customItems: CustomNotificationItem[];
+  lastUpdatedOverride?: string;
+}
+

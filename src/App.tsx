@@ -199,6 +199,29 @@ function toBrowserHistoryPath(appPath: string): string {
   return appPath === '/' ? `${basePrefix}/` : `${basePrefix}${appPath}`;
 }
 
+let clientErrorCountThisSession = 0;
+
+function reportClientError(message: string, stack?: string, source = 'runtime') {
+  try {
+    if (typeof window === 'undefined' || !message) return;
+    if (clientErrorCountThisSession >= 5) return;
+    clientErrorCountThisSession += 1;
+    void fetch('/api/client-errors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        message: message.slice(0, 400),
+        stack: stack ? stack.slice(0, 1200) : undefined,
+        path: window.location.pathname || '/',
+        source,
+      }),
+    }).catch(() => {});
+  } catch {
+    // Non-blocking error telemetry
+  }
+}
+
 class AppErrorBoundary extends Component<
   { children: ReactNode },
   { hasError: boolean }
@@ -214,6 +237,11 @@ class AppErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('PRIZE FOR DICE runtime boundary caught:', error, info);
+    reportClientError(
+      error?.message || 'AppErrorBoundary caught runtime error',
+      error?.stack || info?.componentStack || undefined,
+      'app-boundary'
+    );
   }
 
   render() {
@@ -273,6 +301,11 @@ class RouteErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Route boundary caught error:', error, info);
+    reportClientError(
+      error?.message || 'RouteErrorBoundary caught error',
+      error?.stack || info?.componentStack || undefined,
+      'route-boundary'
+    );
   }
 
   render() {
@@ -476,6 +509,8 @@ function AppContent() {
     gallery,
     diceBlocks,
     artistInfo,
+    notificationConfig,
+    systemNotices,
   } = useMemo(() => {
     void cmsVersion;
     const rawSettings = contentRepository.getSiteSettings();
@@ -488,6 +523,8 @@ function AppContent() {
     const rawGallery = contentRepository.getGallery();
     const rawDiceBlocks = contentRepository.getDiceCategoryBlocks();
     const rawArtistInfo = contentRepository.getArtistInformation();
+    const rawNotificationConfig = cmsStore.getNotificationCenterConfig();
+    const rawSystemNotices = cmsStore.getSystemNotices();
 
     if (lang === 'th' || !enTranslatorMod) {
       return {
@@ -501,6 +538,8 @@ function AppContent() {
         gallery: rawGallery,
         diceBlocks: rawDiceBlocks,
         artistInfo: rawArtistInfo,
+        notificationConfig: rawNotificationConfig,
+        systemNotices: rawSystemNotices,
       };
     }
 
@@ -527,6 +566,8 @@ function AppContent() {
         members: tr.localizeMembers(rawArtistInfo.members, lang),
         facts: tr.localizeFacts(rawArtistInfo.facts, lang),
       },
+      notificationConfig: rawNotificationConfig,
+      systemNotices: rawSystemNotices,
     };
   }, [cmsVersion, lang, enTranslatorMod]);
 
@@ -630,6 +671,7 @@ function AppContent() {
       pathname === '/search' ||
       pathname === '/extension' ||
       pathname === '/extension/dice-chart' ||
+      pathname.startsWith('/extension/dice-chart/') ||
       pathname === '/extension/dice-live-count' ||
       pathname === '/extension/dice-trends-x' ||
       pathname === '/trendsxdice' ||
@@ -770,6 +812,30 @@ function AppContent() {
       window.location.replace(DICETUBE_EXTERNAL_URL);
     }
   }, [pathname]);
+
+  useEffect(() => {
+    const onWindowError = (event: ErrorEvent) => {
+      if (!event?.message) return;
+      reportClientError(event.message, event.error?.stack, 'window-error');
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event?.reason;
+      const msg =
+        typeof reason === 'string'
+          ? reason
+          : reason instanceof Error
+            ? reason.message
+            : 'Unhandled Promise Rejection';
+      const stack = reason instanceof Error ? reason.stack : undefined;
+      reportClientError(msg, stack, 'unhandled-rejection');
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
+  }, []);
 
   const handleSelectGalleryPhoto = useCallback(
     (photo: GalleryItem | null) => {
@@ -1042,6 +1108,10 @@ function AppContent() {
       return <LegalDocumentPage docType="disclaimer" onNavigate={(path) => navigateTo(path)} />;
     }
 
+    if (pathname === '/copyright' || pathname === '/copyright-policy') {
+      return <LegalDocumentPage docType="copyright" onNavigate={(path) => navigateTo(path)} />;
+    }
+
     if (pathname === '/letter-to-sonray') {
       return <LetterToSonrayPage onNavigate={(path) => navigateTo(path)} />;
     }
@@ -1057,8 +1127,8 @@ function AppContent() {
     if (pathname === '/extension') {
       return <ExtensionHubPage onNavigate={(path) => navigateTo(path)} />;
     }
-    if (pathname === '/extension/dice-chart') {
-      return <DiceChartPage onNavigate={(path) => navigateTo(path)} />;
+    if (pathname === '/extension/dice-chart' || pathname.startsWith('/extension/dice-chart/')) {
+      return <DiceChartPage pathname={pathname} onNavigate={(path) => navigateTo(path)} />;
     }
     if (pathname === '/extension/dice-live-count') {
       return <DiceLiveCountPage onNavigate={(path) => navigateTo(path)} />;
@@ -1376,6 +1446,8 @@ function AppContent() {
             todayUpdates={homepage.todayUpdates}
             news={news}
             schedules={schedules}
+            systemNotices={systemNotices}
+            notificationConfig={notificationConfig}
             isDark={isDark}
             onToggleTheme={handleToggleTheme}
             onOpenSearch={() => navigateTo('/search')}
@@ -1401,6 +1473,7 @@ function AppContent() {
             <Footer
               settings={siteSettings}
               columns={navigation.megaMenuColumns}
+              lastUpdatedOverride={notificationConfig.lastUpdatedOverride}
               onNavigate={(href) => navigateTo(href)}
               onOpenAdmin={() => navigateTo('/admin')}
             />

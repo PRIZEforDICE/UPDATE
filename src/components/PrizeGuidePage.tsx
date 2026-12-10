@@ -160,7 +160,7 @@ const MAIN_MENUS: MenuGuideItem[] = [
   {
     id: 'menu-fanbase',
     title: 'Fanbase — ข้อมูลแฟนเบส',
-    description: 'รวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตของชาว PRIZE (อยู่ในระหว่างรวบรวมข้อมูล)',
+    description: 'รวมบ้านแฟนเบสสมาชิกทั้ง 10 คน ทีมซัพพอร์ตในไทย และบ้านแฟนเบสต่างประเทศ',
     href: '/fanbase',
     icon: Users,
   },

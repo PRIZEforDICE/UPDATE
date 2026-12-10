@@ -5,19 +5,27 @@ import { getLanguageOption, LANGUAGE_OPTIONS, useLanguage } from '../context/Lan
 import { cmsStore } from '../services/cmsStore';
 import { LOCKED_COPYRIGHT, MegaMenuColumn, SiteSettings } from '../types/cms';
 import { resolveOptimizedImageUrl } from '../utils/assetUrl';
+import { formatFooterLastUpdated } from '../utils/notifications';
 import { DiceMark, DicePrismStrip } from './DiceMark';
 import { PWAInstallButton } from './PWAInstallControls';
 
 interface FooterProps {
   settings: SiteSettings;
   columns: MegaMenuColumn[];
+  lastUpdatedOverride?: string;
   onNavigate: (href: string) => void;
   onOpenAdmin: () => void;
 }
 
 const DEFAULT_LAST_UPDATED_TS = new Date(2026, 10, 30, 12, 0, 0).getTime();
 
-export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterProps) {
+export function Footer({
+  settings,
+  columns,
+  lastUpdatedOverride,
+  onNavigate,
+  onOpenAdmin,
+}: FooterProps) {
   const { lang, setLang, isEn } = useLanguage();
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
@@ -42,14 +50,13 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
   }, []);
 
   const latestTs = cmsStore.getLastUpdatedTimestamp() || DEFAULT_LAST_UPDATED_TS;
-  const formattedUpdatedAt = new Date(latestTs).toLocaleDateString(
-    getLanguageOption(lang).locale,
-    {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    }
-  );
+  const resolvedOverride =
+    lastUpdatedOverride ?? cmsStore.getNotificationCenterConfig().lastUpdatedOverride;
+  const formattedUpdatedAt = formatFooterLastUpdated({
+    override: resolvedOverride,
+    fallbackTs: latestTs,
+    locale: getLanguageOption(lang).locale,
+  });
 
   return (
     <footer
@@ -264,6 +271,17 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
                   className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
                 >
                   {isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ'}
+                </a>
+                <span aria-hidden="true">·</span>
+                <a
+                  href="/copyright"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/copyright');
+                  }}
+                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์'}
                 </a>
                 <span aria-hidden="true">·</span>
                 <a

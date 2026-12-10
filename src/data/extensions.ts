@@ -16,10 +16,11 @@ export const extensionMenuCards: {
   {
     slug: 'dice-chart',
     title: 'DICE CHART',
-    subtitle: 'Music & Streaming Rankings',
-    description: 'อยู่ในระหว่างการพัฒนาเพิ่มเติมขออภัยในความไม่สะดวก',
+    subtitle: 'DICE Music Ranking & Streaming Tracker',
+    description:
+      'ศูนย์รวมติดตามอันดับเพลง ยอดวิว และสถิติสตรีมมิงของวง DICE บน YouTube / YouTube Music และ Spotify',
     href: '/extension/dice-chart',
-    badge: 'กำลังพัฒนาเพิ่มเติม',
+    badge: 'เปิดใช้งานแล้ว',
   },
   {
     slug: 'dice-live-count',

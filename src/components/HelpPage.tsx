@@ -353,6 +353,14 @@ export function HelpPage({ settings, onNavigate }: HelpPageProps) {
             </button>
             <button
               type="button"
+              onClick={() => onNavigate('/copyright')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F7F7FA] dark:bg-[#1E1A2E] border border-[#E6E3EF] dark:border-[#322B4A] hover:border-[#6D4AFF] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#6D4AFF]" />
+              <span>{isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate('/status')}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F7F7FA] dark:bg-[#1E1A2E] border border-[#E6E3EF] dark:border-[#322B4A] hover:border-[#6D4AFF] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] cursor-pointer"
             >

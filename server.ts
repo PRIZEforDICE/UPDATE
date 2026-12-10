@@ -20,6 +20,7 @@ import {
   buildMcpServerCard,
   buildRobotsTxt,
   buildSitemapXml,
+  escapeHtml,
   handleMcpJsonRpc,
   injectSeoAndSsrIntoHtml,
   isCrawlerOrBotUserAgent,
@@ -34,9 +35,11 @@ import { defaultFaqs } from './src/data/faqs.ts';
 import { galleryItems as defaultGalleryItems } from './src/data/gallery.ts';
 import { newsItems as defaultNewsItems } from './src/data/news.ts';
 import { scheduleEvents as defaultSchedules } from './src/data/schedules.ts';
+import { defaultChangelogEntries, defaultSystemNotices } from './src/data/siteSettings.ts';
 import { workItems as defaultWorkItems } from './src/data/works.ts';
 import { registerGalaxyRoutes } from './serverGalaxy.ts';
 import { registerContactRoutes } from './serverContact.ts';
+import { registerDiceChartRoutes } from './serverDiceChart.ts';
 
 const gzipAsync = promisify(zlib.gzip);
 const brotliAsync = promisify(zlib.brotliCompress);
@@ -1360,6 +1363,30 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
     nextState = { ...nextState, megaMenuColumns: cleanedColumns };
   }
 
+  for (const artistKey of ['artists', 'artistMembers'] as const) {
+    const rawList = nextState[artistKey];
+    if (Array.isArray(rawList)) {
+      let artistsChanged = false;
+      const normalized = (rawList as Array<Record<string, unknown>>).map((member) => {
+        if (!member || typeof member !== 'object') return member;
+        const id = typeof member.id === 'string' ? member.id : '';
+        const tag = typeof member.hashtag === 'string' ? member.hashtag.trim() : '';
+        if (tag === '#OTTOsippavich' || (id === 'mem-otto' && !tag)) {
+          artistsChanged = true;
+          return { ...member, hashtag: '#OTTOsippavitch' };
+        }
+        if (tag === '#FRAMEthanannat' || tag === '#FRAMEthanapat' || (id === 'mem-frame' && !tag)) {
+          artistsChanged = true;
+          return { ...member, hashtag: '#FRAMEtanannat' };
+        }
+        return member;
+      });
+      if (artistsChanged) {
+        nextState = { ...nextState, [artistKey]: normalized };
+      }
+    }
+  }
+
   return nextState;
 }
 
@@ -2217,6 +2244,9 @@ const ALLOWED_CMS_KEYS = new Set([
   'customBlocks',
   'cmsTranslations',
   'faqs',
+  'systemNotices',
+  'changelogEntries',
+  'notificationCenter',
 ]);
 
 const SUPPORTED_TRANSLATE_LANGS = new Map<string, string>([
@@ -2290,6 +2320,12 @@ async function syncUploadSubdirBidirectional(dirA: string, dirB: string): Promis
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    safeSetHeader(res, 'X-Content-Type-Options', 'nosniff');
+    safeSetHeader(res, 'Referrer-Policy', 'strict-origin-when-cross-origin');
+    safeSetHeader(res, 'Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path === '/api/health') {
       next();
@@ -2345,6 +2381,89 @@ async function startServer() {
   const galaxyFile = path.resolve(dataDir, 'little-galaxy.json');
   const contactMessagesFile = path.resolve(dataDir, 'contact-messages.json');
   const analyticsFile = path.resolve(dataDir, 'site-analytics.json');
+  const adminAuditLogFile = path.resolve(dataDir, 'admin-audit-log.json');
+  const clientErrorsFile = path.resolve(dataDir, 'client-errors.json');
+  const diceChartFile = path.resolve(dataDir, 'dice-chart.json');
+
+  interface StoredAdminAuditEntry {
+    id: string;
+    createdAt: number;
+    actorId: string;
+    actorEmail: string;
+    actorRole: string;
+    action: string;
+    target?: string;
+    summary: string;
+  }
+
+  interface StoredClientErrorEntry {
+    id: string;
+    createdAt: number;
+    message: string;
+    stack?: string;
+    path: string;
+    source: string;
+  }
+
+  const readAdminAuditLogs = async (options?: {
+    bypassCache?: boolean;
+  }): Promise<StoredAdminAuditEntry[]> => {
+    const raw = await readCloudBackedJson<{ entries?: StoredAdminAuditEntry[] }>(
+      adminAuditLogFile,
+      { entries: [] },
+      options
+    ).catch(() => ({ entries: [] }));
+    return Array.isArray(raw?.entries) ? raw.entries : [];
+  };
+
+  const appendAdminAuditLog = async (entry: Omit<StoredAdminAuditEntry, 'id' | 'createdAt'>) => {
+    try {
+      await withFileLock(adminAuditLogFile, async () => {
+        const existing = await readAdminAuditLogs({ bypassCache: true });
+        const nextEntry: StoredAdminAuditEntry = {
+          id: `audit-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          createdAt: Date.now(),
+          actorId: sanitizeFanText(entry.actorId, 80),
+          actorEmail: sanitizeFanText(entry.actorEmail, 120),
+          actorRole: sanitizeFanText(entry.actorRole, 40),
+          action: sanitizeFanText(entry.action, 60),
+          target: entry.target ? sanitizeFanText(entry.target, 120) : undefined,
+          summary: sanitizeFanText(entry.summary, 300),
+        };
+        const updated = [nextEntry, ...existing].slice(0, 300);
+        await writeJsonAtomic(adminAuditLogFile, { entries: updated }, { backgroundCloudSync: true });
+      });
+    } catch {
+      // Non-blocking audit persistence
+    }
+  };
+
+  const readClientErrors = async (options?: {
+    bypassCache?: boolean;
+  }): Promise<StoredClientErrorEntry[]> => {
+    const raw = await readCloudBackedJson<{ errors?: StoredClientErrorEntry[] }>(
+      clientErrorsFile,
+      { errors: [] },
+      options
+    ).catch(() => ({ errors: [] }));
+    return Array.isArray(raw?.errors) ? raw.errors : [];
+  };
+
+  const appendClientError = async (entry: Omit<StoredClientErrorEntry, 'id' | 'createdAt'>) => {
+    await withFileLock(clientErrorsFile, async () => {
+      const existing = await readClientErrors({ bypassCache: true });
+      const nextErr: StoredClientErrorEntry = {
+        id: `cerr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        createdAt: Date.now(),
+        message: entry.message,
+        stack: entry.stack,
+        path: entry.path,
+        source: entry.source,
+      };
+      const updated = [nextErr, ...existing].slice(0, 250);
+      await writeJsonAtomic(clientErrorsFile, { errors: updated }, { backgroundCloudSync: true });
+    });
+  };
 
   interface StoredGalleryComment {
     id: string;
@@ -3885,7 +4004,7 @@ async function startServer() {
       const safeJson = JSON.stringify({ type: 'X_OAUTH_ERROR', message });
       const safeOrigin = JSON.stringify(targetOrigin);
       res.status(400).send(
-        `<!doctype html><html><body><script>if(window.opener){window.opener.postMessage(${safeJson},${safeOrigin});}window.close();</script><p>${message}</p></body></html>`
+        `<!doctype html><html><body><script>if(window.opener){window.opener.postMessage(${safeJson},${safeOrigin});}window.close();</script><p>${escapeHtml(message)}</p></body></html>`
       );
     };
 
@@ -4105,7 +4224,7 @@ async function startServer() {
             <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #E6E3EF;border-radius:16px">
               <p style="font-size:12px;letter-spacing:0.12em;color:#6D4AFF;font-weight:700;margin:0 0 8px">PRIZE FOR DICE · PASSWORD RESET</p>
               <h2 style="margin:0 0 12px;color:#22212A">รหัสยืนยันตัวตน (OTP) ของคุณ</h2>
-              <p style="color:#555264;line-height:1.6">สวัสดีพี่ไพรซ์ <strong>${found.displayName}</strong>,</p>
+              <p style="color:#555264;line-height:1.6">สวัสดีพี่ไพรซ์ <strong>${escapeHtml(found.displayName)}</strong>,</p>
               <p style="color:#555264;line-height:1.6">กรุณานำรหัส OTP 6 หลักด้านล่างไปกรอกใน <strong>ส่วนที่ 2: ยืนยัน OTP และตั้งรหัสผ่านใหม่</strong> บนเว็บไซต์ (รหัสมีอายุ 15 นาที):</p>
               <div style="margin:20px 0;padding:16px;background:#F6F4FF;border:1px solid #D8CEFF;border-radius:12px;text-align:center">
                 <span style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:#4930A8">${otp}</span>
@@ -5866,6 +5985,7 @@ async function startServer() {
         const previousFanList = mergeFanGalleryArrays(current.fanGalleryItems, backupFan);
         const removedUploadPaths: string[] = [];
 
+        const updatedKeys: string[] = [];
         for (const [key, value] of Object.entries(incoming as Record<string, unknown>)) {
           if (!ALLOWED_CMS_KEYS.has(key)) continue;
           if (key === 'siteSettings' && value && typeof value === 'object' && !Array.isArray(value)) {
@@ -5897,6 +6017,7 @@ async function startServer() {
           // Monotonic server timestamp prevents browser clock skew between Render, AI Studio, and Hostinger
           currentMeta[key] = Math.max(now, prevTs + 1);
           updatedCount += 1;
+          updatedKeys.push(key);
         }
 
         nextState._meta = currentMeta;
@@ -5907,10 +6028,10 @@ async function startServer() {
         if ('fanGalleryItems' in nextState && Array.isArray(nextState.fanGalleryItems)) {
           await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems);
         }
-        return { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths };
+        return { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths, updatedKeys };
       });
 
-      const { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths } = saveOutcome;
+      const { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths, updatedKeys } = saveOutcome;
 
       for (const relImg of removedUploadPaths) {
         if (relImg.startsWith('/uploads/fan-gallery/')) {
@@ -5922,6 +6043,17 @@ async function startServer() {
             }
           }
         }
+      }
+
+      if (updatedCount > 0) {
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'admin',
+          actorRole: req.adminUser?.role || 'Admin',
+          action: 'cms.update',
+          target: updatedKeys.join(', '),
+          summary: `อัปเดตข้อมูล CMS (${updatedKeys.join(', ')})`,
+        });
       }
 
       res.json({
@@ -6371,10 +6503,27 @@ async function startServer() {
     try {
       const sbConfig = getSupabaseConfig();
       const mem = process.memoryUsage();
-      const metrics = await computeServerMetricsSummary();
+      const [metrics, cmsState] = await Promise.all([
+        computeServerMetricsSummary(),
+        readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
+      ]);
       const authReady = sbConfig.hasClientConfig && sbConfig.hasServerConfig;
       const storageReady = sbConfig.hasServerConfig && sbConfig.usesServiceRole;
       const status = authReady ? 'ok' : 'degraded';
+
+      const noticesRaw = Array.isArray(cmsState.systemNotices)
+        ? cmsState.systemNotices
+        : defaultSystemNotices;
+      const notices = noticesRaw.filter(
+        (n) => n && typeof n === 'object' && (n as { isVisible?: boolean }).isVisible !== false
+      );
+
+      const changelogRaw = Array.isArray(cmsState.changelogEntries)
+        ? cmsState.changelogEntries
+        : defaultChangelogEntries;
+      const changelog = changelogRaw.filter(
+        (c) => c && typeof c === 'object' && (c as { isVisible?: boolean }).isVisible !== false
+      );
 
       safeSetHeader(res, 'Cache-Control', 'no-store, no-cache, must-revalidate');
       res.json({
@@ -6382,6 +6531,24 @@ async function startServer() {
         checkedAt: new Date().toISOString(),
         uptimeSeconds: Math.round(process.uptime()),
         memoryMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+        pillars: {
+          website: { status: 'operational', label: 'Website' },
+          authentication: {
+            status: authReady ? 'operational' : 'degraded',
+            label: 'Authentication',
+            configured: authReady,
+          },
+          database: {
+            status: storageReady || existsSync(cmsStateFile) ? 'operational' : 'degraded',
+            label: 'Database & Storage',
+            cloudSynced: storageReady,
+          },
+          littleGalaxy: {
+            status: 'operational',
+            label: 'Little Galaxy',
+            starCount: metrics.totalGalaxyStars,
+          },
+        },
         services: {
           webApi: { status: 'operational', label: 'Web API & SSR' },
           cmsStore: {
@@ -6418,12 +6585,46 @@ async function startServer() {
           totalFaqs: metrics.totalFaqs,
           totalGalaxyStars: metrics.totalGalaxyStars,
         },
+        notices,
+        changelog,
       });
     } catch {
       res.status(500).json({
         status: 'degraded',
         checkedAt: new Date().toISOString(),
       });
+    }
+  });
+
+  // Public Client Error Monitoring (rate-limited, non-blocking)
+  app.post('/api/client-errors', async (req: Request, res: Response) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (!checkFanUploadRateLimit(`cerr:${clientIp}`, 15, 60_000)) {
+        res.status(429).json({ ok: false, error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawMessage = sanitizeFanText(req.body?.message, 400);
+      if (!rawMessage) {
+        res.status(400).json({ ok: false, error: 'INVALID_ERROR_REPORT' });
+        return;
+      }
+
+      const rawStack = sanitizeFanText(req.body?.stack, 1200) || undefined;
+      const rawPath = sanitizeFanText(req.body?.path, 200) || '/';
+      const rawSource = sanitizeFanText(req.body?.source, 80) || 'runtime';
+
+      await appendClientError({
+        message: rawMessage,
+        stack: rawStack,
+        path: rawPath.startsWith('/') ? rawPath : '/',
+        source: rawSource,
+      });
+
+      res.status(201).json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false, error: 'ERROR_LOG_FAILED' });
     }
   });
 
@@ -6622,6 +6823,15 @@ async function startServer() {
           // Best-effort auth metadata sync
         }
 
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'super-admin',
+          actorRole: req.adminUser?.role || 'Super Admin',
+          action: 'rbac.role_update',
+          target: String(updatedProfile.email || userId),
+          summary: `เปลี่ยนสิทธิ์ผู้ใช้ ${updatedProfile.email || userId} เป็น ${updatedProfile.role}`,
+        });
+
         res.json({
           ok: true,
           user: {
@@ -6639,6 +6849,191 @@ async function startServer() {
         res.status(500).json({
           error: 'ROLE_UPDATE_ERROR',
           message: 'เกิดข้อผิดพลาดระหว่างบันทึกสิทธิ์ผู้ใช้',
+        });
+      }
+    }
+  );
+
+  // Admin Audit Log endpoint (Admin / Super Admin)
+  app.get('/api/admin/audit-log', requireAdminRole, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const entries = await readAdminAuditLogs();
+      safeSetHeader(res, 'Cache-Control', 'no-store');
+      res.json({ ok: true, entries });
+    } catch {
+      res.status(500).json({ ok: false, error: 'AUDIT_LOG_READ_FAILED' });
+    }
+  });
+
+  // Admin Client Error Logs endpoints
+  app.get('/api/admin/client-errors', requireAdminRole, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const errors = await readClientErrors();
+      safeSetHeader(res, 'Cache-Control', 'no-store');
+      res.json({ ok: true, errors });
+    } catch {
+      res.status(500).json({ ok: false, error: 'CLIENT_ERRORS_READ_FAILED' });
+    }
+  });
+
+  app.delete(
+    '/api/admin/client-errors',
+    requireAdminRole,
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        await withFileLock(clientErrorsFile, async () => {
+          await writeJsonAtomic(clientErrorsFile, { errors: [] }, { backgroundCloudSync: true });
+        });
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'super-admin',
+          actorRole: req.adminUser?.role || 'Super Admin',
+          action: 'errors.clear',
+          summary: 'ล้างรายการบันทึก Client Errors ทั้งหมด',
+        });
+        res.json({ ok: true });
+      } catch {
+        res.status(500).json({ ok: false, error: 'CLIENT_ERRORS_CLEAR_FAILED' });
+      }
+    }
+  );
+
+  // Super Admin Backup Export (excludes sensitive credential/member secret stores)
+  app.get(
+    '/api/admin/backup',
+    requireAdminRole,
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const [cmsState, fanBackup, galaxyRaw, contactRaw, analytics, auditEntries] = await Promise.all([
+          readCmsStateFile(cmsStateFile, { bypassCache: true }).catch(() => ({})),
+          readFanGalleryBackup(fanGalleryBackupFile, { bypassCache: true }).catch(() => []),
+          readCloudBackedJson<Record<string, unknown>>(galaxyFile, { messages: [], reports: [] }).catch(() => ({
+            messages: [],
+            reports: [],
+          })),
+          readCloudBackedJson<Record<string, unknown>>(contactMessagesFile, { messages: [] }).catch(() => ({
+            messages: [],
+          })),
+          readAnalyticsStore().catch(() => null),
+          readAdminAuditLogs().catch(() => []),
+        ]);
+
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'super-admin',
+          actorRole: req.adminUser?.role || 'Super Admin',
+          action: 'backup.export',
+          summary: 'ส่งออกไฟล์สำรองข้อมูลเว็บไซต์ (CMS, Gallery, Galaxy, Contact, Audit)',
+        });
+
+        safeSetHeader(res, 'Cache-Control', 'no-store');
+        res.json({
+          ok: true,
+          version: '1.0',
+          exportedAt: new Date().toISOString(),
+          exportedBy: req.adminUser?.email || 'super-admin',
+          cmsState,
+          fanGalleryBackup: fanBackup,
+          littleGalaxy: galaxyRaw,
+          contactMessages: contactRaw,
+          analytics,
+          auditLogCount: auditEntries.length,
+        });
+      } catch {
+        res.status(500).json({
+          error: 'BACKUP_EXPORT_FAILED',
+          message: 'ไม่สามารถสร้างไฟล์สำรองข้อมูลได้',
+        });
+      }
+    }
+  );
+
+  // Super Admin CMS Backup Restore
+  app.post(
+    '/api/admin/backup/restore',
+    requireAdminRole,
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const rawBody = req.body;
+        const incomingCms =
+          rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+            ? rawBody.cmsState && typeof rawBody.cmsState === 'object' && !Array.isArray(rawBody.cmsState)
+              ? (rawBody.cmsState as Record<string, unknown>)
+              : (rawBody as Record<string, unknown>)
+            : null;
+
+        if (!incomingCms) {
+          res.status(400).json({
+            error: 'INVALID_BACKUP_FORMAT',
+            message: 'รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง',
+          });
+          return;
+        }
+
+        const restoredKeys: string[] = [];
+        const now = Date.now();
+        await withFileLock(cmsStateFile, async () => {
+          const current = await readCmsStateFile(cmsStateFile, { bypassCache: true });
+          const currentMeta =
+            current._meta && typeof current._meta === 'object' && !Array.isArray(current._meta)
+              ? { ...(current._meta as Record<string, number>) }
+              : {};
+          const nextState: Record<string, unknown> = { ...current };
+
+          for (const [key, value] of Object.entries(incomingCms)) {
+            if (!ALLOWED_CMS_KEYS.has(key)) continue;
+            if (key === 'siteSettings' && value && typeof value === 'object' && !Array.isArray(value)) {
+              nextState[key] = { ...(value as Record<string, unknown>), copyright: LOCKED_SITE_COPYRIGHT };
+            } else {
+              nextState[key] = value;
+            }
+            const prevTs = typeof currentMeta[key] === 'number' ? currentMeta[key] : 0;
+            currentMeta[key] = Math.max(now, prevTs + 1);
+            restoredKeys.push(key);
+          }
+
+          if (restoredKeys.length === 0) {
+            return;
+          }
+
+          nextState._meta = currentMeta;
+          nextState._updatedBy = req.adminUser?.email || 'super-admin';
+          nextState._updatedAt = now;
+          await writeJsonAtomic(cmsStateFile, nextState);
+          if ('fanGalleryItems' in nextState && Array.isArray(nextState.fanGalleryItems)) {
+            await writeJsonAtomic(fanGalleryBackupFile, nextState.fanGalleryItems);
+          }
+        });
+
+        if (restoredKeys.length === 0) {
+          res.status(400).json({
+            error: 'NO_VALID_CMS_KEYS',
+            message: 'ไม่พบชุดข้อมูล CMS ที่รองรับการกู้คืนในไฟล์นี้',
+          });
+          return;
+        }
+
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'super-admin',
+          actorRole: req.adminUser?.role || 'Super Admin',
+          action: 'backup.restore',
+          target: restoredKeys.join(', '),
+          summary: `กู้คืนข้อมูล CMS จากไฟล์สำรอง (${restoredKeys.length} หมวดหมู่)`,
+        });
+
+        res.json({
+          ok: true,
+          restoredKeys,
+          restoredAt: now,
+        });
+      } catch {
+        res.status(500).json({
+          error: 'BACKUP_RESTORE_FAILED',
+          message: 'ไม่สามารถกู้คืนข้อมูลจากไฟล์สำรองได้',
         });
       }
     }
@@ -6808,6 +7203,26 @@ async function startServer() {
     requireAdminRole,
     checkRateLimit: checkFanUploadRateLimit,
     detectSpamKeyword: detectTextSpamOrAdultKeyword,
+    sanitizeText: sanitizeFanText,
+  });
+
+  registerDiceChartRoutes({
+    app,
+    diceChartFile,
+    readCloudBackedJson,
+    writeJsonAtomic,
+    withFileLock,
+    getSupabaseAdminClient: () => {
+      const sbConfig = getSupabaseConfig();
+      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
+      return createServerSupabaseClient();
+    },
+    requireAdminRole,
+    getAdminFromReq: (req: Request) => {
+      const a = (req as AuthenticatedRequest).adminUser;
+      return a ? { id: a.id, email: a.email, role: a.role } : undefined;
+    },
+    checkRateLimit: checkFanUploadRateLimit,
     sanitizeText: sanitizeFanText,
   });
 

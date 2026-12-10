@@ -169,8 +169,8 @@ const HOT_SEARCH_TAGS = [
   '#OBOaphinat',
   '#CHEESEchayapol',
   '#MADDOCdavies',
-  '#OTTOsippavich',
-  '#FRAMEthanapat',
+  '#OTTOsippavitch',
+  '#FRAMEtanannat',
 ];
 
 function ColorlessCrystalDieSvg({

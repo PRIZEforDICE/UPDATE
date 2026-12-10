@@ -13,6 +13,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Mail,
+  Search,
   Snowflake,
   User,
   Users,
@@ -20,7 +21,7 @@ import {
   Youtube,
   ZoomIn,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import {
   OFFICIAL_DICE_STREAMING_LINKS,
@@ -165,7 +166,28 @@ export function DicePages({
   const { isEn } = useLanguage();
   const [lightboxMedia, setLightboxMedia] = useState<LightboxMedia | null>(null);
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
+  const [unitFilter, setUnitFilter] = useState<'ALL' | 'DICEBLUE' | 'DICERED'>('ALL');
+  const [memberQuery, setMemberQuery] = useState('');
   const copyTimerRef = useRef<number | null>(null);
+
+  const filteredMembers = useMemo(() => {
+    const q = memberQuery.trim().toLowerCase();
+    return members.filter((m) => {
+      if (unitFilter !== 'ALL' && m.unit !== unitFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        m.stageName,
+        m.thaiName,
+        m.fullName,
+        m.position,
+        m.hashtag || '',
+        m.unit || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [members, unitFilter, memberQuery]);
 
   useEffect(() => {
     return () => {
@@ -462,8 +484,69 @@ export function DicePages({
               </div>
             </div>
 
+            {/* Member Search & Unit Filter Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-3.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'ALL', label: isEn ? `All (${members.length})` : `ทั้งหมด (${members.length})` },
+                    {
+                      id: 'DICEBLUE',
+                      label: `DICEBLUE (${members.filter((m) => m.unit === 'DICEBLUE').length})`,
+                    },
+                    {
+                      id: 'DICERED',
+                      label: `DICERED (${members.filter((m) => m.unit === 'DICERED').length})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setUnitFilter(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                      unitFilter === tab.id
+                        ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
+                        : 'bg-[#FAF9FC] dark:bg-[#191625] border-[#E6E3EF] dark:border-[#2C2645] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-68">
+                <Search className="w-3.5 h-3.5 text-[#8E89A3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={memberQuery}
+                  onChange={(e) => setMemberQuery(e.target.value)}
+                  placeholder={isEn ? 'Search name, position, hashtag...' : 'ค้นหาชื่อ ตำแหน่ง แฮชแท็ก...'}
+                  aria-label={isEn ? 'Search DICE members' : 'ค้นหาสมาชิก DICE'}
+                  className="w-full h-9 pl-8 pr-3 rounded-full bg-[#FAF9FC] dark:bg-[#191625] border border-[#E6E3EF] dark:border-[#2C2645] text-xs text-[#22212A] dark:text-[#F4F3F8] placeholder:text-[#9C97AF] focus:outline-none focus:border-[#6D4AFF]"
+                />
+              </div>
+            </div>
+
+            {filteredMembers.length === 0 ? (
+              <div className="rounded-3xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8]">
+                  {isEn ? 'No matching DICE members found' : 'ไม่พบข้อมูลสมาชิกที่ค้นหา'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnitFilter('ALL');
+                    setMemberQuery('');
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#241C42] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] cursor-pointer"
+                >
+                  {isEn ? 'Reset Filter' : 'แสดงสมาชิกทั้งหมด'}
+                </button>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {members.map((member) => (
+              {filteredMembers.map((member) => (
                 <article
                   key={member.id}
                   className="group rounded-3xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-3 flex flex-col justify-between shadow-xs hover:shadow-[0_18px_40px_-18px_rgba(109,74,255,0.22)] hover:border-[#CBBDFB] dark:hover:border-[#4B3B82] transition-[border-color,box-shadow]"
@@ -632,6 +715,7 @@ export function DicePages({
                 </article>
               ))}
             </div>
+            )}
           </div>
         )}
 

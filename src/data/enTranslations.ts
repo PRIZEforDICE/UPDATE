@@ -919,7 +919,8 @@ export function localizeDiceBlocks(
 // ---------------------------------------------------------------------------
 
 const EXT_CARDS_EN: Record<ExtensionSlug, string> = {
-  'dice-chart': 'Currently under further development. We apologize for the inconvenience.',
+  'dice-chart':
+    'Track DICE music rankings, YouTube views, and Spotify streaming analytics in one unified tracker.',
   'dice-live-count': 'Currently under further development. We apologize for the inconvenience.',
   'dice-trends-x': 'Currently under further development. We apologize for the inconvenience.',
 };
@@ -931,7 +932,7 @@ export function localizeExtensionCards<
   return cards.map((c) => ({
     ...c,
     description: EXT_CARDS_EN[c.slug] ?? c.description,
-    badge: 'Under Development',
+    badge: c.slug === 'dice-chart' ? 'Live' : 'Under Development',
   }));
 }
 

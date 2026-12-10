@@ -284,6 +284,18 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         canonicalPath: '/disclaimer',
         breadcrumbLabel: 'Disclaimer',
       };
+    case '/copyright':
+    case '/copyright-policy':
+      return {
+        title: 'นโยบายลิขสิทธิ์และทรัพย์สินทางปัญญา (Copyright Policy) — PRIZE FOR DICE',
+        description:
+          'นโยบายลิขสิทธิ์ของ PRIZEFORDICE.COM คำชี้แจงสถานะเว็บไซต์แฟนคลับอิสระไม่แสวงหากำไร การให้เครดิตเจ้าของสิทธิ์ และขั้นตอนแจ้งลบเนื้อหา',
+        h1: 'นโยบายลิขสิทธิ์และทรัพย์สินทางปัญญา (Copyright Policy)',
+        lead: 'คำชี้แจงเรื่องสิทธิ์ในภาพถ่าย วิดีโอ ชื่อศิลปิน และผลงานของบุคคลที่สาม รวมถึงช่องทางติดต่อสำหรับเจ้าของลิขสิทธิ์บน PRIZEFORDICE.COM',
+        pageType: 'WebPage',
+        canonicalPath: '/copyright',
+        breadcrumbLabel: 'Copyright Policy',
+      };
     case '/help':
       return {
         title: 'ศูนย์ช่วยเหลือและคำถามที่พบบ่อย (Help & FAQ) — PRIZE FOR DICE',
@@ -453,9 +465,9 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       return {
         title: 'ข้อมูลแฟนเบสวง DICE (PRIZE Fanbases) — PRIZE FOR DICE',
         description:
-          'ศูนย์รวบรวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตสมาชิกวง DICE ทั้ง 10 คนของชาว PRIZE',
+          'ศูนย์รวบรวมข้อมูลบ้านแฟนเบสสมาชิกวง DICE ทั้ง 10 คน ทีมซัพพอร์ตในไทย และบ้านแฟนเบสต่างประเทศของชาว PRIZE',
         h1: 'ข้อมูลบ้านแฟนเบสวง DICE (PRIZE Fanbases)',
-        lead: 'พื้นที่รวบรวมข้อมูลบ้านแฟนเบสและช่องทางซัพพอร์ตวง DICE (อยู่ในระหว่างรวบรวมข้อมูลเพิ่มเติม)',
+        lead: 'ศูนย์รวมรายชื่อบ้านแฟนเบสสมาชิก 10 คน ทีมซัพพอร์ตในไทย (DICE Chart, PRIZE PROJECT, VOTE & STREAM) และบ้านแฟนเบสต่างประเทศ',
         pageType: 'WebPage',
         canonicalPath: '/fanbase',
         breadcrumbLabel: 'ข้อมูลแฟนเบส',
@@ -565,6 +577,19 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         breadcrumbLabel: 'A Little Galaxy for DICE',
       };
     default:
+      if (pathname.startsWith('/extension/dice-chart/')) {
+        return {
+          title: 'DICE CHART | DICE Music Ranking & Streaming Tracker — PRIZE FOR DICE',
+          description:
+            'ติดตามอันดับเพลง ยอดวิว YouTube / YouTube Music และสถิติเพลงวง DICE บน Spotify ผ่านระบบ DICE CHART',
+          h1: 'DICE CHART — DICE Music Ranking & Streaming Tracker',
+          lead: 'ศูนย์รวมอันดับเพลงและสถิติสตรีมมิงวง DICE บน YouTube และ Spotify',
+          pageType: 'WebPage',
+          canonicalPath: pathname,
+          breadcrumbLabel: 'DICE CHART',
+          parentPath: '/extension/dice-chart',
+        };
+      }
       if (pathname.startsWith('/gallery/uploader/')) {
         return {
           title: 'Contributor Gallery | แกลเลอรี่ภาพถ่ายวง DICE — PRIZE FOR DICE',

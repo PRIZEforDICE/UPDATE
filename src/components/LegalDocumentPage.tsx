@@ -1,10 +1,10 @@
-import { AlertCircle, ArrowLeft, ExternalLink, Mail, Scale, Shield } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Copyright, ExternalLink, Mail, Scale, Shield } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLanguage } from '../context/LanguageContext';
 import { DicePrismStrip } from './DiceMark';
 import { PageCustomBlocks } from './PageCustomBlocks';
 
-export type LegalDocType = 'terms' | 'privacy' | 'disclaimer';
+export type LegalDocType = 'terms' | 'privacy' | 'disclaimer' | 'copyright';
 
 interface LegalSectionItem {
   id: string;
@@ -609,12 +609,133 @@ const DISCLAIMER_SECTIONS_EN: LegalSectionItem[] = [
   },
 ];
 
+const COPYRIGHT_SECTIONS_TH: LegalSectionItem[] = [
+  {
+    id: 'copyright-1',
+    number: '01',
+    title: 'สถานะเว็บไซต์และนโยบายไม่แสวงหากำไร',
+    paragraphs: [
+      'PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่จัดทำและดูแลโดยแฟนคลับเพื่อรวบรวมข้อมูลข่าวสาร ตารางงาน ผลงาน และกิจกรรมที่เกี่ยวข้องกับศิลปินวง DICE เพื่อการสนับสนุนศิลปินร่วมกันในชุมชนแฟนคลับ',
+      'เว็บไซต์แห่งนี้ดำเนินงานแบบไม่แสวงหากำไรโดยสมบูรณ์ ไม่มีการหารายได้เชิงพาณิชย์ ไม่มีการจำหน่ายสินค้า และไม่มีการเปิดรับเงินบริจาค เงินระดมทุน หรือผลประโยชน์ทางการเงินใด ๆ',
+      'PRIZEFORDICE.COM ไม่ใช่เว็บไซต์ทางการ และไม่มีความเกี่ยวข้องหรือได้รับการบริหารจัดการจากศิลปินวง DICE บริษัท SONRAY MUSIC หรือ TADA Entertainment',
+    ],
+  },
+  {
+    id: 'copyright-2',
+    number: '02',
+    title: 'ลิขสิทธิ์ของศิลปิน ต้นสังกัด และเจ้าของสิทธิ์ภายนอก',
+    paragraphs: [
+      'ชื่อวง DICE ชื่อและภาพลักษณ์ของสมาชิก โลโก้ เครื่องหมายการค้า ภาพถ่ายทางการ มิวสิกวิดีโอ งานเพลง บทสัมภาษณ์ และสื่อประชาสัมพันธ์ทั้งหมดเป็นลิขสิทธิ์และทรัพย์สินทางปัญญาของศิลปิน บริษัท SONRAY MUSIC, TADA Entertainment ค่ายเพลง พันธมิตรสื่อ และผู้สร้างสรรค์แต่ละราย',
+      'ภาพถ่ายและสื่อจากแฟนคลับ ช่างภาพ หรือบ้านแฟนเบสที่ปรากฏหรือเชื่อมโยงบนเว็บไซต์ยังคงเป็นลิขสิทธิ์ของเจ้าของผลงานเดิมทุกประการ เว็บไซต์ไม่เคยอ้างสิทธิ์ความเป็นเจ้าของในผลงานของบุคคลที่สาม',
+    ],
+  },
+  {
+    id: 'copyright-3',
+    number: '03',
+    title: 'การให้เครดิตและหลักการใช้สื่ออย่างเหมาะสม',
+    paragraphs: ['เพื่อเคารพสิทธิ์ของผู้สร้างสรรค์และเจ้าของผลงาน เว็บไซต์ยึดถือแนวทางปฏิบัติดังต่อไปนี้'],
+    bullets: [
+      {
+        lead: 'การอ้างอิงแหล่งที่มา:',
+        text: 'สื่อ ภาพถ่าย วิดีโอ และข้อมูลข่าวสารที่เผยแพร่จะพยายามระบุชื่อเจ้าของผลงาน แฮชแท็ก หรือแหล่งที่มาต้นทางอย่างชัดเจนเสมอ',
+      },
+      {
+        lead: 'การอัปโหลดภาพในคลังชุมชน:',
+        text: 'ผู้ใช้งานที่ร่วมแบ่งปันภาพใน Gallery ต้องระบุเครดิตผู้ถ่ายหรือแหล่งที่มาให้ครบถ้วน และห้ามลบลายน้ำหรือดัดแปลงเครดิตของผู้อื่นโดยไม่ได้รับอนุญาต',
+      },
+      {
+        lead: 'การเผยแพร่ต่อ:',
+        text: 'หากผู้ใช้งานนำข้อมูลหรือลิงก์จากเว็บไซต์ไปแชร์ต่อ โปรดคงเครดิตของเจ้าของผลงานต้นฉบับไว้เสมอ',
+      },
+    ],
+  },
+  {
+    id: 'copyright-4',
+    number: '04',
+    title: 'สิทธิ์ในงานออกแบบและซอร์สโค้ดของ PRIZEFORDICE.COM',
+    paragraphs: [
+      'โครงสร้างเว็บไซต์ การออกแบบ UI/UX งานกราฟิกต้นฉบับของเว็บไซต์ บทความเรียบเรียงพิเศษ รวมถึงองค์ประกอบของระบบ A Little Galaxy for DICE และซอร์สโค้ดจัดทำขึ้นโดยทีมพัฒนา PRIZEFORDICE.COM เพื่อใช้งานบนเว็บไซต์นี้เท่านั้น',
+      'ห้ามคัดลอก ดัดแปลง ทำซ้ำ เผยแพร่ต่อ หรือนำไปใช้เพื่อวัตถุประสงค์ทางการค้าโดยไม่ได้รับอนุญาตเป็นลายลักษณ์อักษรจากผู้จัดทำเว็บไซต์',
+    ],
+  },
+  {
+    id: 'copyright-5',
+    number: '05',
+    title: 'การแจ้งขอลบหรือแก้ไขเนื้อหาที่มีลิขสิทธิ์ (Notice & Takedown)',
+    paragraphs: [
+      'หากคุณเป็นเจ้าของลิขสิทธิ์ ศิลปิน ผู้จัดการ ตัวแทนต้นสังกัด ช่างภาพ หรือผู้ถือสิทธิ์ที่พบว่ามีภาพถ่าย วิดีโอ ข้อความ หรือข้อมูลใดบน PRIZEFORDICE.COM ที่ไม่ประสงค์ให้เผยแพร่หรือมีข้อมูลเครดิตไม่ถูกต้อง',
+      'คุณสามารถติดต่อทีมผู้ดูแลเว็บไซต์ได้โดยตรงผ่านอีเมล contact@prizefordice.com หรือหน้าติดต่อเว็บไซต์ พร้อมระบุลิงก์และรายละเอียดที่เกี่ยวข้อง ทีมงานจะดำเนินการตรวจสอบ แก้ไขเครดิต หรือระงับการเผยแพร่และลบเนื้อหาดังกล่าวออกอย่างเร่งด่วน',
+    ],
+  },
+];
+
+const COPYRIGHT_SECTIONS_EN: LegalSectionItem[] = [
+  {
+    id: 'copyright-1',
+    number: '01',
+    title: 'Independent & Non-Profit Status',
+    paragraphs: [
+      'PRIZEFORDICE.COM is an independent, fan-operated informational website created to archive news, schedules, releases, and community highlights supporting the T-POP group DICE.',
+      'This platform operates strictly on a non-profit basis. PRIZEFORDICE.COM generates no commercial revenue, sells no merchandise, and does not accept donations or financial contributions of any kind.',
+      'PRIZEFORDICE.COM is not an official website and is not affiliated with, endorsed by, or managed by DICE, SONRAY MUSIC, or TADA Entertainment.',
+    ],
+  },
+  {
+    id: 'copyright-2',
+    number: '02',
+    title: 'Third-Party & Official Intellectual Property',
+    paragraphs: [
+      'The DICE name, member names and likenesses, official logos, trademarks, promotional photographs, music videos, audio recordings, and press materials remain the exclusive intellectual property of DICE, SONRAY MUSIC, TADA Entertainment, media partners, and respective rights holders.',
+      'Fan-taken photographs, edits, and community media linked or showcased on the website remain the copyright of their original photographers and creators. PRIZEFORDICE.COM claims no ownership over third-party works.',
+    ],
+  },
+  {
+    id: 'copyright-3',
+    number: '03',
+    title: 'Attribution & Community Media Guidelines',
+    paragraphs: ['To respect creators and original publishers, PRIZEFORDICE.COM enforces these standards:'],
+    bullets: [
+      {
+        lead: 'Source Attribution:',
+        text: 'Published news, media references, and official links include clear attribution to their original channels or creators whenever available.',
+      },
+      {
+        lead: 'Community Gallery Submissions:',
+        text: 'Contributors uploading photos to the Fan Gallery must provide accurate credit and must not remove watermarks or claim ownership of another creator’s work.',
+      },
+      {
+        lead: 'Preserving Credits:',
+        text: 'Visitors sharing references from this website should always keep original creator and official source credits intact.',
+      },
+    ],
+  },
+  {
+    id: 'copyright-4',
+    number: '04',
+    title: 'PRIZEFORDICE.COM Original Website Assets',
+    paragraphs: [
+      'Original interface layouts, editorial compilations, bespoke PRIZEFORDICE.COM graphics, interactive experiences such as A Little Galaxy for DICE, and website source code are created by the PRIZEFORDICE.COM team for fan community use.',
+      'These original website materials may not be copied, scraped, redistributed, or used for commercial purposes without prior written permission.',
+    ],
+  },
+  {
+    id: 'copyright-5',
+    number: '05',
+    title: 'Copyright Inquiry & Takedown Requests',
+    paragraphs: [
+      'If you are a copyright owner, authorized agency representative, photographer, or creator and believe any material on PRIZEFORDICE.COM requires credit correction or removal, please notify us immediately.',
+      'Write to contact@prizefordice.com or submit a notice via our Contact page with the page URL and supporting details. We prioritize prompt review and removal upon valid request.',
+    ],
+  },
+];
+
 export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProps) {
   const { isEn } = useLanguage();
 
   const isTerms = docType === 'terms';
   const isPrivacy = docType === 'privacy';
   const isDisclaimer = docType === 'disclaimer';
+  const isCopyright = docType === 'copyright';
 
   const sections = isTerms
     ? isEn
@@ -624,9 +745,13 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
       ? isEn
         ? PRIVACY_SECTIONS_EN
         : PRIVACY_SECTIONS_TH
-      : isEn
-        ? DISCLAIMER_SECTIONS_EN
-        : DISCLAIMER_SECTIONS_TH;
+      : isCopyright
+        ? isEn
+          ? COPYRIGHT_SECTIONS_EN
+          : COPYRIGHT_SECTIONS_TH
+        : isEn
+          ? DISCLAIMER_SECTIONS_EN
+          : DISCLAIMER_SECTIONS_TH;
 
   const title = isTerms
     ? isEn
@@ -636,17 +761,22 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
       ? isEn
         ? 'Privacy Policy'
         : 'นโยบายความเป็นส่วนตัว (Privacy Policy)'
-      : isEn
-        ? 'Disclaimer'
-        : 'ข้อจำกัดความรับผิดชอบ (Disclaimer)';
+      : isCopyright
+        ? isEn
+          ? 'Copyright Policy'
+          : 'นโยบายลิขสิทธิ์ (Copyright Policy)'
+        : isEn
+          ? 'Disclaimer'
+          : 'ข้อจำกัดความรับผิดชอบ (Disclaimer)';
 
-  const updatedLabel = isDisclaimer
-    ? isEn
-      ? 'Last updated: December 10, 2026'
-      : 'อัปเดตล่าสุด: 10 ธันวาคม 2026'
-    : isEn
-      ? 'Last updated: November 30, 2026'
-      : 'ปรับปรุงล่าสุด: 30 พฤศจิกายน 2026';
+  const updatedLabel =
+    isDisclaimer || isCopyright
+      ? isEn
+        ? 'Last updated: December 10, 2026'
+        : 'อัปเดตล่าสุด: 10 ธันวาคม 2026'
+      : isEn
+        ? 'Last updated: November 30, 2026'
+        : 'ปรับปรุงล่าสุด: 30 พฤศจิกายน 2026';
 
   const footerRightsText = isEn
     ? '© PRIZEFORDICE.COM. All rights reserved.'
@@ -723,6 +853,20 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
             >
               <Shield className="w-3.5 h-3.5" />
               <span>{isEn ? 'Privacy Policy' : 'นโยบายความเป็นส่วนตัว'}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isCopyright}
+              onClick={() => onNavigate('/copyright')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                isCopyright
+                  ? 'bg-[#6D4AFF]/90 text-white shadow-xs'
+                  : 'text-[#4930A8]/80 dark:text-[#D5C9FF]/80 hover:text-[#4930A8] dark:hover:text-[#EFEAFF]'
+              }`}
+            >
+              <Copyright className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์'}</span>
             </button>
           </div>
         </div>
@@ -839,7 +983,7 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
                   </p>
                 )}
 
-                {section.id === 'disclaimer-7' && (
+                {(section.id === 'disclaimer-7' || section.id === 'copyright-5') && (
                   <div className="pt-2 flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
@@ -897,6 +1041,16 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
                     <span>{isEn ? 'Terms of Service' : 'ข้อกำหนดการใช้งาน (Terms of Service)'}</span>
                   </button>
                 )}
+                {!isCopyright && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/copyright')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-[#F7F4FF] dark:bg-[#1E1832] text-xs font-semibold text-[#4930A8] dark:text-[#E7DEFF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Copyright className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#B9A7FF]" />
+                    <span>{isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์ (Copyright Policy)'}</span>
+                  </button>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -908,6 +1062,11 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
             {isDisclaimer && (
               <div className="pt-2">
                 <PageCustomBlocks pageKey="disclaimer" onNavigate={onNavigate} />
+              </div>
+            )}
+            {isCopyright && (
+              <div className="pt-2">
+                <PageCustomBlocks pageKey="copyright" onNavigate={onNavigate} />
               </div>
             )}
           </article>

@@ -25,6 +25,8 @@ const STATIC_KNOWN_PATHS = new Set<string>([
   '/privacy',
   '/privacy-policy',
   '/disclaimer',
+  '/copyright',
+  '/copyright-policy',
   '/help',
   '/status',
   '/schedule',
@@ -94,6 +96,7 @@ const SITEMAP_PATHS: { path: string; changefreq: string; priority: string }[] = 
   { path: '/terms', changefreq: 'yearly', priority: '0.4' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
   { path: '/disclaimer', changefreq: 'yearly', priority: '0.45' },
+  { path: '/copyright', changefreq: 'yearly', priority: '0.45' },
 ];
 
 export function normalizeRoutePath(rawPath: string): string {
@@ -376,6 +379,9 @@ export function isKnownSpaRoute(rawPath: string, cmsState?: Record<string, unkno
     return true;
   }
   if (pathname.startsWith('/little-galaxy/') && pathname.length > '/little-galaxy/'.length) {
+    return true;
+  }
+  if (pathname.startsWith('/extension/dice-chart/') && pathname.length > '/extension/dice-chart/'.length) {
     return true;
   }
   if (pathname.startsWith('/admin/') && pathname.length > '/admin/'.length) {
@@ -1173,9 +1179,11 @@ export function renderCompactSsrBody(
   } else if (pathname === '/status') {
     mainSectionHtml = `<section><h2>สถานะเว็บไซต์ PRIZE FOR DICE (System Status)</h2><p>${escapeHtml(meta.lead)}</p></section>`;
   } else if (pathname === '/disclaimer') {
-    mainSectionHtml = `<section><h2>ข้อจำกัดความรับผิดชอบ (Disclaimer)</h2><p>PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่จัดทำขึ้นเพื่อสนับสนุนวง DICE โดยไม่มีความเกี่ยวข้อง ไม่ได้เป็นตัวแทน และไม่ได้อยู่ภายใต้การบริหารของ SONRAY MUSIC หรือศิลปินอย่างเป็นทางการ ไม่มีการแสวงหากำไรหรือหารายได้ส่วนบุคคลในทุกกรณี</p><p>อ่านเพิ่มเติม: <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/contact">แจ้งปัญหา / ติดต่อผู้ดูแลเว็บไซต์</a></p></section>`;
+    mainSectionHtml = `<section><h2>ข้อจำกัดความรับผิดชอบ (Disclaimer)</h2><p>PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่จัดทำขึ้นเพื่อสนับสนุนวง DICE โดยไม่มีความเกี่ยวข้อง ไม่ได้เป็นตัวแทน และไม่ได้อยู่ภายใต้การบริหารของ SONRAY MUSIC หรือศิลปินอย่างเป็นทางการ ไม่มีการแสวงหากำไรหรือหารายได้ส่วนบุคคลในทุกกรณี</p><p>อ่านเพิ่มเติม: <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/copyright">Copyright Policy</a> · <a href="/contact">แจ้งปัญหา / ติดต่อผู้ดูแลเว็บไซต์</a></p></section>`;
+  } else if (pathname === '/copyright' || pathname === '/copyright-policy') {
+    mainSectionHtml = `<section><h2>นโยบายลิขสิทธิ์และทรัพย์สินทางปัญญา (Copyright Policy)</h2><p>PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่ไม่แสวงหากำไร ไม่มีการเปิดรับบริจาคหรือจำหน่ายสินค้า และไม่มีความเกี่ยวข้องอย่างเป็นทางการกับศิลปินหรือต้นสังกัด ลิขสิทธิ์ของภาพถ่าย วิดีโอ เพลง และเครื่องหมายการค้าทั้งหมดเป็นของเจ้าของสิทธิ์โดยชอบธรรม หากเจ้าของสิทธิ์ประสงค์ขอให้ตรวจสอบ แก้ไขเครดิต หรือนำเนื้อหาออก สามารถติดต่อได้ที่ <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a> หรือผ่าน <a href="/contact">/contact</a></p></section>`;
   } else if (pathname === '/terms' || pathname === '/terms-of-service' || pathname === '/privacy' || pathname === '/privacy-policy') {
-    mainSectionHtml = `<section><h2>Platform Policy</h2><p>${escapeHtml(meta.lead)}</p><p><a href="/disclaimer">Disclaimer</a> · Contact: <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a></p></section>`;
+    mainSectionHtml = `<section><h2>Platform Policy</h2><p>${escapeHtml(meta.lead)}</p><p><a href="/disclaimer">Disclaimer</a> · <a href="/copyright">Copyright Policy</a> · Contact: <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a></p></section>`;
   } else if (pathname === '/schedule') {
     const list = snap.schedules
       .slice(0, 30)

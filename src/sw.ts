@@ -78,26 +78,56 @@ function isSensitiveOrDynamicPath(pathname: string): boolean {
   );
 }
 
-// Navigation requests: prefer fresh network with a generous timeout when online (for cold-start hosts),
-// fail fast only when browser is genuinely offline, and fall back gracefully to cached shell or offline.html.
+// Navigation requests: pass the original navigate Request directly to fetch() without wrapping it
+// in `new Request(request, { signal })` (which mutates/throws on navigate mode and redirects).
+// Prefer fresh network with generous timeout when online (for cold-start hosts), and fall back gracefully to cached shell or offline.html.
 const NAV_ONLINE_TIMEOUT_MS = 28_000;
 const NAV_OFFLINE_TIMEOUT_MS = 3_500;
 const NAV_SHELL_CACHE = 'pfd-nav-shell-v1';
+const NAV_TIMED_OUT = Symbol('nav_timed_out');
 
-async function fetchNavigationWithTimeout(request: Request): Promise<Response> {
+async function fetchNavigationSafely(
+  event: unknown,
+  request: Request
+): Promise<{ response?: Response; timedOut?: boolean }> {
   const isNavigatorOffline =
     typeof navigator !== 'undefined' && navigator.onLine === false;
   const timeoutMs = isNavigatorOffline
     ? NAV_OFFLINE_TIMEOUT_MS
     : NAV_ONLINE_TIMEOUT_MS;
+  const preloadPromise = (event as { preloadResponse?: Promise<Response | undefined> })
+    ?.preloadResponse;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const runDirectNavigation = async (): Promise<Response> => {
+    if (preloadPromise) {
+      try {
+        const preloadResp = await preloadPromise;
+        if (preloadResp) {
+          return preloadResp;
+        }
+      } catch {
+        // Preload unavailable; fall through to direct request fetch
+      }
+    }
+    return await fetch(request);
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const netReq = new Request(request, { signal: controller.signal });
-    return await fetch(netReq);
-  } finally {
-    clearTimeout(timer);
+    const result = await Promise.race([
+      runDirectNavigation(),
+      new Promise<typeof NAV_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(NAV_TIMED_OUT), timeoutMs);
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (result === NAV_TIMED_OUT) {
+      return { timedOut: true };
+    }
+    return { response: result };
+  } catch {
+    if (timer !== undefined) clearTimeout(timer);
+    return {};
   }
 }
 
@@ -135,44 +165,54 @@ registerRoute(
     return true;
   },
   async ({ event, request, url }) => {
-    try {
-      const response = await fetchNavigationWithTimeout(request);
+    const { response, timedOut } = await fetchNavigationSafely(event, request);
+    if (response) {
       if (response.ok) {
         (event as { waitUntil?: (p: Promise<unknown>) => void }).waitUntil?.(
           cachePublicNavigationShell(request, response, url.pathname)
         );
       }
       return response;
-    } catch {
-      const isNavigatorOffline =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
+    }
 
-      if (isNavigatorOffline && !isSensitiveOrDynamicPath(url.pathname)) {
-        try {
-          const shellCache = await caches.open(NAV_SHELL_CACHE);
-          const cachedPage =
-            (await shellCache.match(request, { ignoreSearch: true })) ||
-            (await shellCache.match('/', { ignoreSearch: true }));
-          if (cachedPage) {
-            return cachedPage;
-          }
-        } catch {
-          // Fall through to offline fallback
+    const isNavigatorOffline =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (!isSensitiveOrDynamicPath(url.pathname)) {
+      try {
+        const shellCache = await caches.open(NAV_SHELL_CACHE);
+        const cachedPage =
+          (await shellCache.match(request, { ignoreSearch: true })) ||
+          (await shellCache.match('/', { ignoreSearch: true }));
+        if (cachedPage && isNavigatorOffline) {
+          return cachedPage;
         }
+      } catch {
+        // Fall through to offline/retry fallback
       }
+    }
 
-      const cachedOffline = await caches.match(OFFLINE_FALLBACK_URL, { ignoreSearch: true });
-      if (cachedOffline) {
-        return cachedOffline;
-      }
+    if (timedOut && !isNavigatorOffline) {
       return new Response(
-        '<!doctype html><html lang="th"><meta charset="utf-8"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>การเชื่อมต่อใช้เวลานานเกินไป</h1><p>กรุณาตรวจสอบอินเทอร์เน็ตหรือรอสักครู่แล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">โหลดหน้าใหม่</button></body></html>',
+        '<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px;background:#0d0c12;color:#f4f3f8"><h1>กำลังเชื่อมต่อเซิร์ฟเวอร์...</h1><p>เซิร์ฟเวอร์กำลังเตรียมความพร้อมสักครู่ ระบบจะโหลดหน้าใหม่ให้อัตโนมัติ</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 20px;border-radius:999px;border:0;background:#6f35b5;color:#fff;font-weight:600;cursor:pointer">โหลดหน้าใหม่</button></body></html>',
         {
           status: 503,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
         }
       );
     }
+
+    const cachedOffline = await caches.match(OFFLINE_FALLBACK_URL, { ignoreSearch: true });
+    if (cachedOffline) {
+      return cachedOffline;
+    }
+    return new Response(
+      '<!doctype html><html lang="th"><meta charset="utf-8"><title>PRIZE FOR DICE</title><body style="font-family:sans-serif;text-align:center;padding:48px 20px"><h1>การเชื่อมต่อใช้เวลานานเกินไป</h1><p>กรุณาตรวจสอบอินเทอร์เน็ตหรือรอสักครู่แล้วลองใหม่อีกครั้ง</p><button onclick="location.reload()">โหลดหน้าใหม่</button></body></html>',
+      {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }
+    );
   }
 );
 

@@ -1,10 +1,13 @@
 import {
+  ChangelogEntry,
   DiceRollPick,
   HeroBannerItem,
   HomepageSectionConfig,
   LOCKED_COPYRIGHT,
+  NotificationCenterConfig,
   PrizeGuideConfig,
   SiteSettings,
+  SystemNoticeItem,
   TodayUpdateItem,
 } from '../types/cms';
 import {
@@ -336,3 +339,111 @@ export const defaultPrizeGuideConfig: PrizeGuideConfig = {
     sonrayEmails: OFFICIAL_SONRAY_EMAILS,
   },
 };
+
+export const defaultSystemNotices: SystemNoticeItem[] = [
+  {
+    id: 'notice-launch-upgrade',
+    type: 'update',
+    severity: 'success',
+    title: 'ยกระดับระบบเว็บไซต์ PRIZEFORDICE.COM เตรียมความพร้อมเปิดให้บริการเต็มรูปแบบ',
+    titleEn: 'PRIZEFORDICE.COM Platform Upgrade & Official Launch Readiness',
+    summary:
+      'อัปเกรดโครงสร้างความปลอดภัย API ระบบบันทึกประวัติการแก้ไขสำหรับผู้ดูแล ระบบสำรองข้อมูล นโยบายลิขสิทธิ์ (Copyright Policy) และศูนย์ประกาศ/รายงานปัญหาในหน้าสถานะเว็บไซต์',
+    summaryEn:
+      'Upgraded API security headers, admin audit log tracking, backup snapshot export, dedicated Copyright Policy page, and the unified System Status & Feedback Center.',
+    date: '2026-12-10',
+    isPinned: true,
+    isVisible: true,
+  },
+  {
+    id: 'notice-galaxy-scale',
+    type: 'announcement',
+    severity: 'info',
+    title: 'A Little Galaxy for DICE รองรับการโหลดดวงดาวแบบแบ่งหน้าและค้นหาที่รวดเร็วขึ้น',
+    titleEn: 'A Little Galaxy for DICE Incremental Loading & Search Optimization',
+    summary:
+      'ปรับปรุงระบบจัดเก็บข้อความดวงดาวบนเซิร์ฟเวอร์แบบแบ่งหน้า (Pagination) พร้อมตัวกรองคำไม่เหมาะสมและการป้องกันข้อมูลซ้ำซ้อน เพื่อให้รองรับพี่ไพรซ์ได้อย่างราบรื่น',
+    summaryEn:
+      'Enhanced paginated star loading, server-side search, duplicate prevention, and orbital rendering performance for smooth 3D galaxy exploration.',
+    date: '2026-12-07',
+    isPinned: false,
+    isVisible: true,
+  },
+  {
+    id: 'notice-maintenance-window',
+    type: 'maintenance',
+    severity: 'warning',
+    title: 'โหมดปิดปรับปรุงเว็บไซต์อัตโนมัติ (Pre-Launch Review)',
+    titleEn: 'Scheduled Pre-Launch Review & Maintenance Window',
+    summary:
+      'ทีมงานกำลังตรวจสอบความครบถ้วนของข้อมูลศิลปิน DICE ทั้ง 10 คน ตารางงาน #DICESCHEDULE และคลังภาพ Gallery ก่อนเปิดใช้งานจริง สามารถติดตามประกาศเปิดให้บริการได้ที่หน้านี้',
+    summaryEn:
+      'Team members are finalizing DICE member profiles, #DICESCHEDULE events, and gallery archives ahead of public reopening. Status updates will appear here.',
+    date: '2026-12-01',
+    isPinned: false,
+    isVisible: true,
+  },
+];
+
+export const defaultChangelogEntries: ChangelogEntry[] = [
+  {
+    id: 'chg-v2-4-0',
+    version: 'v2.4.0',
+    date: '2026-12-10',
+    title: 'Official Launch Readiness, Audit Log & Copyright Policy',
+    titleEn: 'Official Launch Readiness, Audit Log & Copyright Policy',
+    category: 'release',
+    items: [
+      'เพิ่มหน้านโยบายลิขสิทธิ์ฉบับสมบูรณ์ (/copyright) ชี้แจงสถานะเว็บไซต์แฟนคลับไม่แสวงหากำไรและแนวทางติดต่อเจ้าของสิทธิ์',
+      'ยกระดับหน้า /status รวมสถานะ 4 ระบบหลัก (Website, Auth, Database, Little Galaxy), ศูนย์ประกาศ, Changelog และฟอร์มแจ้งปัญหา/เสนอแนะ',
+      'เพิ่มระบบบันทึกประวัติการแก้ไขข้อมูลแอดมิน (Audit Log), ระบบติดตาม Error จากผู้ใช้ และเครื่องมือสำรอง/กู้คืนข้อมูล CMS สำหรับ Super Admin',
+      'เพิ่มช่องค้นหาและตัวกรองยูนิต (All / DICEBLUE / DICERED) ในหน้าสมาชิก DICE ทั้ง 10 คน',
+      'เสริมความปลอดภัยการแสดงผลข้อความ (HTML Escaping) และ HTTP Security Headers บนเซิร์ฟเวอร์',
+    ],
+    itemsEn: [
+      'Added standalone Copyright Policy page (/copyright) clarifying independent non-profit fan site status and takedown contact workflow.',
+      'Upgraded /status with 4-pillar system checks, Announcement Center, Changelog timeline, and integrated Feedback Center form.',
+      'Added Admin Edit Audit Log, client error monitoring, and Super Admin JSON backup/restore capabilities.',
+      'Added quick unit filter and search bar (All / DICEBLUE / DICERED) on the DICE Members page.',
+      'Hardened server HTML escaping and defensive HTTP security response headers.',
+    ],
+    isVisible: true,
+  },
+  {
+    id: 'chg-v2-3-0',
+    version: 'v2.3.0',
+    date: '2026-12-07',
+    title: 'A Little Galaxy Scale, Auth RBAC & Fanbase Directory',
+    titleEn: 'A Little Galaxy Scale, Auth RBAC & Fanbase Directory',
+    category: 'feature',
+    items: [
+      'รองรับการจัดการสิทธิ์ Member / Admin / Super Admin จากตาราง profiles อย่างปลอดภัยผ่านเซิร์ฟเวอร์',
+      'เพิ่มศูนย์รวมข้อมูลบ้านแฟนเบสสมาชิกทั้ง 10 คน ทีมซัพพอร์ตในไทย และบ้านแฟนเบสต่างประเทศ (/fanbase)',
+      'ปรับปรุงระบบ A Little Galaxy 3D รองรับการโหลดเพิ่มแบบแบ่งหน้าและการค้นหาดาวจากเซิร์ฟเวอร์',
+    ],
+    itemsEn: [
+      'Added server-verified RBAC management for Member / Admin / Super Admin roles.',
+      'Launched the DICE Fanbase Directory (/fanbase) covering member fanclubs, TH support teams, and international fanbases.',
+      'Improved A Little Galaxy 3D with paginated incremental loading and server-backed star search.',
+    ],
+    isVisible: true,
+  },
+];
+
+export const defaultNotificationCenterConfig: NotificationCenterConfig = {
+  enabled: true,
+  headerTitle: 'แจ้งเตือนและอัปเดตล่าสุด',
+  headerTitleEn: 'Updates & Reminders',
+  showTodayUpdates: true,
+  maxTodayUpdates: 2,
+  showSchedules: true,
+  maxSchedules: 3,
+  showNews: true,
+  maxNews: 3,
+  showSystemNotices: true,
+  maxSystemNotices: 2,
+  excludedAutoIds: [],
+  customItems: [],
+  lastUpdatedOverride: '',
+};
+

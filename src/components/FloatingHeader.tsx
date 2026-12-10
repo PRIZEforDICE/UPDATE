@@ -39,10 +39,13 @@ import {
   MegaMenuSpotlight,
   NavMenuItem,
   NewsItem,
+  NotificationCenterConfig,
   ScheduleEvent,
+  SystemNoticeItem,
   TodayUpdateItem,
 } from '../types/cms';
 import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
+import { buildNotificationFeed } from '../utils/notifications';
 import { prefetchGalaxyMessages } from '../services/galaxyApi';
 import { PWAInstallButton } from './PWAInstallControls';
 import { useBodyScrollLock } from './ModalPortal';
@@ -76,6 +79,8 @@ interface FloatingHeaderProps {
   todayUpdates?: TodayUpdateItem[];
   news?: NewsItem[];
   schedules?: ScheduleEvent[];
+  systemNotices?: SystemNoticeItem[];
+  notificationConfig?: NotificationCenterConfig;
   isDark: boolean;
   onToggleTheme: () => void;
   onOpenSearch: () => void;
@@ -102,19 +107,6 @@ function writeStoredNotifIds(ids: string[]) {
     window.localStorage.setItem(READ_NOTIF_STORAGE_KEY, JSON.stringify(ids.slice(-80)));
   } catch {
     // Ignore storage quota errors
-  }
-}
-
-function getBangkokTodayIso(): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Bangkok',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
   }
 }
 
@@ -153,6 +145,8 @@ export function FloatingHeader({
   todayUpdates = [],
   news = [],
   schedules = [],
+  systemNotices = [],
+  notificationConfig,
   isDark,
   onToggleTheme,
   onOpenSearch,
@@ -172,64 +166,23 @@ export function FloatingHeader({
   const headerWrapperRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
-  const notifications = useMemo(() => {
-    const items: {
-      id: string;
-      kind: 'today' | 'news' | 'schedule';
-      badge: string;
-      title: string;
-      meta: string;
-      href: string;
-      targetId?: string;
-    }[] = [];
+  const notifications = useMemo(
+    () =>
+      buildNotificationFeed({
+        config: notificationConfig,
+        todayUpdates,
+        schedules,
+        news,
+        systemNotices,
+        isEn,
+      }),
+    [notificationConfig, todayUpdates, news, schedules, systemNotices, isEn]
+  );
 
-    for (const upd of todayUpdates.slice(0, 2)) {
-      if (!upd?.id || !upd?.title) continue;
-      items.push({
-        id: `today:${upd.id}`,
-        kind: 'today',
-        badge: 'TODAY UPDATE',
-        title: upd.title,
-        meta: upd.publishedDate || '',
-        href: upd.linkUrl || '/',
-      });
-    }
-
-    const todayIso = getBangkokTodayIso();
-    const upcomingSchedules = [...schedules]
-      .filter((ev) => ev?.id && (ev.date || '') >= todayIso)
-      .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
-      .slice(0, 3);
-    for (const ev of upcomingSchedules) {
-      items.push({
-        id: `sch:${ev.id}`,
-        kind: 'schedule',
-        badge: isEn ? 'Schedule' : 'ตารางงาน',
-        title: ev.title,
-        meta: `${ev.dayNumber} ${ev.monthShort} · ${ev.timeDisplay || 'TBA'}`,
-        href: '/schedule',
-        targetId: ev.id,
-      });
-    }
-
-    const latestNews = [...news]
-      .filter((n) => n?.id && n.status === 'published')
-      .sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''))
-      .slice(0, 3);
-    for (const art of latestNews) {
-      items.push({
-        id: `news:${art.id}`,
-        kind: 'news',
-        badge: isEn ? 'News' : 'ข่าวใหม่',
-        title: art.title,
-        meta: art.displayDate || art.publishedAt || '',
-        href: '/news',
-        targetId: art.id,
-      });
-    }
-
-    return items;
-  }, [todayUpdates, news, schedules, isEn]);
+  const isNotifBellEnabled = notificationConfig?.enabled ?? true;
+  const notifHeaderTitle = isEn
+    ? notificationConfig?.headerTitleEn?.trim() || 'Updates & Reminders'
+    : notificationConfig?.headerTitle?.trim() || 'แจ้งเตือนและอัปเดตล่าสุด';
 
   const readSet = useMemo(() => new Set(readNotifIds), [readNotifIds]);
   const unreadCount = useMemo(
@@ -557,6 +510,7 @@ export function FloatingHeader({
             </button>
 
             {/* Notification Bell Center */}
+            {isNotifBellEnabled && (
             <div className="relative flex items-center shrink-0">
               <button
                 type="button"
@@ -572,7 +526,7 @@ export function FloatingHeader({
                     ? `Notifications (${unreadCount} unread)`
                     : `การแจ้งเตือน (${unreadCount} รายการใหม่)`
                 }
-                title={isEn ? 'Notifications & Updates' : 'แจ้งเตือนและอัปเดตล่าสุด'}
+                title={notifHeaderTitle}
                 className={`relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer ${
                   isNotifOpen
                     ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
@@ -606,7 +560,7 @@ export function FloatingHeader({
                     <div className="px-4 py-3 border-b border-[#EFEBF7] dark:border-[#282438] flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                          {isEn ? 'Updates & Reminders' : 'แจ้งเตือนและอัปเดตล่าสุด'}
+                          {notifHeaderTitle}
                         </p>
                         <p className="text-[10px] text-[#777584] dark:text-[#A19DB2]">
                           {unreadCount > 0
@@ -684,6 +638,7 @@ export function FloatingHeader({
                 )}
               </AnimatePresence>
             </div>
+            )}
 
             {/* Far-Right Corner: Profile Icon + Dropdown Menu (Sign In / Theme / Help when signed out) */}
             <div className="relative flex items-center shrink-0">

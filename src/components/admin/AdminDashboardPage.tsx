@@ -1,8 +1,10 @@
 import {
   Activity,
+  Archive,
   ArrowLeft,
   ArrowRight,
   BarChart3,
+  Bell,
   Calendar,
   Check,
   CheckCircle2,
@@ -42,7 +44,6 @@ import { fetchGalaxyMessages } from '../../services/galaxyApi';
 import { resolveAppAssetUrl } from '../../utils/assetUrl';
 import {
   AdminArtistsManager,
-  AdminDiceChartManager,
   AdminDiceLiveCountManager,
   AdminDiceStageManager,
   AdminDiceTrendsManager,
@@ -86,6 +87,26 @@ const AdminUsersManager = lazy(() =>
     default: m.AdminUsersManager,
   }))
 );
+const AdminStatusCenterManager = lazy(() =>
+  import('./AdminStatusAuditManager').then((m) => ({
+    default: m.AdminStatusCenterManager,
+  }))
+);
+const AdminAuditBackupManager = lazy(() =>
+  import('./AdminStatusAuditManager').then((m) => ({
+    default: m.AdminAuditBackupManager,
+  }))
+);
+const AdminNotificationManager = lazy(() =>
+  import('./AdminNotificationManager').then((m) => ({
+    default: m.AdminNotificationManager,
+  }))
+);
+const AdminDiceChartConsole = lazy(() =>
+  import('./AdminDiceChartConsole').then((m) => ({
+    default: m.AdminDiceChartConsole,
+  }))
+);
 
 interface AdminDashboardPageProps {
   isDark: boolean;
@@ -98,6 +119,7 @@ type AdminSectionId =
   | 'sections'
   | 'banners'
   | 'today-update'
+  | 'notifications'
   | 'dice-stage'
   | 'news'
   | 'schedule'
@@ -116,6 +138,8 @@ type AdminSectionId =
   | 'spotlights'
   | 'translations'
   | 'install-tutorial'
+  | 'status-center'
+  | 'audit-backup'
   | 'admin-users'
   | 'settings';
 
@@ -163,6 +187,12 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         label: 'Today Update',
         hint: 'อัปเดตข่าวด่วนหรือรายการอัปเดตวันนี้บนหน้าแรก',
         icon: Sparkles,
+      },
+      {
+        id: 'notifications',
+        label: 'การแจ้งเตือน & อัปเดตล่าสุด',
+        hint: 'จัดการข้อความกระดิ่งแจ้งเตือน ฟีดอัตโนมัติ และวันที่อัปเดตล่าสุดของเว็บไซต์',
+        icon: Bell,
       },
       {
         id: 'dice-stage',
@@ -286,6 +316,18 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         label: 'ภาพสอนติดตั้งแอป',
         hint: 'อัปโหลดภาพประกอบวิธีการติดตั้ง PWA บนมือถือและคอมพิวเตอร์',
         icon: Smartphone,
+      },
+      {
+        id: 'status-center',
+        label: 'ประกาศสถานะ & Changelog',
+        hint: 'อัปเดตศูนย์ประกาศ แจ้งเหตุขัดข้อง ปิดปรับปรุง และบันทึกเวอร์ชันในหน้า /status',
+        icon: Bell,
+      },
+      {
+        id: 'audit-backup',
+        label: 'ประวัติแก้ไข & สำรองข้อมูล',
+        hint: 'ตรวจสอบ Audit Log ย้อนหลัง Error ที่พบในเบราว์เซอร์ และส่งออก/กู้คืน Backup JSON',
+        icon: Archive,
       },
       {
         id: 'admin-users',
@@ -528,6 +570,7 @@ function AdminDashboardShell({
       visibleSections,
       banners: cmsStore.getHeroBanners().length,
       todayUpdates: cmsStore.getTodayUpdates().length,
+      customNotifications: cmsStore.getNotificationCenterConfig().customItems.length,
       schedules: cmsStore.getSchedules().length,
       news: cmsStore.getNews().length,
       works: cmsStore.getWorks().length,
@@ -733,6 +776,11 @@ function AdminDashboardShell({
                     metaText = `${cmsCounts.banners} แบนเนอร์`;
                   } else if (item.id === 'today-update') {
                     metaText = `${cmsCounts.todayUpdates} รายการ`;
+                  } else if (item.id === 'notifications') {
+                    metaText =
+                      cmsCounts.customNotifications > 0
+                        ? `${cmsCounts.customNotifications} แจ้งเตือนกำหนดเอง`
+                        : 'ฟีดอัตโนมัติ & ท้ายเว็บ';
                   } else if (item.id === 'schedule') {
                     metaText = `${cmsCounts.schedules} งาน`;
                   } else if (item.id === 'news') {
@@ -1039,6 +1087,17 @@ function AdminDashboardShell({
           {activeSection === 'sections' && <AdminHomepageSectionsManager />}
           {activeSection === 'banners' && <AdminHeroBannersManager />}
           {activeSection === 'today-update' && <AdminTodayUpdateManager />}
+          {activeSection === 'notifications' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดระบบจัดการการแจ้งเตือนและอัปเดตล่าสุด...
+                </div>
+              }
+            >
+              <AdminNotificationManager onJumpSection={(id) => requestSectionChange(id)} />
+            </Suspense>
+          )}
           {activeSection === 'dice-stage' && <AdminDiceStageManager />}
           {activeSection === 'news' && <AdminNewsManager />}
           {activeSection === 'schedule' && <AdminScheduleManager />}
@@ -1072,7 +1131,17 @@ function AdminDashboardShell({
             <AdminPageBlocksManager fixedPageKey="letter-to-sonray" />
           )}
           {activeSection === 'page-blocks' && <AdminPageBlocksManager />}
-          {activeSection === 'ext-chart' && <AdminDiceChartManager />}
+          {activeSection === 'ext-chart' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดคอนโซลจัดการ DICE CHART...
+                </div>
+              }
+            >
+              <AdminDiceChartConsole />
+            </Suspense>
+          )}
           {activeSection === 'ext-live' && <AdminDiceLiveCountManager />}
           {activeSection === 'ext-trends' && <AdminDiceTrendsManager />}
           {activeSection === 'menus' && <AdminMenusManager />}
@@ -1087,6 +1156,28 @@ function AdminDashboardShell({
               }
             >
               <AdminInstallTutorialStudio />
+            </Suspense>
+          )}
+          {activeSection === 'status-center' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดระบบจัดการประกาศและ Changelog...
+                </div>
+              }
+            >
+              <AdminStatusCenterManager />
+            </Suspense>
+          )}
+          {activeSection === 'audit-backup' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดประวัติการแก้ไขและระบบสำรองข้อมูล...
+                </div>
+              }
+            >
+              <AdminAuditBackupManager />
             </Suspense>
           )}
           {activeSection === 'admin-users' && (
