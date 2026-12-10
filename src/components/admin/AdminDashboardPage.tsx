@@ -9,6 +9,7 @@ import {
   Dices,
   ExternalLink,
   Globe,
+  HelpCircle,
   Image as ImageIcon,
   Inbox,
   Languages,
@@ -22,6 +23,7 @@ import {
   Newspaper,
   Search,
   Settings,
+  Shield,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -44,6 +46,7 @@ import {
   AdminDiceLiveCountManager,
   AdminDiceStageManager,
   AdminDiceTrendsManager,
+  AdminFaqsManager,
   AdminGalleryManager,
   AdminHeroBannersManager,
   AdminHomepageSectionsManager,
@@ -78,6 +81,11 @@ const AdminContactInbox = lazy(() =>
     default: m.AdminContactInbox,
   }))
 );
+const AdminUsersManager = lazy(() =>
+  import('./AdminUsersManager').then((m) => ({
+    default: m.AdminUsersManager,
+  }))
+);
 
 interface AdminDashboardPageProps {
   isDark: boolean;
@@ -96,6 +104,7 @@ type AdminSectionId =
   | 'works'
   | 'gallery'
   | 'artists'
+  | 'faqs'
   | 'little-galaxy'
   | 'contact-inbox'
   | 'letter-to-sonray'
@@ -107,6 +116,7 @@ type AdminSectionId =
   | 'spotlights'
   | 'translations'
   | 'install-tutorial'
+  | 'admin-users'
   | 'settings';
 
 interface SidebarItem {
@@ -195,6 +205,12 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         hint: 'แก้ไขโปรไฟล์สมาชิก DICE ทั้ง 10 คนและข้อมูลน่ารู้',
         icon: Users,
       },
+      {
+        id: 'faqs',
+        label: 'คำถามที่พบบ่อย (FAQ)',
+        hint: 'จัดการคำถาม-คำตอบช่วยเหลือแฟนคลับในหน้า /help และผลลัพธ์การค้นหา',
+        icon: HelpCircle,
+      },
     ],
   },
   {
@@ -272,6 +288,12 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         icon: Smartphone,
       },
       {
+        id: 'admin-users',
+        label: 'จัดการผู้ใช้ & สิทธิ์ (RBAC)',
+        hint: 'ตรวจสอบรายชื่อบัญชีใน Supabase และกำหนดสิทธิ์ Member / Admin / Super Admin',
+        icon: Shield,
+      },
+      {
         id: 'settings',
         label: 'ข้อมูลเว็บ & ช่องทางติดต่อ',
         hint: 'แก้ไขชื่อเว็บไซต์ โลโก้ และข้อมูลช่องทางติดต่อทางการ',
@@ -312,23 +334,83 @@ function AdminDashboardShell({
   const saveTimerRef = useRef<number | null>(null);
   const [contactStats, setContactStats] = useState<{ total: number; newCount: number } | null>(null);
   const [galaxyStarCount, setGalaxyStarCount] = useState<number | null>(null);
+  const [overviewStats, setOverviewStats] = useState<{
+    totalNews: number;
+    publishedNews: number;
+    draftNews: number;
+    upcomingEvents: number;
+    pastEvents: number;
+    totalWorks: number;
+    totalGalleryImages: number;
+    totalMembers: number;
+    totalFaqs: number;
+    totalGalaxyStars: number;
+    openGalaxyReports: number;
+    totalContactMessages: number;
+    unreadContactMessages: number;
+    totalPageviews: number;
+    todayPageviews: number;
+    totalEngagementViews: number;
+    totalEngagementLikes: number;
+  } | null>(null);
 
   const fetchOverviewStats = useCallback(async () => {
     if (accessToken) {
       try {
-        const res = await fetch('/api/admin/contact-messages', {
+        const res = await fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
         });
         if (res.ok) {
           const json = (await res.json()) as {
-            counts?: { total?: number; newCount?: number };
+            stats?: {
+              totalNews?: number;
+              publishedNews?: number;
+              draftNews?: number;
+              upcomingEvents?: number;
+              pastEvents?: number;
+              totalWorks?: number;
+              totalGalleryImages?: number;
+              totalMembers?: number;
+              totalFaqs?: number;
+              totalGalaxyStars?: number;
+              openGalaxyReports?: number;
+              totalContactMessages?: number;
+              unreadContactMessages?: number;
+              totalPageviews?: number;
+              todayPageviews?: number;
+              totalEngagementViews?: number;
+              totalEngagementLikes?: number;
+            };
           };
-          if (json.counts) {
-            setContactStats({
-              total: typeof json.counts.total === 'number' ? json.counts.total : 0,
-              newCount: typeof json.counts.newCount === 'number' ? json.counts.newCount : 0,
+          if (json.stats) {
+            const s = json.stats;
+            setOverviewStats({
+              totalNews: s.totalNews ?? 0,
+              publishedNews: s.publishedNews ?? 0,
+              draftNews: s.draftNews ?? 0,
+              upcomingEvents: s.upcomingEvents ?? 0,
+              pastEvents: s.pastEvents ?? 0,
+              totalWorks: s.totalWorks ?? 0,
+              totalGalleryImages: s.totalGalleryImages ?? 0,
+              totalMembers: s.totalMembers ?? 0,
+              totalFaqs: s.totalFaqs ?? 0,
+              totalGalaxyStars: s.totalGalaxyStars ?? 0,
+              openGalaxyReports: s.openGalaxyReports ?? 0,
+              totalContactMessages: s.totalContactMessages ?? 0,
+              unreadContactMessages: s.unreadContactMessages ?? 0,
+              totalPageviews: s.totalPageviews ?? 0,
+              todayPageviews: s.todayPageviews ?? 0,
+              totalEngagementViews: s.totalEngagementViews ?? 0,
+              totalEngagementLikes: s.totalEngagementLikes ?? 0,
             });
+            setContactStats({
+              total: s.totalContactMessages ?? 0,
+              newCount: s.unreadContactMessages ?? 0,
+            });
+            if (typeof s.totalGalaxyStars === 'number') {
+              setGalaxyStarCount(s.totalGalaxyStars);
+            }
           }
         }
       } catch {
@@ -451,6 +533,7 @@ function AdminDashboardShell({
       works: cmsStore.getWorks().length,
       gallery: cmsStore.getGalleryItems().length,
       members: cmsStore.getArtists().length,
+      faqs: cmsStore.getFaqs().length,
     };
   }, [activeSection, justSaved]);
 
@@ -524,15 +607,20 @@ function AdminDashboardShell({
 
   const renderOverview = () => (
     <div className="space-y-6">
-      {/* KPI Summary Grid (Real Data Only) */}
+      {/* KPI Summary Grid (100% Real Server & CMS Data) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="rounded-2xl bg-white dark:bg-[#14121C] border border-[#E6E3EF] dark:border-[#282438] p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[#777584] dark:text-[#A19DB2]">
-            <span>ตารางงานทั้งหมด</span>
+            <span>ตารางงาน (#DICESCHEDULE)</span>
             <Calendar className="w-4 h-4 text-[#6D4AFF]" />
           </div>
           <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-            {cmsCounts.schedules}
+            {overviewStats ? overviewStats.upcomingEvents : cmsCounts.schedules}
+            <span className="text-xs font-normal text-[#8E88A6] ml-1.5">
+              {overviewStats
+                ? `กำลังจะถึง · ย้อนหลัง ${overviewStats.pastEvents}`
+                : 'รายการ'}
+            </span>
           </p>
           <button
             type="button"
@@ -550,57 +638,64 @@ function AdminDashboardShell({
             <Newspaper className="w-4 h-4 text-[#6D4AFF]" />
           </div>
           <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-            {cmsCounts.news} <span className="text-xs font-normal text-[#8E88A6]">ข่าว</span> /{' '}
-            {cmsCounts.works} <span className="text-xs font-normal text-[#8E88A6]">ผลงาน</span>
+            {overviewStats ? overviewStats.publishedNews : cmsCounts.news}{' '}
+            <span className="text-xs font-normal text-[#8E88A6]">ข่าว</span> /{' '}
+            {overviewStats ? overviewStats.totalWorks : cmsCounts.works}{' '}
+            <span className="text-xs font-normal text-[#8E88A6]">ผลงาน</span>
           </p>
-          <button
-            type="button"
-            onClick={() => requestSectionChange('news')}
-            className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>อัปเดตข่าว & ผลงาน</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
+          <p className="text-[11px] text-[#8E88A6] tabular-nums">
+            {overviewStats && overviewStats.draftNews > 0
+              ? `ฉบับร่าง ${overviewStats.draftNews} ข่าว · แกลเลอรี ${overviewStats.totalGalleryImages} รายการ`
+              : `แกลเลอรี ${overviewStats ? overviewStats.totalGalleryImages : cmsCounts.gallery} รายการ`}
+          </p>
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-[#14121C] border border-[#E6E3EF] dark:border-[#282438] p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[#777584] dark:text-[#A19DB2]">
-            <span>ข้อความติดต่อ</span>
-            <Inbox className="w-4 h-4 text-[#6D4AFF]" />
+            <span>ผู้เข้าชม & การมีส่วนร่วม</span>
+            <Activity className="w-4 h-4 text-[#6D4AFF]" />
           </div>
           <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-            {contactStats ? contactStats.newCount : '—'}
+            {overviewStats ? overviewStats.totalPageviews.toLocaleString() : '—'}
             <span className="text-xs font-normal text-[#8E88A6] ml-1.5">
-              ใหม่ {contactStats ? `(รวม ${contactStats.total})` : ''}
+              {overviewStats ? `(วันนี้ +${overviewStats.todayPageviews.toLocaleString()})` : 'Pageviews'}
             </span>
           </p>
-          <button
-            type="button"
-            onClick={() => requestSectionChange('contact-inbox')}
-            className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>เปิดกล่องข้อความ</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
+          <p className="text-[11px] text-[#8E88A6] tabular-nums">
+            {overviewStats
+              ? `ยอดอ่าน ${overviewStats.totalEngagementViews.toLocaleString()} · ถูกใจ ${overviewStats.totalEngagementLikes.toLocaleString()}`
+              : 'กำลังโหลดสถิติ...'}
+          </p>
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-[#14121C] border border-[#E6E3EF] dark:border-[#282438] p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[#777584] dark:text-[#A19DB2]">
-            <span>A Little Galaxy</span>
+            <span>A Little Galaxy & ข้อความ</span>
             <Star className="w-4 h-4 text-[#6D4AFF]" />
           </div>
           <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-            {galaxyStarCount !== null ? galaxyStarCount : '—'}
-            <span className="text-xs font-normal text-[#8E88A6] ml-1.5">ดวงดาว</span>
+            {galaxyStarCount !== null ? galaxyStarCount.toLocaleString() : '—'}
+            <span className="text-xs font-normal text-[#8E88A6] ml-1.5">
+              ดวงดาว · {contactStats ? `${contactStats.newCount} ติดต่อใหม่` : ''}
+            </span>
           </p>
-          <button
-            type="button"
-            onClick={() => requestSectionChange('little-galaxy')}
-            className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>ดูแลข้อความดาว</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => requestSectionChange('little-galaxy')}
+              className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>จัดการดาว</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => requestSectionChange('contact-inbox')}
+              className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>กล่องข้อความ</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -648,10 +743,14 @@ function AdminDashboardShell({
                     metaText = `${cmsCounts.gallery} รายการ`;
                   } else if (item.id === 'artists') {
                     metaText = `${cmsCounts.members} เมมเบอร์`;
+                  } else if (item.id === 'faqs') {
+                    metaText = `${cmsCounts.faqs} คำถาม`;
                   } else if (item.id === 'contact-inbox' && contactStats) {
                     metaText = `${contactStats.newCount} ข้อความใหม่`;
                   } else if (item.id === 'little-galaxy' && galaxyStarCount !== null) {
                     metaText = `${galaxyStarCount} ดวงดาว`;
+                  } else if (item.id === 'admin-users') {
+                    metaText = adminUser?.role === 'Super Admin' ? 'Super Admin Only' : 'จำกัดสิทธิ์';
                   }
 
                   return (
@@ -946,6 +1045,7 @@ function AdminDashboardShell({
           {activeSection === 'works' && <AdminWorksManager />}
           {activeSection === 'gallery' && <AdminGalleryManager />}
           {activeSection === 'artists' && <AdminArtistsManager />}
+          {activeSection === 'faqs' && <AdminFaqsManager />}
           {activeSection === 'little-galaxy' && (
             <Suspense
               fallback={
@@ -987,6 +1087,17 @@ function AdminDashboardShell({
               }
             >
               <AdminInstallTutorialStudio />
+            </Suspense>
+          )}
+          {activeSection === 'admin-users' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดระบบจัดการบัญชีผู้ใช้...
+                </div>
+              }
+            >
+              <AdminUsersManager />
             </Suspense>
           )}
           {activeSection === 'settings' && <AdminSiteSettingsManager />}

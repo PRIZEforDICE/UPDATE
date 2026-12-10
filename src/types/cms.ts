@@ -398,6 +398,8 @@ export type EditablePageKey =
   | 'about'
   | 'contact'
   | 'help'
+  | 'status'
+  | 'disclaimer'
   | 'roadmap'
   | 'letter-to-sonray';
 
@@ -577,4 +579,21 @@ export interface PrizeGuideConfig {
   directory?: PrizeGuideDirectoryConfig;
 }
 
+export type FaqCategory =
+  | 'general'
+  | 'account'
+  | 'schedule'
+  | 'gallery'
+  | 'guide'
+  | 'tools';
 
+export interface FaqItem {
+  id: string;
+  category?: FaqCategory | string;
+  question: string;
+  questionEn?: string;
+  answer: string;
+  answerEn?: string;
+  order: number;
+  isVisible: boolean;
+}

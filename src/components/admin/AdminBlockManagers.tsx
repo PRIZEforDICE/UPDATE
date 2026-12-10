@@ -9,10 +9,12 @@ import {
   EyeOff,
   Film,
   GripVertical,
+  HelpCircle,
   Image as ImageIcon,
   LayoutList,
   Lock,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
@@ -22,6 +24,7 @@ import {
 import { Reorder, useDragControls } from 'motion/react';
 import { FormEvent, ReactNode, useState } from 'react';
 import { getLanguageOption, Language } from '../../context/LanguageContext';
+import { defaultFaqs } from '../../data/faqs';
 import { workCategoryBlocks as defaultWorkCategoryBlocks } from '../../data/works';
 import { cmsStore } from '../../services/cmsStore';
 import {
@@ -36,6 +39,8 @@ import {
   EditablePageKey,
   EventStatus,
   EventType,
+  FaqCategory,
+  FaqItem,
   GalleryItem,
   HeroBannerItem,
   HomepageSectionConfig,
@@ -6664,6 +6669,8 @@ const EDITABLE_PAGE_OPTIONS: { key: EditablePageKey; label: string; route: strin
   { key: 'help', label: 'ศูนย์ช่วยเหลือ (Help)', route: '/help' },
   { key: 'roadmap', label: 'DICE Roadmap', route: '/roadmap' },
   { key: 'letter-to-sonray', label: 'จดหมายถึงซันเรย์', route: '/letter-to-sonray' },
+  { key: 'status', label: 'สถานะเว็บไซต์ (System Status)', route: '/status' },
+  { key: 'disclaimer', label: 'ข้อจำกัดความรับผิดชอบ (Disclaimer)', route: '/disclaimer' },
 ];
 
 export function AdminPageBlocksManager({
@@ -7368,3 +7375,328 @@ export function AdminPageBlocksManager({
     </div>
   );
 }
+
+/* ============================================================================
+ * 17. FAN FAQ & HELP MANAGER (/help)
+ * ========================================================================== */
+const FAQ_CATEGORY_OPTIONS: { value: FaqCategory; label: string }[] = [
+  { value: 'general', label: 'ทั่วไป (General)' },
+  { value: 'account', label: 'บัญชีผู้ใช้ (Account)' },
+  { value: 'guide', label: 'คู่มือ & ติดตั้งแอป (Guide / PWA)' },
+  { value: 'gallery', label: 'คลังภาพ (Gallery)' },
+  { value: 'schedule', label: 'ตารางงาน (Schedule)' },
+  { value: 'tools', label: 'เครื่องมือ (Extensions)' },
+];
+
+export function AdminFaqsManager() {
+  const { draft, setDraft, markSaved, discard, isDirty } = useAdminDraft<FaqItem[]>(() =>
+    cmsStore.getFaqs()
+  );
+  useAdminDirtySync(isDirty);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmAction | null>(null);
+
+  const [category, setCategory] = useState<FaqCategory>('general');
+  const [question, setQuestion] = useState('');
+  const [questionEn, setQuestionEn] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [answerEn, setAnswerEn] = useState('');
+
+  const persistFaqs = async (nextItems: FaqItem[]) => {
+    setIsSaving(true);
+    try {
+      const normalized = nextItems.map((item, idx) => ({ ...item, order: idx + 1 }));
+      const saved = cmsStore.saveFaqs(normalized);
+      await cmsStore.flushServerSync();
+      markSaved(saved);
+      setLastSavedAt(Date.now());
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleAddFaq = (e: FormEvent) => {
+    e.preventDefault();
+    if (!question.trim() || !answer.trim()) return;
+    const nextItem: FaqItem = {
+      id: `faq-${Date.now()}`,
+      category,
+      question: question.trim(),
+      questionEn: questionEn.trim() || undefined,
+      answer: answer.trim(),
+      answerEn: answerEn.trim() || undefined,
+      order: draft.length + 1,
+      isVisible: true,
+    };
+    setDraft((prev) => [...prev, nextItem]);
+    setQuestion('');
+    setQuestionEn('');
+    setAnswer('');
+    setAnswerEn('');
+    setShowAdd(false);
+  };
+
+  const updateFaq = (id: string, patch: Partial<FaqItem>) => {
+    setDraft((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const requestDeleteFaq = (item: FaqItem) => {
+    const nextList = draft.filter((f) => f.id !== item.id);
+    setPendingConfirm({
+      mode: 'delete',
+      itemLabel: `คำถาม "${item.question.slice(0, 48)}"`,
+      applyDraft: () => setDraft(nextList),
+      saveNow: () => persistFaqs(nextList),
+    });
+  };
+
+  const requestResetDefaults = () => {
+    const resetList = defaultFaqs.map((f, idx) => ({ ...f, order: idx + 1 }));
+    setPendingConfirm({
+      mode: 'add',
+      itemLabel: 'รีเซ็ตคำถามที่พบบ่อยกลับเป็นค่าเริ่มต้นทั้งหมด',
+      applyDraft: () => setDraft(resetList),
+      saveNow: () => persistFaqs(resetList),
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-5 sm:p-6 space-y-4">
+        <ManagerHeader
+          title={`คำถามที่พบบ่อย (FAQ · ${draft.length} ข้อ)`}
+          subtitle="คำถาม-คำตอบที่แสดงบนหน้า /help และระบบค้นหา — ลากเพื่อจัดลำดับได้ทันที"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={requestResetDefaults}
+                className="h-9 px-3 rounded-xl border border-[#E6E3EF] dark:border-[#282438] text-xs font-medium text-[#6F6B7E] dark:text-[#A19DB2] inline-flex items-center gap-1.5 hover:border-[#6D4AFF] hover:text-[#6D4AFF] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>คืนค่าเริ่มต้น</span>
+              </button>
+              <AddToggleButton
+                open={showAdd}
+                onToggle={() => setShowAdd((v) => !v)}
+                label="เพิ่มคำถามใหม่"
+              />
+            </div>
+          }
+        />
+
+        {showAdd && (
+          <form
+            onSubmit={handleAddFaq}
+            className="p-4 rounded-xl bg-[#FAF9FC] dark:bg-[#110F18] border border-[#E6E3EF] dark:border-[#282438] space-y-3"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className={labelCls}>หมวดหมู่</label>
+                <select
+                  className={inputCls}
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as FaqCategory)}
+                >
+                  {FAQ_CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelCls}>คำถาม (ภาษาไทย)</label>
+                <input
+                  required
+                  className={inputCls}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder="เช่น วิธีค้นหาดาวของตัวเองใน A Little Galaxy"
+                />
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Question (English — optional)</label>
+              <input
+                className={inputCls}
+                value={questionEn}
+                onChange={(e) => setQuestionEn(e.target.value)}
+                placeholder="English version of the question"
+              />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>คำตอบ (ภาษาไทย)</label>
+                <textarea
+                  required
+                  rows={3}
+                  className={textareaCls}
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  placeholder="อธิบายขั้นตอนหรือข้อมูลที่ชัดเจน..."
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Answer (English — optional)</label>
+                <textarea
+                  rows={3}
+                  className={textareaCls}
+                  value={answerEn}
+                  onChange={(e) => setAnswerEn(e.target.value)}
+                  placeholder="English answer..."
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="h-9 px-4 rounded-xl border border-[#E6E3EF] dark:border-[#282438] text-xs cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-5 rounded-xl bg-[#6D4AFF] hover:bg-[#5734E6] text-white text-xs font-medium cursor-pointer"
+              >
+                เพิ่มคำถามลงรายการ
+              </button>
+            </div>
+          </form>
+        )}
+
+        {draft.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DFD6FF] dark:border-[#342A5B] p-6 text-center text-xs text-[#777584] dark:text-[#A19DB2]">
+            ยังไม่มีคำถาม FAQ — กด “เพิ่มคำถามใหม่” หรือ “คืนค่าเริ่มต้น”
+          </div>
+        ) : (
+          <Reorder.Group
+            axis="y"
+            values={draft}
+            onReorder={(next) => setDraft(next.map((item, idx) => ({ ...item, order: idx + 1 })))}
+            className="space-y-3"
+          >
+            {draft.map((item) => (
+              <DraggableRow key={item.id} item={item}>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <HelpCircle className="w-4 h-4 text-[#6D4AFF] shrink-0" />
+                      <span className="text-xs font-semibold truncate">{item.question}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateFaq(item.id, { isVisible: item.isVisible === false })}
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                          item.isVisible !== false
+                            ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[#E6E3EF] dark:border-[#282438] text-[#777584]'
+                        }`}
+                      >
+                        {item.isVisible !== false ? (
+                          <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        )}
+                        <span>{item.isVisible !== false ? 'แสดง' : 'ซ่อน'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestDeleteFaq(item)}
+                        className="h-8 px-2.5 rounded-lg border border-red-200 dark:border-red-900/50 text-red-600 text-xs inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ลบ</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className={labelCls}>หมวดหมู่</label>
+                      <select
+                        className={inputCls}
+                        value={item.category}
+                        onChange={(e) =>
+                          updateFaq(item.id, { category: e.target.value as FaqCategory })
+                        }
+                      >
+                        {FAQ_CATEGORY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className={labelCls}>คำถาม (TH)</label>
+                      <input
+                        className={inputCls}
+                        value={item.question}
+                        onChange={(e) => updateFaq(item.id, { question: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={labelCls}>Question (EN)</label>
+                    <input
+                      className={inputCls}
+                      value={item.questionEn ?? ''}
+                      onChange={(e) =>
+                        updateFaq(item.id, { questionEn: e.target.value || undefined })
+                      }
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className={labelCls}>คำตอบ (TH)</label>
+                      <textarea
+                        rows={3}
+                        className={textareaCls}
+                        value={item.answer}
+                        onChange={(e) => updateFaq(item.id, { answer: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Answer (EN)</label>
+                      <textarea
+                        rows={3}
+                        className={textareaCls}
+                        value={item.answerEn ?? ''}
+                        onChange={(e) =>
+                          updateFaq(item.id, { answerEn: e.target.value || undefined })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+              </DraggableRow>
+            ))}
+          </Reorder.Group>
+        )}
+      </div>
+
+      <AdminConfirmDialog
+        pending={pendingConfirm}
+        isSaving={isSaving}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
+      <AdminSaveBar
+        isDirty={isDirty}
+        isSaving={isSaving}
+        lastSavedAt={lastSavedAt}
+        onSave={() => void persistFaqs(draft)}
+        onDiscard={discard}
+      />
+    </div>
+  );
+}
+

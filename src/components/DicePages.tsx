@@ -1064,6 +1064,46 @@ export function DicePages({
               </button>
             ))}
           </div>
+
+          <div className="pt-3 border-t border-[#E6E3EF] dark:border-[#282438] flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-xs font-semibold text-[#777584] dark:text-[#A19DB2]">
+              {isEn ? 'Explore More DICE Sections:' : 'สำรวจข้อมูล DICE เพิ่มเติม:'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('/works')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#2C2545] hover:border-[#6D4AFF] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] cursor-pointer transition-colors"
+              >
+                <span>{isEn ? 'Discography' : 'ผลงานเพลง & อัลบั้ม'}</span>
+                <ArrowUpRight className="w-3 h-3 text-[#6D4AFF]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/schedule')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#2C2545] hover:border-[#6D4AFF] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] cursor-pointer transition-colors"
+              >
+                <span>#DICESCHEDULE</span>
+                <ArrowUpRight className="w-3 h-3 text-[#6D4AFF]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/help')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1B1729] border border-[#E6E3EF] dark:border-[#2C2545] hover:border-[#6D4AFF] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] cursor-pointer transition-colors"
+              >
+                <span>{isEn ? 'Fan FAQ & Guide' : 'คำถามที่พบบ่อย (FAQ)'}</span>
+                <ArrowUpRight className="w-3 h-3 text-[#6D4AFF]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/little-galaxy')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#251D40] border border-[#DFD6FF]/85 dark:border-[#392E63] hover:border-[#6D4AFF] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] cursor-pointer transition-colors"
+              >
+                <span>Little Galaxy</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
         </div>
 
         <PageCustomBlocks pageKey="dice" onNavigate={onNavigate} />

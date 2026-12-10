@@ -1,4 +1,4 @@
-import { Calendar, Image as ImageIcon, Newspaper, PlayCircle, Search, User } from 'lucide-react';
+import { Calendar, HelpCircle, Image as ImageIcon, Newspaper, PlayCircle, Search, User } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -17,7 +17,7 @@ interface SearchPageProps {
   onNavigate: (path: string) => void;
 }
 
-type TabKey = 'all' | 'news' | 'schedules' | 'works' | 'gallery' | 'artists';
+type TabKey = 'all' | 'news' | 'schedules' | 'works' | 'gallery' | 'artists' | 'faqs';
 
 export function SearchPage({
   onSelectNews,
@@ -52,7 +52,8 @@ export function SearchPage({
     results.schedules.length +
     results.works.length +
     results.gallery.length +
-    results.artists.length;
+    results.artists.length +
+    results.faqs.length;
 
   const suggestions = ['#DICE_SONRAY', '#DICERED', '#DICEBLUE', '#MINthanakrit', '#MADDOCdavies', '#DICESCHEDULE'];
 
@@ -63,6 +64,7 @@ export function SearchPage({
     { id: 'works', label: isEn ? 'Works' : 'ผลงาน', count: results.works.length },
     { id: 'gallery', label: isEn ? 'Gallery' : 'คลังภาพ', count: results.gallery.length },
     { id: 'artists', label: isEn ? 'DICE Members' : 'สมาชิก DICE', count: results.artists.length },
+    { id: 'faqs', label: isEn ? 'FAQ' : 'คำถามที่พบบ่อย', count: results.faqs.length },
   ];
 
   return (
@@ -270,6 +272,34 @@ export function SearchPage({
                           <p className="text-sm font-semibold">{item.title}</p>
                           <p className="text-xs text-[#777584] dark:text-[#A19DB2] mt-0.5">
                             {item.albumTitle} · {item.date}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(activeTab === 'all' || activeTab === 'faqs') && results.faqs.length > 0 && (
+                <div className="space-y-2.5">
+                  <h2 className="text-xs font-semibold text-[#777584] dark:text-[#A19DB2]">
+                    {isEn ? 'Help & FAQ' : 'คำถามที่พบบ่อย (FAQ)'} ({results.faqs.length})
+                  </h2>
+                  <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] divide-y divide-[#E6E3EF] dark:divide-[#282438]">
+                    {results.faqs.map((faq) => (
+                      <button
+                        key={faq.id}
+                        type="button"
+                        onClick={() => onNavigate('/help')}
+                        className="w-full p-4 flex items-start gap-3 text-left hover:bg-[#F8F5FF] dark:hover:bg-[#1E1933] transition-colors cursor-pointer"
+                      >
+                        <HelpCircle className="w-4 h-4 text-[#6D4AFF] shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold">
+                            {isEn ? faq.questionEn?.trim() || faq.question : faq.question}
+                          </p>
+                          <p className="text-xs text-[#777584] dark:text-[#A19DB2] mt-0.5 line-clamp-2">
+                            {isEn ? faq.answerEn?.trim() || faq.answer : faq.answer}
                           </p>
                         </div>
                       </button>

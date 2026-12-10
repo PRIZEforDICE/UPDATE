@@ -17,6 +17,7 @@ import { useMemberAuth } from '../../context/MemberAuthContext';
 import {
   fetchGalaxyMessages,
   getCachedGalaxyMessages,
+  saveMyGalaxyStarId,
   subscribeGalaxyStream,
 } from '../../services/galaxyApi';
 import type { GalaxyMessageStar } from '../../types/galaxy';
@@ -809,13 +810,18 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
         </div>
       )}
 
-      {/* Search Stars Modal */}
+      {/* Search & My Stars Modal */}
       {isSearchOpen && (
         <GalaxySearchModal
           loadedStars={stars}
           totalCount={totalCount}
           hasMoreOnServer={hasMore}
+          memberToken={memberToken}
           onSelectStar={handleJumpToStar}
+          onOpenCompose={() => {
+            setIsSearchOpen(false);
+            setIsComposeOpen(true);
+          }}
           onClose={() => setIsSearchOpen(false)}
         />
       )}
@@ -835,11 +841,13 @@ export function LittleGalaxyPage({ onNavigateHome }: LittleGalaxyPageProps) {
           memberToken={memberToken}
           onClose={() => setIsComposeOpen(false)}
           onStarCreated={(newStar) => {
+            saveMyGalaxyStarId(newStar.id);
             locallyCreatedIdsRef.current.add(newStar.id);
             upsertStar(newStar);
           }}
           onStarLaunched={(newStar) => {
             setIsComposeOpen(false);
+            saveMyGalaxyStarId(newStar.id);
             locallyCreatedIdsRef.current.add(newStar.id);
             upsertStar(newStar);
             setFollowingStar(null);

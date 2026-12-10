@@ -4,6 +4,7 @@ import {
   diceLiveCounters,
   diceTrendsXList,
 } from '../data/extensions';
+import { defaultFaqs } from '../data/faqs';
 import { galleryAlbums, galleryItems } from '../data/gallery';
 import { megaMenuSpotlights, navMenuItems } from '../data/navigation';
 import { newsItems } from '../data/news';
@@ -25,6 +26,7 @@ import {
   DiceLiveCounterItem,
   DiceRollPick,
   DiceTrendItem,
+  FaqItem,
   GalleryAlbum,
   GalleryItem,
   GalleryMediaAsset,
@@ -65,6 +67,7 @@ const KEYS = {
   siteSettings: 'pfd_site_settings_v3',
   homepageSections: 'pfd_homepage_sections_v2',
   prizeGuide: 'pfd_prize_guide_v1',
+  faqs: 'pfd_faqs_v1',
   cmsTranslations: 'pfd_cms_translations_v1',
 } as const;
 
@@ -1224,6 +1227,17 @@ export const cmsStore = {
   },
   savePrizeGuideConfig: (config: PrizeGuideConfig) => writeValue('prizeGuide', config),
   resetPrizeGuideConfig: () => removeKey(KEYS.prizeGuide, defaultPrizeGuideConfig),
+
+  getFaqs: (): FaqItem[] => {
+    const saved = readArray<FaqItem>(KEYS.faqs, defaultFaqs);
+    return [...saved].sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  },
+  saveFaqs: (items: FaqItem[]) =>
+    writeValue(
+      'faqs',
+      items.map((item, idx) => ({ ...item, order: idx + 1 }))
+    ),
+  resetFaqs: () => removeKey(KEYS.faqs, defaultFaqs),
 
   getCmsTranslations: (): CmsTranslationsMap => {
     if (cachedCmsTranslations !== null) return cachedCmsTranslations;

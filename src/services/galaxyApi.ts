@@ -6,7 +6,9 @@ import type {
 } from '../types/galaxy';
 
 const GALAXY_CACHE_STORAGE_KEY = 'pfd_galaxy_cache_v1';
+const GALAXY_MY_STARS_KEY = 'pfd_my_galaxy_star_ids_v1';
 const MAX_PERSISTED_CACHE_STARS = 150;
+const MAX_SAVED_MY_STAR_IDS = 50;
 
 interface PersistedGalaxyCache extends GalaxyMessagesResponse {
   cachedAt: number;
@@ -185,6 +187,71 @@ export async function searchGalaxyMessages(
   }
 }
 
+export function getMyGalaxyStarIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(GALAXY_MY_STARS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(item))
+      .slice(0, MAX_SAVED_MY_STAR_IDS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveMyGalaxyStarId(starId: string): string[] {
+  if (typeof window === 'undefined' || !/^[a-zA-Z0-9_-]{4,80}$/.test(starId)) {
+    return getMyGalaxyStarIds();
+  }
+  const existing = getMyGalaxyStarIds().filter((id) => id !== starId);
+  const next = [starId, ...existing].slice(0, MAX_SAVED_MY_STAR_IDS);
+  try {
+    window.localStorage.setItem(GALAXY_MY_STARS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+  return next;
+}
+
+export async function fetchMyGalaxyStars(
+  memberToken?: string | null,
+  localFallbackStars: GalaxyMessageStar[] = []
+): Promise<GalaxyMessagesResponse> {
+  const ids = getMyGalaxyStarIds();
+  if (ids.length === 0 && !memberToken) {
+    return {
+      stars: [],
+      totalCount: 0,
+      hasMore: false,
+      storageMode: 'cloud-storage-fallback',
+    };
+  }
+
+  const qs = new URLSearchParams();
+  if (ids.length > 0) qs.set('ids', ids.join(','));
+  const url = `/api/galaxy/my-stars${qs.toString() ? `?${qs.toString()}` : ''}`;
+
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: buildHeaders(memberToken),
+    });
+    return await parseJsonOrThrow<GalaxyMessagesResponse>(res);
+  } catch {
+    const idSet = new Set(ids);
+    const localMatched = localFallbackStars.filter((s) => idSet.has(s.id));
+    return {
+      stars: localMatched,
+      totalCount: localMatched.length,
+      hasMore: false,
+      storageMode: 'cloud-storage-fallback',
+    };
+  }
+}
+
 export async function submitGalaxyMessage(
   payload: { senderName: string; message: string },
   memberToken?: string | null
@@ -210,6 +277,7 @@ export async function submitGalaxyMessage(
       }
 
       const data = await parseJsonOrThrow<{ star: GalaxyMessageStar }>(res);
+      saveMyGalaxyStarId(data.star.id);
       appendStarToGalaxyCache(data.star);
       return data;
     } catch (err) {

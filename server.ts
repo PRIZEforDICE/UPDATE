@@ -29,6 +29,12 @@ import {
   renderMarkdownForRoute,
   resolveSiteOrigin,
 } from './serverAgentSeo.ts';
+import { artistMembers as defaultArtistMembers } from './src/data/artists.ts';
+import { defaultFaqs } from './src/data/faqs.ts';
+import { galleryItems as defaultGalleryItems } from './src/data/gallery.ts';
+import { newsItems as defaultNewsItems } from './src/data/news.ts';
+import { scheduleEvents as defaultSchedules } from './src/data/schedules.ts';
+import { workItems as defaultWorkItems } from './src/data/works.ts';
 import { registerGalaxyRoutes } from './serverGalaxy.ts';
 import { registerContactRoutes } from './serverContact.ts';
 
@@ -726,6 +732,21 @@ async function requireAdminRole(
   }
 
   req.adminUser = result.user;
+  next();
+}
+
+function requireSuperAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.adminUser || req.adminUser.role !== 'Super Admin') {
+    res.status(403).json({
+      error: 'FORBIDDEN_SUPER_ADMIN',
+      message: 'ต้องใช้สิทธิ์ระดับ Super Admin เท่านั้น',
+    });
+    return;
+  }
   next();
 }
 
@@ -2195,6 +2216,7 @@ const ALLOWED_CMS_KEYS = new Set([
   'pageOverrides',
   'customBlocks',
   'cmsTranslations',
+  'faqs',
 ]);
 
 const SUPPORTED_TRANSLATE_LANGS = new Map<string, string>([
@@ -2322,6 +2344,7 @@ async function startServer() {
   const translationCacheFile = path.resolve(dataDir, 'translation-cache.json');
   const galaxyFile = path.resolve(dataDir, 'little-galaxy.json');
   const contactMessagesFile = path.resolve(dataDir, 'contact-messages.json');
+  const analyticsFile = path.resolve(dataDir, 'site-analytics.json');
 
   interface StoredGalleryComment {
     id: string;
@@ -6092,27 +6115,534 @@ async function startServer() {
     }
   );
 
-  // Protected dashboard overview stats endpoint
-  app.get('/api/admin/overview', requireAdminRole, async (req: AuthenticatedRequest, res: Response) => {
-    res.json({
-      verifiedBy: req.adminUser?.role,
-      stats: {
-        totalNews: 5,
-        upcomingEvents: 13,
-        totalWorks: 6,
-        totalGalleryImages: 6,
-        totalQuestions: 0,
-        pendingContent: 2,
-      },
-      permissions: {
-        canManageContent: true,
-        canManageUsers: true,
-        canManageMenus: true,
-        canManageSettings: req.adminUser?.role === 'Super Admin',
-        canManagePermissions: req.adminUser?.role === 'Super Admin',
-      },
+  interface SiteAnalyticsStore {
+    totalPageviews: number;
+    daily: Record<string, number>;
+    paths: Record<string, number>;
+    updatedAt: number;
+  }
+
+  let analyticsMemoryStore: SiteAnalyticsStore | null = null;
+  let analyticsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const getBangkokTodayIso = (): string =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+  const readAnalyticsStore = async (): Promise<SiteAnalyticsStore> => {
+    if (analyticsMemoryStore) return analyticsMemoryStore;
+    const raw = await readCloudBackedJson<Partial<SiteAnalyticsStore>>(analyticsFile, {
+      totalPageviews: 0,
+      daily: {},
+      paths: {},
+      updatedAt: Date.now(),
     });
+    const daily: Record<string, number> = {};
+    if (raw?.daily && typeof raw.daily === 'object' && !Array.isArray(raw.daily)) {
+      for (const [k, v] of Object.entries(raw.daily)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          daily[k] = Math.floor(v);
+        }
+      }
+    }
+    const paths: Record<string, number> = {};
+    if (raw?.paths && typeof raw.paths === 'object' && !Array.isArray(raw.paths)) {
+      for (const [k, v] of Object.entries(raw.paths)) {
+        if (
+          k.startsWith('/') &&
+          k.length <= 120 &&
+          !FORBIDDEN_MAP_KEYS.has(k) &&
+          typeof v === 'number' &&
+          Number.isFinite(v) &&
+          v >= 0
+        ) {
+          paths[k] = Math.floor(v);
+        }
+      }
+    }
+    analyticsMemoryStore = {
+      totalPageviews:
+        typeof raw?.totalPageviews === 'number' && Number.isFinite(raw.totalPageviews) && raw.totalPageviews >= 0
+          ? Math.floor(raw.totalPageviews)
+          : 0,
+      daily,
+      paths,
+      updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    };
+    return analyticsMemoryStore;
+  };
+
+  const scheduleAnalyticsPersist = () => {
+    if (analyticsSaveTimer) return;
+    analyticsSaveTimer = setTimeout(() => {
+      analyticsSaveTimer = null;
+      if (!analyticsMemoryStore) return;
+      void writeJsonAtomic(analyticsFile, analyticsMemoryStore, {
+        skipRelay: true,
+        backgroundCloudSync: true,
+      }).catch(() => {});
+    }, 3500);
+    analyticsSaveTimer.unref();
+  };
+
+  const computeServerMetricsSummary = async () => {
+    const [cmsState, fanBackup, galaxyRaw, contactRaw, analytics] = await Promise.all([
+      readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
+      readFanGalleryBackup(fanGalleryBackupFile).catch(() => []),
+      readCloudBackedJson<{ messages?: unknown[] }>(galaxyFile, { messages: [] }).catch(() => ({
+        messages: [],
+      })),
+      readCloudBackedJson<{ messages?: Array<{ status?: string }> }>(contactMessagesFile, {
+        messages: [],
+      }).catch(() => ({ messages: [] })),
+      readAnalyticsStore().catch(
+        (): SiteAnalyticsStore => ({
+          totalPageviews: 0,
+          daily: {},
+          paths: {},
+          updatedAt: Date.now(),
+        })
+      ),
+    ]);
+
+    const newsList = Array.isArray(cmsState.news)
+      ? (cmsState.news as Array<Record<string, unknown>>)
+      : (defaultNewsItems as unknown as Array<Record<string, unknown>>);
+    const scheduleList = Array.isArray(cmsState.schedules)
+      ? (cmsState.schedules as Array<Record<string, unknown>>)
+      : (defaultSchedules as unknown as Array<Record<string, unknown>>);
+    const worksList = Array.isArray(cmsState.works)
+      ? (cmsState.works as Array<Record<string, unknown>>)
+      : (defaultWorkItems as unknown as Array<Record<string, unknown>>);
+    const officialGalleryList = Array.isArray(cmsState.galleryItems)
+      ? (cmsState.galleryItems as Array<Record<string, unknown>>)
+      : (defaultGalleryItems as unknown as Array<Record<string, unknown>>);
+    const fanGalleryList = mergeFanGalleryArrays(cmsState.fanGalleryItems, fanBackup);
+    const artistList = Array.isArray(cmsState.artists)
+      ? (cmsState.artists as Array<Record<string, unknown>>)
+      : (defaultArtistMembers as unknown as Array<Record<string, unknown>>);
+    const faqsList = Array.isArray(cmsState.faqs)
+      ? (cmsState.faqs as Array<Record<string, unknown>>)
+      : (defaultFaqs as unknown as Array<Record<string, unknown>>);
+    const todayUpdatesList = Array.isArray(cmsState.todayUpdates)
+      ? (cmsState.todayUpdates as Array<Record<string, unknown>>)
+      : [];
+
+    const publishedNews = newsList.filter((n) => n?.status !== 'draft').length;
+    const draftNews = newsList.length - publishedNews;
+
+    const todayIso = getBangkokTodayIso();
+    let upcomingEvents = 0;
+    let pastEvents = 0;
+    for (const ev of scheduleList) {
+      const endOrDate =
+        typeof ev?.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.endDate)
+          ? ev.endDate
+          : typeof ev?.date === 'string'
+            ? ev.date
+            : '';
+      if (endOrDate && endOrDate < todayIso) {
+        pastEvents += 1;
+      } else {
+        upcomingEvents += 1;
+      }
+    }
+
+    const engBucket =
+      cmsState.engagementMetrics &&
+      typeof cmsState.engagementMetrics === 'object' &&
+      !Array.isArray(cmsState.engagementMetrics)
+        ? (cmsState.engagementMetrics as Record<string, Record<string, Record<string, unknown>>>)
+        : {};
+
+    let totalEngagementViews = 0;
+    let totalEngagementLikes = 0;
+    const sumEngagementScope = (
+      items: Array<Record<string, unknown>>,
+      scopeKey: 'news' | 'todayUpdates' | 'gallery'
+    ) => {
+      const scopeMap = engBucket[scopeKey] || {};
+      for (const item of items) {
+        const id = typeof item?.id === 'string' ? item.id : '';
+        const entry = id && Object.hasOwn(scopeMap, id) ? scopeMap[id] : undefined;
+        const v =
+          typeof entry?.viewsCount === 'number'
+            ? entry.viewsCount
+            : typeof item?.viewsCount === 'number'
+              ? item.viewsCount
+              : 0;
+        const l =
+          typeof entry?.likesCount === 'number'
+            ? entry.likesCount
+            : typeof item?.likesCount === 'number'
+              ? item.likesCount
+              : 0;
+        if (Number.isFinite(v) && v > 0) totalEngagementViews += v;
+        if (Number.isFinite(l) && l > 0) totalEngagementLikes += l;
+      }
+    };
+    sumEngagementScope(newsList, 'news');
+    sumEngagementScope(todayUpdatesList, 'todayUpdates');
+    sumEngagementScope([...officialGalleryList, ...fanGalleryList], 'gallery');
+
+    const galaxyMessages = Array.isArray((galaxyRaw as { messages?: unknown[] })?.messages)
+      ? (galaxyRaw as { messages: Array<Record<string, unknown>> }).messages
+      : [];
+    const galaxyReports = Array.isArray((galaxyRaw as { reports?: unknown[] })?.reports)
+      ? (galaxyRaw as { reports: Array<Record<string, unknown>> }).reports
+      : [];
+    const openGalaxyReports = galaxyReports.filter((r) => r?.status === 'open').length;
+
+    const contactMessages = Array.isArray(contactRaw?.messages) ? contactRaw.messages : [];
+    const unreadContactMessages = contactMessages.filter((m) => m?.status === 'new').length;
+
+    return {
+      totalNews: newsList.length,
+      publishedNews,
+      draftNews,
+      totalSchedules: scheduleList.length,
+      upcomingEvents,
+      pastEvents,
+      totalWorks: worksList.length,
+      totalGalleryImages: officialGalleryList.length + fanGalleryList.length,
+      totalMembers: artistList.length,
+      totalFaqs: faqsList.length,
+      totalGalaxyStars: galaxyMessages.length,
+      openGalaxyReports,
+      totalContactMessages: contactMessages.length,
+      unreadContactMessages,
+      totalPageviews: analytics.totalPageviews,
+      todayPageviews: analytics.daily[todayIso] || 0,
+      totalEngagementViews,
+      totalEngagementLikes,
+    };
+  };
+
+  // Lightweight public pageview tracking (no PII, rate-limited)
+  app.post('/api/analytics/pageview', async (req: Request, res: Response) => {
+    try {
+      const clientIp = req.ip || 'unknown';
+      if (!checkFanUploadRateLimit(`pv:${clientIp}`, 120, 60_000)) {
+        res.status(200).json({ ok: true, throttled: true });
+        return;
+      }
+      const rawPath = typeof req.body?.path === 'string' ? req.body.path.trim() : '/';
+      const cleanPath = rawPath.split('?')[0].split('#')[0] || '/';
+      if (
+        !cleanPath.startsWith('/') ||
+        cleanPath.length > 120 ||
+        cleanPath.startsWith('/admin') ||
+        cleanPath.startsWith('/api') ||
+        isStaticFileLikePath(cleanPath)
+      ) {
+        res.status(200).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const store = await readAnalyticsStore();
+      const todayIso = getBangkokTodayIso();
+      store.totalPageviews += 1;
+      store.daily[todayIso] = (store.daily[todayIso] || 0) + 1;
+      const dailyKeys = Object.keys(store.daily).sort();
+      if (dailyKeys.length > 45) {
+        for (const oldKey of dailyKeys.slice(0, dailyKeys.length - 45)) {
+          delete store.daily[oldKey];
+        }
+      }
+      if (!FORBIDDEN_MAP_KEYS.has(cleanPath)) {
+        if (Object.hasOwn(store.paths, cleanPath) || Object.keys(store.paths).length < 100) {
+          store.paths[cleanPath] = (store.paths[cleanPath] || 0) + 1;
+        }
+      }
+      store.updatedAt = Date.now();
+      scheduleAnalyticsPersist();
+      res.status(200).json({ ok: true });
+    } catch {
+      res.status(200).json({ ok: false });
+    }
   });
+
+  // Public non-sensitive system diagnostics & content summary endpoint (/status)
+  app.get('/api/status', async (_req: Request, res: Response) => {
+    try {
+      const sbConfig = getSupabaseConfig();
+      const mem = process.memoryUsage();
+      const metrics = await computeServerMetricsSummary();
+      const authReady = sbConfig.hasClientConfig && sbConfig.hasServerConfig;
+      const storageReady = sbConfig.hasServerConfig && sbConfig.usesServiceRole;
+      const status = authReady ? 'ok' : 'degraded';
+
+      safeSetHeader(res, 'Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.json({
+        status,
+        checkedAt: new Date().toISOString(),
+        uptimeSeconds: Math.round(process.uptime()),
+        memoryMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+        services: {
+          webApi: { status: 'operational', label: 'Web API & SSR' },
+          cmsStore: {
+            status: 'operational',
+            label: 'Content Engine & Local Backup',
+            fileExists: existsSync(cmsStateFile),
+          },
+          supabaseAuth: {
+            status: authReady ? 'operational' : 'degraded',
+            label: 'Authentication (Supabase)',
+            configured: authReady,
+          },
+          supabaseStorage: {
+            status: storageReady ? 'operational' : 'degraded',
+            label: 'Cloud Storage Sync',
+            configured: storageReady,
+          },
+          littleGalaxy: {
+            status: 'operational',
+            label: 'A Little Galaxy 3D',
+            starCount: metrics.totalGalaxyStars,
+          },
+          searchAndSeo: {
+            status: 'operational',
+            label: 'Search, Sitemap & SEO',
+          },
+        },
+        metrics: {
+          totalNews: metrics.totalNews,
+          totalSchedules: metrics.totalSchedules,
+          totalWorks: metrics.totalWorks,
+          totalGalleryItems: metrics.totalGalleryImages,
+          totalMembers: metrics.totalMembers,
+          totalFaqs: metrics.totalFaqs,
+          totalGalaxyStars: metrics.totalGalaxyStars,
+        },
+      });
+    } catch {
+      res.status(500).json({
+        status: 'degraded',
+        checkedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  // Protected dashboard overview stats endpoint (100% live server-computed data)
+  app.get('/api/admin/overview', requireAdminRole, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const metrics = await computeServerMetricsSummary();
+      safeSetHeader(res, 'Cache-Control', 'no-store');
+      res.json({
+        verifiedBy: req.adminUser?.role,
+        stats: {
+          ...metrics,
+          totalQuestions: metrics.totalFaqs,
+          pendingContent: metrics.draftNews + metrics.unreadContactMessages + metrics.openGalaxyReports,
+        },
+        permissions: {
+          canManageContent: true,
+          canManageUsers: req.adminUser?.role === 'Super Admin',
+          canManageMenus: true,
+          canManageSettings: req.adminUser?.role === 'Super Admin',
+          canManagePermissions: req.adminUser?.role === 'Super Admin',
+        },
+      });
+    } catch {
+      res.status(500).json({ error: 'OVERVIEW_LOAD_FAILED' });
+    }
+  });
+
+  // Super Admin RBAC: List users & roles from Supabase profiles + auth
+  app.get(
+    '/api/admin/users',
+    requireAdminRole,
+    requireSuperAdmin,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      const sbConfig = getSupabaseConfig();
+      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) {
+        res.json({
+          users: [],
+          requiresServiceRole: true,
+        });
+        return;
+      }
+
+      const sb = createServerSupabaseClient();
+      if (!sb) {
+        res.status(503).json({
+          error: 'SUPABASE_UNAVAILABLE',
+          message: 'ไม่สามารถเชื่อมต่อ Supabase ได้ในขณะนี้',
+        });
+        return;
+      }
+
+      try {
+        const { data: profilesData, error: profilesErr } = await withTimeout(
+          sb
+            .from('profiles')
+            .select('id, email, display_name, username, role, avatar_url, created_at, updated_at')
+            .order('created_at', { ascending: false })
+            .limit(200),
+          6000,
+          'Profiles query timeout'
+        );
+
+        if (profilesErr) {
+          res.status(500).json({
+            error: 'PROFILES_QUERY_FAILED',
+            message: profilesErr.message || 'ไม่สามารถอ่านตาราง profiles ได้',
+          });
+          return;
+        }
+
+        const emailById = new Map<string, string>();
+        try {
+          const authList = await withTimeout(
+            sb.auth.admin.listUsers({ page: 1, perPage: 200 }),
+            5000,
+            'Auth listUsers timeout'
+          );
+          for (const u of authList.data?.users || []) {
+            if (u.id && u.email) emailById.set(u.id, u.email);
+          }
+        } catch {
+          // Best effort enrichment
+        }
+
+        const rows = (Array.isArray(profilesData) ? profilesData : []).map(
+          (row: Record<string, unknown>) => {
+            const id = typeof row.id === 'string' ? row.id : '';
+            const rawRole = typeof row.role === 'string' ? row.role : 'Member';
+            return {
+              id,
+              email:
+                (typeof row.email === 'string' && row.email) || emailById.get(id) || '',
+              displayName:
+                typeof row.display_name === 'string' ? row.display_name : '',
+              username: typeof row.username === 'string' ? row.username : '',
+              role:
+                rawRole === 'Super Admin' || rawRole === 'Admin' || rawRole === 'Member'
+                  ? rawRole
+                  : 'Member',
+              avatarUrl: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+              createdAt: typeof row.created_at === 'string' ? row.created_at : null,
+              updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
+            };
+          }
+        );
+
+        safeSetHeader(res, 'Cache-Control', 'no-store');
+        res.json({ users: rows, requiresServiceRole: false });
+      } catch {
+        res.status(500).json({
+          error: 'USERS_FETCH_FAILED',
+          message: 'เกิดข้อผิดพลาดระหว่างดึงรายชื่อผู้ใช้',
+        });
+      }
+    }
+  );
+
+  // Super Admin RBAC: Update user role safely (prevents self-demotion & validates UUID/role)
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ALLOWED_RBAC_ROLES = new Set(['Member', 'Admin', 'Super Admin']);
+
+  app.patch(
+    '/api/admin/users/:userId/role',
+    requireAdminRole,
+    requireSuperAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const userId = typeof req.params.userId === 'string' ? req.params.userId.trim() : '';
+      const nextRole = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+
+      if (!UUID_RE.test(userId)) {
+        res.status(400).json({ error: 'INVALID_USER_ID', message: 'รหัสผู้ใช้ไม่ถูกต้อง' });
+        return;
+      }
+      if (!ALLOWED_RBAC_ROLES.has(nextRole)) {
+        res.status(400).json({ error: 'INVALID_ROLE', message: 'สิทธิ์ที่เลือกไม่ถูกต้อง' });
+        return;
+      }
+      if (req.adminUser?.id === userId) {
+        res.status(400).json({
+          error: 'CANNOT_CHANGE_OWN_ROLE',
+          message: 'ไม่สามารถเปลี่ยนสิทธิ์บัญชีของตนเองได้ เพื่อป้องกันการถูกล็อกออกจากระบบ',
+        });
+        return;
+      }
+
+      const sbConfig = getSupabaseConfig();
+      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) {
+        res.status(503).json({
+          error: 'SERVICE_ROLE_REQUIRED',
+          message: 'ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY บนเซิร์ฟเวอร์ก่อนแก้ไขสิทธิ์ผู้ใช้',
+        });
+        return;
+      }
+
+      const sb = createServerSupabaseClient();
+      if (!sb) {
+        res.status(503).json({ error: 'SUPABASE_UNAVAILABLE' });
+        return;
+      }
+
+      try {
+        const nowIso = new Date().toISOString();
+        const { data: updatedProfile, error: updateErr } = await withTimeout(
+          sb
+            .from('profiles')
+            .update({ role: nextRole, updated_at: nowIso })
+            .eq('id', userId)
+            .select('id, email, display_name, username, role, avatar_url, created_at, updated_at')
+            .maybeSingle(),
+          5000,
+          'Profile role update timeout'
+        );
+
+        if (updateErr) {
+          res.status(500).json({
+            error: 'ROLE_UPDATE_FAILED',
+            message: updateErr.message || 'ไม่สามารถอัปเดตสิทธิ์ในตาราง profiles ได้',
+          });
+          return;
+        }
+        if (!updatedProfile) {
+          res.status(404).json({ error: 'USER_NOT_FOUND', message: 'ไม่พบบัญชีผู้ใช้นี้' });
+          return;
+        }
+
+        try {
+          const authLookup = await sb.auth.admin.getUserById(userId);
+          const existingUserMeta = authLookup.data?.user?.user_metadata || {};
+          const existingAppMeta = authLookup.data?.user?.app_metadata || {};
+          await sb.auth.admin.updateUserById(userId, {
+            user_metadata: { ...existingUserMeta, role: nextRole },
+            app_metadata: { ...existingAppMeta, role: nextRole },
+          });
+        } catch {
+          // Best-effort auth metadata sync
+        }
+
+        res.json({
+          ok: true,
+          user: {
+            id: updatedProfile.id,
+            email: updatedProfile.email || '',
+            displayName: updatedProfile.display_name || '',
+            username: updatedProfile.username || '',
+            role: updatedProfile.role,
+            avatarUrl: updatedProfile.avatar_url || null,
+            createdAt: updatedProfile.created_at || null,
+            updatedAt: updatedProfile.updated_at || nowIso,
+          },
+        });
+      } catch {
+        res.status(500).json({
+          error: 'ROLE_UPDATE_ERROR',
+          message: 'เกิดข้อผิดพลาดระหว่างบันทึกสิทธิ์ผู้ใช้',
+        });
+      }
+    }
+  );
 
   // Agent-ready & Machine-Readable Endpoints (mounted before Vite & static catch-all)
   app.get('/favicon.ico', async (_req: Request, res: Response) => {

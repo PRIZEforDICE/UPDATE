@@ -5,11 +5,13 @@ import {
   ArrowUpRight,
   BadgeCheck,
   Bookmark,
+  Check,
   Clock,
   ExternalLink,
   Eye,
   Heart,
   LayoutGrid,
+  Link2,
   List,
   Search,
   Type,
@@ -18,7 +20,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { cmsStore } from '../services/cmsStore';
-import { NewsItem } from '../types/cms';
+import { NewsCategory, NewsItem } from '../types/cms';
 import { resolveOptimizedImageUrl } from '../utils/assetUrl';
 import { DiceMark } from './DiceMark';
 import { MediaPlate } from './MediaPlate';
@@ -43,11 +45,13 @@ export function NewsSection({
 }: NewsSectionProps) {
   const { isEn } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<NewsCategory | 'All'>('All');
   useBodyScrollLock(Boolean(selectedArticle));
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [largeReaderText, setLargeReaderText] = useState(false);
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>(() =>
     cmsStore.getLikedIds('news')
   );
@@ -78,6 +82,20 @@ export function NewsSection({
     });
   }, [selectedArticle?.id]);
 
+  const handleCopyArticleLink = async (article: NewsItem) => {
+    const slugOrId = encodeURIComponent(article.slug || article.id);
+    const shareUrl = `${window.location.origin}/news/${slugOrId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLinkId(article.id);
+      window.setTimeout(() => {
+        setCopiedLinkId((prev) => (prev === article.id ? null : prev));
+      }, 2200);
+    } catch {
+      // Clipboard API may be blocked in insecure context
+    }
+  };
+
   const handleToggleLike = (item: NewsItem, e?: React.MouseEvent) => {
     e?.stopPropagation();
     const nextLiked = cmsStore.toggleLikedLocal('news', item.id);
@@ -91,17 +109,33 @@ export function NewsSection({
     });
   };
 
+  const publishedNews = useMemo(
+    () => items.filter((item) => item.status !== 'draft'),
+    [items]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<NewsCategory, number>();
+    for (const item of publishedNews) {
+      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [publishedNews]);
+
   const filteredNews = useMemo(() => {
-    const published = items.filter((item) => item.status !== 'draft');
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return published;
-    return published.filter(
-      (item) =>
+    return publishedNews.filter((item) => {
+      const matchCategory = activeCategory === 'All' || item.category === activeCategory;
+      if (!matchCategory) return false;
+      if (!q) return true;
+      return (
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
         item.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  }, [items, searchQuery]);
+      );
+    });
+  }, [publishedNews, activeCategory, searchQuery]);
 
   const featuredCandidates = useMemo(() => {
     const marked = filteredNews.filter((item) => item.isFeatured);
@@ -213,16 +247,45 @@ export function NewsSection({
           </div>
         </motion.div>
 
-        {/* Search Input on Full News Page */}
+        {/* Category Chips + Search Input on Full News Page */}
         {isFullPage && (
-          <div className="flex justify-end">
-            <div className="relative w-full md:w-80">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <button
+                type="button"
+                onClick={() => setActiveCategory('All')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeCategory === 'All'
+                    ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
+                    : 'bg-[#EFEAFF] dark:bg-[#231C3E] border-[#DFD6FF]/85 dark:border-[#392E63] text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E4DBFF]'
+                }`}
+              >
+                {isEn ? 'All' : 'ทั้งหมด'} ({publishedNews.length})
+              </button>
+              {categoryCounts.map(([cat, count]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setActiveCategory(cat)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeCategory === cat
+                      ? 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
+                      : 'bg-[#EFEAFF] dark:bg-[#231C3E] border-[#DFD6FF]/85 dark:border-[#392E63] text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E4DBFF]'
+                  }`}
+                >
+                  {cat} ({count})
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full md:w-72 shrink-0">
               <Search className="w-4 h-4 text-[#6D4AFF] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={isEn ? 'Search headlines...' : 'ค้นหาหัวข้อข่าว...'}
+                aria-label={isEn ? 'Search headlines' : 'ค้นหาหัวข้อข่าว'}
                 className="w-full h-10 pl-10 pr-4 rounded-full bg-white/92 dark:bg-[#15131E]/92 border border-[#DFD6FF] dark:border-[#342B59] text-xs sm:text-sm focus:outline-none focus:border-[#6D4AFF]"
               />
             </div>
@@ -231,8 +294,20 @@ export function NewsSection({
 
         {/* News Content */}
         {filteredNews.length === 0 ? (
-          <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] p-12 text-center text-sm text-[#777584] dark:text-[#A19DB2]">
-            {isEn ? 'No articles match your filter.' : 'ไม่พบข่าวสารที่ตรงกับเงื่อนไข'}
+          <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] p-12 text-center space-y-3 text-sm text-[#777584] dark:text-[#A19DB2]">
+            <p>{isEn ? 'No articles match your filter.' : 'ไม่พบข่าวสารที่ตรงกับเงื่อนไข'}</p>
+            {(searchQuery || activeCategory !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveCategory('All');
+                }}
+                className="px-4 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#241C40] text-[#4930A8] dark:text-[#D5C9FF] text-xs font-semibold cursor-pointer"
+              >
+                {isEn ? 'Reset Filters' : 'ล้างตัวกรอง'}
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-6">
@@ -615,6 +690,23 @@ export function NewsSection({
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyArticleLink(selectedArticle)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#EFEAFF]/80 dark:bg-[#251D40]/80 border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF] cursor-pointer"
+                  >
+                    {copiedLinkId === selectedArticle.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>{isEn ? 'Copied Link' : 'คัดลอกลิงก์แล้ว'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{isEn ? 'Copy Link' : 'แชร์ลิงก์'}</span>
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setLargeReaderText((prev) => !prev)}

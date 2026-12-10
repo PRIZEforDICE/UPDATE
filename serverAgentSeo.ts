@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { artistMembers, OFFICIAL_DICE_SOCIAL_LINKS } from './src/data/artists.ts';
+import { defaultFaqs } from './src/data/faqs.ts';
 import { newsItems as defaultNewsItems } from './src/data/news.ts';
 import { scheduleEvents as defaultSchedules } from './src/data/schedules.ts';
 import { siteSettings as defaultSiteSettings } from './src/data/siteSettings.ts';
@@ -23,7 +24,9 @@ const STATIC_KNOWN_PATHS = new Set<string>([
   '/terms-of-service',
   '/privacy',
   '/privacy-policy',
+  '/disclaimer',
   '/help',
+  '/status',
   '/schedule',
   '/news',
   '/works',
@@ -79,6 +82,7 @@ const SITEMAP_PATHS: { path: string; changefreq: string; priority: string }[] = 
   { path: '/about', changefreq: 'monthly', priority: '0.75' },
   { path: '/contact', changefreq: 'monthly', priority: '0.7' },
   { path: '/help', changefreq: 'monthly', priority: '0.7' },
+  { path: '/status', changefreq: 'daily', priority: '0.5' },
   { path: '/extension', changefreq: 'weekly', priority: '0.65' },
   { path: '/extension/dice-chart', changefreq: 'weekly', priority: '0.6' },
   { path: '/extension/dice-live-count', changefreq: 'weekly', priority: '0.6' },
@@ -89,6 +93,7 @@ const SITEMAP_PATHS: { path: string; changefreq: string; priority: string }[] = 
   { path: '/fanbase', changefreq: 'weekly', priority: '0.55' },
   { path: '/terms', changefreq: 'yearly', priority: '0.4' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.4' },
+  { path: '/disclaimer', changefreq: 'yearly', priority: '0.45' },
 ];
 
 export function normalizeRoutePath(rawPath: string): string {
@@ -161,6 +166,11 @@ interface CmsContentSnapshot {
     description: string;
     externalUrl: string;
     thumbnail?: string;
+  }[];
+  faqs: {
+    id: string;
+    question: string;
+    answer: string;
   }[];
 }
 
@@ -291,6 +301,25 @@ export function extractCmsSnapshot(cmsState?: Record<string, unknown>): CmsConte
       thumbnail: typeof w.thumbnail === 'string' && w.thumbnail.trim() ? w.thumbnail.trim() : undefined,
     }));
 
+  const rawFaqs = Array.isArray(cmsState?.faqs)
+    ? (cmsState?.faqs as Array<Record<string, unknown>>)
+    : (defaultFaqs as unknown as Array<Record<string, unknown>>);
+  const faqs = rawFaqs
+    .filter(
+      (f) =>
+        f &&
+        typeof f === 'object' &&
+        f.isVisible !== false &&
+        typeof f.question === 'string' &&
+        typeof f.answer === 'string'
+    )
+    .slice(0, 40)
+    .map((f) => ({
+      id: String(f.id || ''),
+      question: String(f.question),
+      answer: String(f.answer),
+    }));
+
   return {
     websiteName,
     description,
@@ -312,6 +341,7 @@ export function extractCmsSnapshot(cmsState?: Record<string, unknown>): CmsConte
     news,
     schedules,
     works,
+    faqs,
   };
 }
 
@@ -807,10 +837,14 @@ export function buildStructuredDataGraph(
   }
 
   if (meta.canonicalPath === '/help') {
+    const faqSchemaItems =
+      snap.faqs.length > 0
+        ? snap.faqs.map((f) => ({ q: f.question, a: f.answer }))
+        : HELP_FAQ_SCHEMA_ITEMS;
     graph.push({
       '@type': 'FAQPage',
       '@id': `${origin}/help#faq`,
-      mainEntity: HELP_FAQ_SCHEMA_ITEMS.map((item) => ({
+      mainEntity: faqSchemaItems.map((item) => ({
         '@type': 'Question',
         name: item.q,
         acceptedAnswer: {
@@ -929,8 +963,10 @@ export function buildLlmsTxt(origin: string, cmsState?: Record<string, unknown>)
     `- [About Website](${origin}/about): About prizefordice.com and platform mission`,
     `- [Contact](${origin}/contact): Contact channels and support email (${snap.contactEmail})`,
     `- [Help & FAQ](${origin}/help): Usage guide and frequently asked questions`,
+    `- [System Status](${origin}/status): Live service availability and content summary`,
     `- [Terms of Service](${origin}/terms): Platform terms of use`,
     `- [Privacy Policy](${origin}/privacy): Data handling and privacy policy`,
+    `- [Disclaimer](${origin}/disclaimer): Independent fan-site status, copyright notice, and limitations`,
     '',
     '## Machine-Readable Endpoints',
     `- [Sitemap](${origin}/sitemap.xml): XML sitemap of all indexable routes`,
@@ -1083,7 +1119,7 @@ export function renderMarkdownForRoute(
 
   lines.push('## Site Navigation & Policies');
   lines.push(
-    `- [About](${origin}/about) | [Contact](${origin}/contact) | [Help](${origin}/help) | [Terms of Service](${origin}/terms) | [Privacy Policy](${origin}/privacy)`
+    `- [About](${origin}/about) | [Contact](${origin}/contact) | [Help](${origin}/help) | [Terms of Service](${origin}/terms) | [Privacy Policy](${origin}/privacy) | [Disclaimer](${origin}/disclaimer)`
   );
   lines.push(`- Official Email: ${snap.contactEmail}`);
   return lines.join('\n') + '\n';
@@ -1126,12 +1162,20 @@ export function renderCompactSsrBody(
   } else if (pathname === '/about') {
     mainSectionHtml = `<section><h2>เกี่ยวกับ PRIZE FOR DICE (Fan Website)</h2><p>${escapeHtml(snap.description)}</p><p>เว็บไซต์นี้จัดทำขึ้นโดยแฟนคลับเพื่อรวบรวมข่าวสาร ตารางงาน #DICESCHEDULE ผลงาน และข้อมูลวง DICE (SONRAY MUSIC) อย่างเป็นระบบ ไม่ใช่เว็บไซต์ทางการของศิลปินหรือค่ายเพลง</p></section>`;
   } else if (pathname === '/help') {
-    const faqHtml = HELP_FAQ_SCHEMA_ITEMS.map(
-      (f) => `<article><h3>${escapeHtml(f.q)}</h3><p>${escapeHtml(f.a)}</p></article>`
-    ).join('');
+    const faqList =
+      snap.faqs.length > 0
+        ? snap.faqs.map((f) => ({ q: f.question, a: f.answer }))
+        : HELP_FAQ_SCHEMA_ITEMS;
+    const faqHtml = faqList
+      .map((f) => `<article><h3>${escapeHtml(f.q)}</h3><p>${escapeHtml(f.a)}</p></article>`)
+      .join('');
     mainSectionHtml = `<section><h2>คำถามที่พบบ่อย (FAQ)</h2>${faqHtml}</section>`;
+  } else if (pathname === '/status') {
+    mainSectionHtml = `<section><h2>สถานะเว็บไซต์ PRIZE FOR DICE (System Status)</h2><p>${escapeHtml(meta.lead)}</p></section>`;
+  } else if (pathname === '/disclaimer') {
+    mainSectionHtml = `<section><h2>ข้อจำกัดความรับผิดชอบ (Disclaimer)</h2><p>PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่จัดทำขึ้นเพื่อสนับสนุนวง DICE โดยไม่มีความเกี่ยวข้อง ไม่ได้เป็นตัวแทน และไม่ได้อยู่ภายใต้การบริหารของ SONRAY MUSIC หรือศิลปินอย่างเป็นทางการ ไม่มีการแสวงหากำไรหรือหารายได้ส่วนบุคคลในทุกกรณี</p><p>อ่านเพิ่มเติม: <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/contact">แจ้งปัญหา / ติดต่อผู้ดูแลเว็บไซต์</a></p></section>`;
   } else if (pathname === '/terms' || pathname === '/terms-of-service' || pathname === '/privacy' || pathname === '/privacy-policy') {
-    mainSectionHtml = `<section><h2>Platform Policy</h2><p>${escapeHtml(meta.lead)}</p><p>Contact: <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a></p></section>`;
+    mainSectionHtml = `<section><h2>Platform Policy</h2><p>${escapeHtml(meta.lead)}</p><p><a href="/disclaimer">Disclaimer</a> · Contact: <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a></p></section>`;
   } else if (pathname === '/schedule') {
     const list = snap.schedules
       .slice(0, 30)
@@ -1215,7 +1259,7 @@ ${mainSectionHtml}
 <footer>
 <p>เว็บไซต์แฟนคลับอิสระ PRIZE FOR DICE สำหรับติดตามวง DICE (SONRAY MUSIC)</p>
 <p>Contact: <a href="mailto:${escapeHtml(snap.contactEmail)}">${escapeHtml(snap.contactEmail)}</a></p>
-<p><a href="/about">About</a> · <a href="/contact">Contact</a> · <a href="/help">Help</a> · <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/sitemap.xml">Sitemap</a></p>
+<p><a href="/about">About</a> · <a href="/contact">Contact</a> · <a href="/help">Help</a> · <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/sitemap.xml">Sitemap</a></p>
 <p>Copyright &copy; 2026 prizefordice.com. Canonical: <a href="${escapeHtml(origin)}/">${escapeHtml(origin)}/</a></p>
 </footer>
 </div>`;

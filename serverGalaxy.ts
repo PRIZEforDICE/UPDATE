@@ -926,6 +926,51 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     }
   });
 
+  // Public GET user's own stars by locally saved IDs (?ids=...) and/or authenticated member account
+  app.get('/api/galaxy/my-stars', async (req: Request, res: Response) => {
+    try {
+      const rawIds = typeof req.query.ids === 'string' ? req.query.ids : '';
+      const idList = rawIds
+        .split(',')
+        .map((id) => sanitizeText(id, 120))
+        .filter((id) => /^[a-zA-Z0-9_-]{4,80}$/.test(id))
+        .slice(0, 50);
+      const idSet = new Set(idList);
+      const member = await resolveOptionalMember(req).catch(() => null);
+
+      if (idSet.size === 0 && !member?.id) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          stars: [],
+          totalCount: 0,
+          hasMore: false,
+          storageMode: 'cloud-storage-fallback',
+        } satisfies GalaxyMessagesResponse);
+        return;
+      }
+
+      const { messages, storageMode } = await loadPublicMessages(false);
+      const matched = messages
+        .filter(
+          (m) =>
+            !m.isHidden &&
+            (idSet.has(m.id) || Boolean(member?.id && m.memberId && m.memberId === member.id))
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const payload: GalaxyMessagesResponse = {
+        stars: matched.slice(0, 60).map(toPublicStar),
+        totalCount: matched.length,
+        hasMore: matched.length > 60,
+        storageMode,
+      };
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    } catch {
+      res.status(500).json({ error: 'FAILED_TO_LOAD_MY_GALAXY_STARS' });
+    }
+  });
+
   // Public POST leave a warm message on a Dice Star
   app.post('/api/galaxy/messages', async (req: Request, res: Response) => {
     try {

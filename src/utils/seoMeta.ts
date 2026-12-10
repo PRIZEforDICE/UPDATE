@@ -273,6 +273,17 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         canonicalPath: '/privacy',
         breadcrumbLabel: 'Privacy Policy',
       };
+    case '/disclaimer':
+      return {
+        title: 'ข้อจำกัดความรับผิดชอบ (Disclaimer) — PRIZE FOR DICE',
+        description:
+          'คำชี้แจงสถานะเว็บไซต์แฟนคลับอิสระ PRIZEFORDICE.COM สิทธิ์ในทรัพย์สินทางปัญญา ความถูกต้องของข้อมูล การไม่แสวงหากำไร และข้อจำกัดความรับผิดชอบ',
+        h1: 'ข้อจำกัดความรับผิดชอบ (Disclaimer)',
+        lead: 'PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระสำหรับสนับสนุนวง DICE โดยไม่เกี่ยวข้องอย่างเป็นทางการกับต้นสังกัด SONRAY MUSIC และไม่แสวงหากำไร',
+        pageType: 'WebPage',
+        canonicalPath: '/disclaimer',
+        breadcrumbLabel: 'Disclaimer',
+      };
     case '/help':
       return {
         title: 'ศูนย์ช่วยเหลือและคำถามที่พบบ่อย (Help & FAQ) — PRIZE FOR DICE',
@@ -283,6 +294,17 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         pageType: 'FAQPage',
         canonicalPath: '/help',
         breadcrumbLabel: 'Help & FAQ',
+      };
+    case '/status':
+      return {
+        title: 'สถานะเว็บไซต์และบริการหลัก (System Status) — PRIZE FOR DICE',
+        description:
+          'ตรวจสอบสถานะความพร้อมใช้งานของเว็บไซต์ PRIZE FOR DICE ระบบสมาชิก คลังภาพ Gallery และ A Little Galaxy for DICE แบบเรียลไทม์',
+        h1: 'สถานะเว็บไซต์ PRIZE FOR DICE (System Status)',
+        lead: 'ตรวจสอบความพร้อมใช้งานของ API ระบบสมาชิก คลังข้อมูล และ A Little Galaxy for DICE',
+        pageType: 'WebPage',
+        canonicalPath: '/status',
+        breadcrumbLabel: 'System Status',
       };
     case '/schedule':
       return {

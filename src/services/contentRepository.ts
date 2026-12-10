@@ -22,6 +22,7 @@ export async function loadEnTranslationsModule(): Promise<EnTranslationsModule> 
 import {
   ArtistMember,
   EventType,
+  FaqItem,
   GalleryItem,
   NewsCategory,
   NewsItem,
@@ -38,6 +39,7 @@ export interface SearchResultGroup {
   works: WorkItem[];
   gallery: GalleryItem[];
   artists: ArtistMember[];
+  faqs: FaqItem[];
 }
 
 export const contentRepository = {
@@ -151,12 +153,18 @@ export const contentRepository = {
     return cmsStore.getTrends();
   },
 
+  getFaqs(includeHidden = false): FaqItem[] {
+    const list = cmsStore.getFaqs();
+    return includeHidden ? list : list.filter((item) => item.isVisible !== false);
+  },
+
   searchAll(query: string, lang: Language = 'th'): SearchResultGroup {
     const rawNews = cmsStore.getNews().filter((n) => n.status === 'published');
     const rawSchedules = cmsStore.getSchedules();
     const rawWorks = cmsStore.getWorks();
     const rawGallery = cmsStore.getGalleryItems();
     const rawArtists = cmsStore.getArtists();
+    const rawFaqs = cmsStore.getFaqs().filter((f) => f.isVisible !== false);
 
     const tr = enTranslationsCache;
     const enNews = tr ? tr.localizeNewsItems(rawNews, 'en') : rawNews;
@@ -181,6 +189,7 @@ export const contentRepository = {
         works: worksList.slice(0, 2),
         gallery: galleryList.slice(0, 2),
         artists: artistsList.slice(0, 3),
+        faqs: rawFaqs.slice(0, 2),
       };
     }
 
@@ -246,6 +255,14 @@ export const contentRepository = {
             (item.education?.toLowerCase().includes(q) ?? false)
         );
       }),
+      faqs: rawFaqs.filter(
+        (faq) =>
+          faq.question.toLowerCase().includes(q) ||
+          faq.answer.toLowerCase().includes(q) ||
+          (faq.questionEn?.toLowerCase().includes(q) ?? false) ||
+          (faq.answerEn?.toLowerCase().includes(q) ?? false) ||
+          (faq.category?.toLowerCase().includes(q) ?? false)
+      ),
     };
   },
 };

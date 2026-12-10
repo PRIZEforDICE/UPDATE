@@ -1,9 +1,10 @@
-import { ArrowLeft, Mail, Scale, Shield } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ExternalLink, Mail, Scale, Shield } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLanguage } from '../context/LanguageContext';
 import { DicePrismStrip } from './DiceMark';
+import { PageCustomBlocks } from './PageCustomBlocks';
 
-export type LegalDocType = 'terms' | 'privacy';
+export type LegalDocType = 'terms' | 'privacy' | 'disclaimer';
 
 interface LegalSectionItem {
   id: string;
@@ -466,29 +467,186 @@ const PRIVACY_SECTIONS_EN: LegalSectionItem[] = [
   },
 ];
 
+const DISCLAIMER_SECTIONS_TH: LegalSectionItem[] = [
+  {
+    id: 'disclaimer-1',
+    number: '01',
+    title: 'สถานะของเว็บไซต์',
+    paragraphs: [
+      'PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับที่จัดทำขึ้นโดยแฟนคลับ เพื่อรวบรวม เผยแพร่ และสนับสนุนข้อมูลข่าวสาร ตารางงาน ผลงาน และกิจกรรมต่าง ๆ ที่เกี่ยวข้องกับศิลปินวง DICE',
+      'เว็บไซต์นี้ดำเนินงานอย่างเป็นอิสระ ไม่มีความเกี่ยวข้อง ไม่ได้เป็นตัวแทน ไม่ได้รับการรับรอง และไม่ได้อยู่ภายใต้การบริหารจัดการของบริษัท SONRAY MUSIC หรือศิลปินวง DICE อย่างเป็นทางการ',
+      'PRIZEFORDICE.COM ไม่ใช่เว็บไซต์ทางการ (Official Website) ของศิลปินหรือบริษัทต้นสังกัดแต่อย่างใด',
+    ],
+  },
+  {
+    id: 'disclaimer-2',
+    number: '02',
+    title: 'ลิขสิทธิ์และทรัพย์สินทางปัญญา',
+    paragraphs: [
+      'ชื่อศิลปิน เครื่องหมายการค้า โลโก้ ภาพถ่าย วิดีโอ เพลง และสื่ออื่น ๆ ที่เกี่ยวข้องกับศิลปินซึ่งปรากฏหรือเชื่อมโยงบนเว็บไซต์ อาจเป็นทรัพย์สินทางปัญญาของเจ้าของลิขสิทธิ์ ผู้สร้างสรรค์ ช่างภาพ หรือหน่วยงานแต่ละราย',
+      'เว็บไซต์ไม่ได้อ้างสิทธิ์ความเป็นเจ้าของในผลงานหรือสื่อของบุคคลที่สาม และเคารพสิทธิในทรัพย์สินทางปัญญาของเจ้าของสิทธิ์ทุกฝ่ายเสมอ',
+      'การนำเสนอข้อมูลและสื่อต่าง ๆ บนเว็บไซต์มีวัตถุประสงค์เพื่อประชาสัมพันธ์ เผยแพร่ข่าวสาร และสนับสนุนศิลปินในบริบทของแฟนคลับเท่านั้น',
+      'หากเจ้าของลิขสิทธิ์ ผู้ถือสิทธิ์ หรือผู้เกี่ยวข้องพบเนื้อหาที่ไม่เหมาะสมหรือไม่ประสงค์ให้เผยแพร่ สามารถติดต่อผู้ดูแลเว็บไซต์เพื่อแจ้งให้ตรวจสอบ แก้ไข หรือดำเนินการนำออกได้ตามความเหมาะสม',
+    ],
+  },
+  {
+    id: 'disclaimer-3',
+    number: '03',
+    title: 'ความถูกต้องของข้อมูล',
+    paragraphs: [
+      'เว็บไซต์พยายามตรวจสอบ กลั่นกรอง และอัปเดตข้อมูลข่าวสาร ตารางงาน และรายละเอียดต่าง ๆ จากแหล่งข้อมูลสาธารณะที่เชื่อถือได้อย่างสม่ำเสมอ',
+      'อย่างไรก็ตาม ข้อมูลกิจกรรม กำหนดการ หรือรายละเอียดอื่น ๆ อาจมีการเปลี่ยนแปลงในภายหลัง หรืออาจเกิดความคลาดเคลื่อน ข้อผิดพลาด หรือความล่าช้าในการปรับปรุงได้โดยไม่คาดหมาย',
+      'ผู้เข้าชมควรตรวจสอบข้อมูลสำคัญ เช่น วัน เวลา สถานที่ เงื่อนไขการเข้าร่วมงาน หรือประกาศอย่างเป็นทางการ จากช่องทางอย่างเป็นทางการของศิลปินวง DICE และบริษัทต้นสังกัด SONRAY MUSIC อีกครั้งก่อนตัดสินใจดำเนินการใด ๆ',
+    ],
+  },
+  {
+    id: 'disclaimer-4',
+    number: '04',
+    title: 'รายได้และผลประโยชน์',
+    paragraphs: [
+      'เว็บไซต์ PRIZEFORDICE.COM จัดทำขึ้นโดยไม่มีวัตถุประสงค์เพื่อแสวงหากำไรในเชิงพาณิชย์หรือผลประโยชน์ส่วนบุคคล',
+      'ไม่มีการหารายได้เข้าตัวผู้จัดทำในทุกกรณี รวมถึงไม่มีการเปิดรับเงินบริจาค เงินระดมทุน หรือเงินสนับสนุนเพื่อประโยชน์ส่วนบุคคลผ่านเว็บไซต์แห่งนี้',
+      'การดำเนินงานและการพัฒนาเนื้อหาทั้งหมดมีจุดประสงค์เพื่อสนับสนุนศิลปินวง DICE และให้บริการข้อมูลแก่แฟนคลับร่วมกันด้วยเจตนาสุจริต',
+    ],
+  },
+  {
+    id: 'disclaimer-5',
+    number: '05',
+    title: 'เว็บไซต์และบริการภายนอก',
+    paragraphs: [
+      'เว็บไซต์อาจมีการเชื่อมโยง (Links) หรือฝังสื่อจากเว็บไซต์ แพลตฟอร์มโซเชียลมีเดีย แพลตฟอร์มสตรีมมิ่ง หรือบริการของบุคคลที่สาม เพื่ออำนวยความสะดวกในการติดตามผลงานของศิลปิน',
+      'PRIZEFORDICE.COM ไม่สามารถควบคุม ตรวจสอบ หรือรับรองเนื้อหา ความปลอดภัย นโยบายความเป็นส่วนตัว หรือการดำเนินงานของเว็บไซต์และบริการภายนอกเหล่านั้นได้ ผู้เข้าชมควรศึกษาข้อกำหนดและนโยบายของบริการปลายทางด้วยตนเองก่อนเข้าใช้งาน',
+    ],
+  },
+  {
+    id: 'disclaimer-6',
+    number: '06',
+    title: 'การจำกัดความรับผิดชอบ',
+    paragraphs: [
+      'เว็บไซต์มุ่งมั่นดูแลระบบให้มีความเสถียรและพร้อมใช้งาน อย่างไรก็ตาม เว็บไซต์ไม่รับประกันว่าการให้บริการจะปราศจากข้อผิดพลาด ความล่าช้า หรือการหยุดชะงักทางเทคนิคตลอดเวลา',
+      'เว็บไซต์ขอสงวนสิทธิ์ในการปรับปรุง แก้ไข เปลี่ยนแปลง ระงับ หรือยุติการให้บริการบางส่วนหรือทั้งหมดตามความเหมาะสมเพื่อการบำรุงรักษาระบบหรือความปลอดภัย',
+      'ทั้งนี้ ข้อจำกัดความรับผิดชอบในเอกสารฉบับนี้ให้มีผลบังคับใช้เฉพาะภายใต้ขอบเขตเท่าที่กฎหมายที่ใช้บังคับอนุญาตเท่านั้น และไม่มีผลเป็นการยกเว้นความรับผิดชอบใด ๆ ที่ไม่สามารถยกเว้นได้ตามกฎหมาย',
+    ],
+  },
+  {
+    id: 'disclaimer-7',
+    number: '07',
+    title: 'การติดต่อและแจ้งปัญหา',
+    paragraphs: [
+      'หากเจ้าของลิขสิทธิ์ ผู้เกี่ยวข้อง หรือผู้เข้าชมเว็บไซต์พบข้อผิดพลาดของข้อมูล ลิงก์ที่ไม่ถูกต้อง เนื้อหาที่ไม่เหมาะสม หรือมีข้อกังวลด้านทรัพย์สินทางปัญญา สามารถติดต่อทีมผู้ดูแลเว็บไซต์เพื่อแจ้งให้ตรวจสอบ แก้ไข หรือดำเนินการได้โดยตรง',
+    ],
+  },
+];
+
+const DISCLAIMER_SECTIONS_EN: LegalSectionItem[] = [
+  {
+    id: 'disclaimer-1',
+    number: '01',
+    title: 'Website Status',
+    paragraphs: [
+      'PRIZEFORDICE.COM is an independent fan-made website created and maintained by fans to share news, event schedules, music releases, and community resources related to the artist group DICE.',
+      'This website operates independently and is not affiliated with, acting on behalf of, endorsed by, sponsored by, or officially managed by SONRAY MUSIC or DICE.',
+      'PRIZEFORDICE.COM is not an official website of the artist or their management company.',
+    ],
+  },
+  {
+    id: 'disclaimer-2',
+    number: '02',
+    title: 'Copyright and Intellectual Property',
+    paragraphs: [
+      'Artist names, trademarks, logos, photographs, videos, music recordings, and related media featured or linked on this website may be the intellectual property of their respective copyright holders, creators, photographers, or agencies.',
+      'PRIZEFORDICE.COM does not claim ownership over any third-party creative works or materials.',
+      'All informational updates and media references are presented strictly to support and promote the artist within a fan community context.',
+      'If any copyright owner or authorized representative identifies inappropriate or unauthorized material, please contact us so we can promptly review, correct, or remove the content as appropriate.',
+    ],
+  },
+  {
+    id: 'disclaimer-3',
+    number: '03',
+    title: 'Accuracy of Information',
+    paragraphs: [
+      'We make reasonable efforts to verify news, schedules, and artist details from publicly available and reliable sources.',
+      'However, details may change after publication, or unintentional errors, omissions, or update delays may occur.',
+      'Visitors are strongly encouraged to double-check critical information—such as event dates, times, venues, ticketing rules, and official announcements—directly through the official channels of DICE and SONRAY MUSIC.',
+    ],
+  },
+  {
+    id: 'disclaimer-4',
+    number: '04',
+    title: 'Non-Profit and No Personal Gain',
+    paragraphs: [
+      'PRIZEFORDICE.COM is operated strictly on a non-commercial, non-profit basis without any intent for personal financial gain.',
+      'No personal revenue is generated through this website under any circumstances, and the site does not solicit or accept donations or financial contributions for personal benefit.',
+      'All operations exist solely to support DICE and provide helpful information for the fan community.',
+    ],
+  },
+  {
+    id: 'disclaimer-5',
+    number: '05',
+    title: 'External Websites and Services',
+    paragraphs: [
+      'This website may contain links to or embedded content from third-party websites, social media platforms, streaming services, or external tools for visitor convenience.',
+      'PRIZEFORDICE.COM has no control over, and assumes no responsibility for, the content, security, privacy policies, or operating practices of those third-party websites and services.',
+    ],
+  },
+  {
+    id: 'disclaimer-6',
+    number: '06',
+    title: 'Limitation of Responsibility',
+    paragraphs: [
+      'While we strive to keep the platform reliable, we do not guarantee that access to the website will always be uninterrupted, timely, or free from technical errors.',
+      'We reserve the right to update, modify, suspend, or discontinue any part of the website as reasonably necessary for maintenance, security, or operational reasons.',
+      'Nothing in this Disclaimer excludes or limits any liability that cannot legally be excluded or limited under applicable law; any limitation applies only to the extent permitted by applicable law.',
+    ],
+  },
+  {
+    id: 'disclaimer-7',
+    number: '07',
+    title: 'Contact and Content Reporting',
+    paragraphs: [
+      'Rights holders, representatives, and visitors who notice factual errors, broken references, or content concerns may contact the site administrators at any time for review, correction, or appropriate action.',
+    ],
+  },
+];
+
 export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProps) {
   const { isEn } = useLanguage();
 
   const isTerms = docType === 'terms';
+  const isPrivacy = docType === 'privacy';
+  const isDisclaimer = docType === 'disclaimer';
+
   const sections = isTerms
     ? isEn
       ? TERMS_SECTIONS_EN
       : TERMS_SECTIONS_TH
-    : isEn
-      ? PRIVACY_SECTIONS_EN
-      : PRIVACY_SECTIONS_TH;
+    : isPrivacy
+      ? isEn
+        ? PRIVACY_SECTIONS_EN
+        : PRIVACY_SECTIONS_TH
+      : isEn
+        ? DISCLAIMER_SECTIONS_EN
+        : DISCLAIMER_SECTIONS_TH;
 
   const title = isTerms
     ? isEn
       ? 'Terms of Service'
       : 'ข้อกำหนดการใช้งาน (Terms of Service)'
-    : isEn
-      ? 'Privacy Policy'
-      : 'นโยบายความเป็นส่วนตัว (Privacy Policy)';
+    : isPrivacy
+      ? isEn
+        ? 'Privacy Policy'
+        : 'นโยบายความเป็นส่วนตัว (Privacy Policy)'
+      : isEn
+        ? 'Disclaimer'
+        : 'ข้อจำกัดความรับผิดชอบ (Disclaimer)';
 
-  const updatedLabel = isEn
-    ? 'Last updated: November 30, 2026'
-    : 'ปรับปรุงล่าสุด: 30 พฤศจิกายน 2026';
+  const updatedLabel = isDisclaimer
+    ? isEn
+      ? 'Last updated: December 10, 2026'
+      : 'อัปเดตล่าสุด: 10 ธันวาคม 2026'
+    : isEn
+      ? 'Last updated: November 30, 2026'
+      : 'ปรับปรุงล่าสุด: 30 พฤศจิกายน 2026';
 
   const footerRightsText = isEn
     ? '© PRIZEFORDICE.COM. All rights reserved.'
@@ -522,8 +680,22 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
           <div
             role="tablist"
             aria-label={isEn ? 'Legal Documents' : 'เอกสารข้อกำหนดและนโยบาย'}
-            className="inline-flex items-center gap-1 p-1 rounded-full bg-[#EFEAFF]/75 dark:bg-[#251D40]/75 backdrop-blur-md border border-[#DFD6FF]/85 dark:border-[#392E63]"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-[#EFEAFF]/75 dark:bg-[#251D40]/75 backdrop-blur-md border border-[#DFD6FF]/85 dark:border-[#392E63]"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isDisclaimer}
+              onClick={() => onNavigate('/disclaimer')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                isDisclaimer
+                  ? 'bg-[#6D4AFF]/90 text-white shadow-xs'
+                  : 'text-[#4930A8]/80 dark:text-[#D5C9FF]/80 hover:text-[#4930A8] dark:hover:text-[#EFEAFF]'
+              }`}
+            >
+              <AlertCircle className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ'}</span>
+            </button>
             <button
               type="button"
               role="tab"
@@ -541,10 +713,10 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
             <button
               type="button"
               role="tab"
-              aria-selected={!isTerms}
+              aria-selected={isPrivacy}
               onClick={() => onNavigate('/privacy')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                !isTerms
+                isPrivacy
                   ? 'bg-[#6D4AFF]/90 text-white shadow-xs'
                   : 'text-[#4930A8]/80 dark:text-[#D5C9FF]/80 hover:text-[#4930A8] dark:hover:text-[#EFEAFF]'
               }`}
@@ -666,14 +838,78 @@ export function LegalDocumentPage({ docType, onNavigate }: LegalDocumentPageProp
                     To exercise these rights, please contact us through our website contact channels or social media.
                   </p>
                 )}
+
+                {section.id === 'disclaimer-7' && (
+                  <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/contact')}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#6D4AFF] hover:bg-[#5734E6] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Report an Issue / Contact Us' : 'แจ้งปัญหา / ติดต่อผู้ดูแลเว็บไซต์'}</span>
+                    </button>
+                    <a
+                      href="mailto:contact@prizefordice.com"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-[#FAF8FF] dark:bg-[#1E1832] text-xs font-semibold text-[#4930A8] dark:text-[#E7DEFF] hover:border-[#6D4AFF] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#B9A7FF]" />
+                      <span>contact@prizefordice.com</span>
+                    </a>
+                  </div>
+                )}
               </section>
             ))}
 
-            {/* Document Footer Closing Note */}
-            <div className="pt-4 border-t border-[#E6E3EF] dark:border-[#282438] space-y-2 text-xs text-[#777584] dark:text-[#A19DB2]">
-              <p className="font-semibold text-[#22212A] dark:text-[#F4F3F8]">{footerRightsText}</p>
-              <p className="leading-relaxed">{disclaimerText}</p>
+            {/* Related Policy Cross-Links & Document Footer Note */}
+            <div className="pt-5 border-t border-[#E6E3EF] dark:border-[#282438] space-y-4 text-xs text-[#777584] dark:text-[#A19DB2]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-medium text-[#22212A] dark:text-[#F4F3F8]">
+                  {isEn ? 'Related Documents:' : 'เอกสารนโยบายที่เกี่ยวข้อง:'}
+                </span>
+                {!isDisclaimer && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/disclaimer')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-[#F7F4FF] dark:bg-[#1E1832] text-xs font-semibold text-[#4930A8] dark:text-[#E7DEFF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#B9A7FF]" />
+                    <span>{isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ (Disclaimer)'}</span>
+                  </button>
+                )}
+                {!isPrivacy && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/privacy')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-[#F7F4FF] dark:bg-[#1E1832] text-xs font-semibold text-[#4930A8] dark:text-[#E7DEFF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#B9A7FF]" />
+                    <span>{isEn ? 'Privacy Policy' : 'นโยบายความเป็นส่วนตัว (Privacy Policy)'}</span>
+                  </button>
+                )}
+                {!isTerms && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/terms')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-[#F7F4FF] dark:bg-[#1E1832] text-xs font-semibold text-[#4930A8] dark:text-[#E7DEFF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Scale className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#B9A7FF]" />
+                    <span>{isEn ? 'Terms of Service' : 'ข้อกำหนดการใช้งาน (Terms of Service)'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="font-semibold text-[#22212A] dark:text-[#F4F3F8]">{footerRightsText}</p>
+                <p className="leading-relaxed">{disclaimerText}</p>
+              </div>
             </div>
+
+            {isDisclaimer && (
+              <div className="pt-2">
+                <PageCustomBlocks pageKey="disclaimer" onNavigate={onNavigate} />
+              </div>
+            )}
           </article>
         </motion.div>
       </div>

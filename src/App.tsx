@@ -120,6 +120,9 @@ const SearchModal = lazy(() =>
 const SearchPage = lazy(() =>
   import('./components/SearchPage').then((m) => ({ default: m.SearchPage }))
 );
+const SystemStatusPage = lazy(() =>
+  import('./components/SystemStatusPage').then((m) => ({ default: m.SystemStatusPage }))
+);
 const AdminDashboardPage = lazy(() =>
   import('./components/admin/AdminDashboardPage').then((m) => ({
     default: m.AdminDashboardPage,
@@ -449,6 +452,18 @@ function AppContent() {
     }
   }, [pathname]);
 
+  const lastTrackedPathRef = useRef<string>('');
+  useEffect(() => {
+    if (!pathname || pathname.startsWith('/admin') || pathname.startsWith('/api')) return;
+    if (lastTrackedPathRef.current === pathname) return;
+    lastTrackedPathRef.current = pathname;
+    void fetch('/api/analytics/pageview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathname }),
+    }).catch(() => {});
+  }, [pathname]);
+
 
   const {
     siteSettings,
@@ -594,7 +609,9 @@ function AppContent() {
       pathname === '/terms-of-service' ||
       pathname === '/privacy' ||
       pathname === '/privacy-policy' ||
+      pathname === '/disclaimer' ||
       pathname === '/help' ||
+      pathname === '/status' ||
       pathname === '/schedule' ||
       pathname === '/news' ||
       pathname === '/works' ||
@@ -997,6 +1014,10 @@ function AppContent() {
       return <HelpPage settings={siteSettings} onNavigate={(path) => navigateTo(path)} />;
     }
 
+    if (pathname === '/status') {
+      return <SystemStatusPage onNavigate={(path) => navigateTo(path)} />;
+    }
+
     if (pathname === '/login') {
       return <MemberLoginPage initialMode="signin" onNavigate={(path) => navigateTo(path)} />;
     }
@@ -1015,6 +1036,10 @@ function AppContent() {
 
     if (pathname === '/privacy' || pathname === '/privacy-policy') {
       return <LegalDocumentPage docType="privacy" onNavigate={(path) => navigateTo(path)} />;
+    }
+
+    if (pathname === '/disclaimer') {
+      return <LegalDocumentPage docType="disclaimer" onNavigate={(path) => navigateTo(path)} />;
     }
 
     if (pathname === '/letter-to-sonray') {
@@ -1348,6 +1373,9 @@ function AppContent() {
             menuItems={navigation.menuItems}
             megaColumns={navigation.megaMenuColumns}
             spotlights={navigation.megaMenuSpotlights}
+            todayUpdates={homepage.todayUpdates}
+            news={news}
+            schedules={schedules}
             isDark={isDark}
             onToggleTheme={handleToggleTheme}
             onOpenSearch={() => navigateTo('/search')}

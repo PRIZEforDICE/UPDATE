@@ -1,9 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
+  Bell,
   BookOpen,
   Calendar,
   Check,
+  CheckCheck,
   ChevronDown,
   Compass,
   Dices,
@@ -29,10 +31,17 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LANGUAGE_OPTIONS, useLanguage } from '../context/LanguageContext';
 import { useMemberAuth } from '../context/MemberAuthContext';
-import { MegaMenuColumn, MegaMenuSpotlight, NavMenuItem } from '../types/cms';
+import {
+  MegaMenuColumn,
+  MegaMenuSpotlight,
+  NavMenuItem,
+  NewsItem,
+  ScheduleEvent,
+  TodayUpdateItem,
+} from '../types/cms';
 import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../utils/assetUrl';
 import { prefetchGalaxyMessages } from '../services/galaxyApi';
 import { PWAInstallButton } from './PWAInstallControls';
@@ -64,10 +73,49 @@ interface FloatingHeaderProps {
   menuItems: NavMenuItem[];
   megaColumns: MegaMenuColumn[];
   spotlights: MegaMenuSpotlight[];
+  todayUpdates?: TodayUpdateItem[];
+  news?: NewsItem[];
+  schedules?: ScheduleEvent[];
   isDark: boolean;
   onToggleTheme: () => void;
   onOpenSearch: () => void;
   onNavigatePage: (href: string, targetId?: string) => void;
+}
+
+const READ_NOTIF_STORAGE_KEY = 'pfd_read_notifications_v1';
+
+function readStoredNotifIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(READ_NOTIF_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredNotifIds(ids: string[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(READ_NOTIF_STORAGE_KEY, JSON.stringify(ids.slice(-80)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getBangkokTodayIso(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
 }
 
 function prefetchRouteChunk(href: string) {
@@ -91,6 +139,8 @@ function prefetchRouteChunk(href: string) {
     void prefetchGalaxyMessages(150);
   } else if (pathOnly === '/search') {
     void import('./SearchPage');
+  } else if (pathOnly === '/status') {
+    void import('./SystemStatusPage');
   }
 }
 
@@ -100,6 +150,9 @@ export function FloatingHeader({
   menuItems,
   megaColumns,
   spotlights,
+  todayUpdates = [],
+  news = [],
+  schedules = [],
   isDark,
   onToggleTheme,
   onOpenSearch,
@@ -112,10 +165,92 @@ export function FloatingHeader({
   const [isMobileLangOpen, setIsMobileLangOpen] = useState(false);
   const [openMobileCategory, setOpenMobileCategory] = useState<string | null>(null);
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => readStoredNotifIds());
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const headerWrapperRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
+
+  const notifications = useMemo(() => {
+    const items: {
+      id: string;
+      kind: 'today' | 'news' | 'schedule';
+      badge: string;
+      title: string;
+      meta: string;
+      href: string;
+      targetId?: string;
+    }[] = [];
+
+    for (const upd of todayUpdates.slice(0, 2)) {
+      if (!upd?.id || !upd?.title) continue;
+      items.push({
+        id: `today:${upd.id}`,
+        kind: 'today',
+        badge: 'TODAY UPDATE',
+        title: upd.title,
+        meta: upd.publishedDate || '',
+        href: upd.linkUrl || '/',
+      });
+    }
+
+    const todayIso = getBangkokTodayIso();
+    const upcomingSchedules = [...schedules]
+      .filter((ev) => ev?.id && (ev.date || '') >= todayIso)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+      .slice(0, 3);
+    for (const ev of upcomingSchedules) {
+      items.push({
+        id: `sch:${ev.id}`,
+        kind: 'schedule',
+        badge: isEn ? 'Schedule' : 'ตารางงาน',
+        title: ev.title,
+        meta: `${ev.dayNumber} ${ev.monthShort} · ${ev.timeDisplay || 'TBA'}`,
+        href: '/schedule',
+        targetId: ev.id,
+      });
+    }
+
+    const latestNews = [...news]
+      .filter((n) => n?.id && n.status === 'published')
+      .sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''))
+      .slice(0, 3);
+    for (const art of latestNews) {
+      items.push({
+        id: `news:${art.id}`,
+        kind: 'news',
+        badge: isEn ? 'News' : 'ข่าวใหม่',
+        title: art.title,
+        meta: art.displayDate || art.publishedAt || '',
+        href: '/news',
+        targetId: art.id,
+      });
+    }
+
+    return items;
+  }, [todayUpdates, news, schedules, isEn]);
+
+  const readSet = useMemo(() => new Set(readNotifIds), [readNotifIds]);
+  const unreadCount = useMemo(
+    () => notifications.filter((item) => !readSet.has(item.id)).length,
+    [notifications, readSet]
+  );
+
+  const markNotifRead = (id: string) => {
+    setReadNotifIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      writeStoredNotifIds(next);
+      return next;
+    });
+  };
+
+  const markAllNotifsRead = () => {
+    const allIds = Array.from(new Set([...readNotifIds, ...notifications.map((n) => n.id)]));
+    setReadNotifIds(allIds);
+    writeStoredNotifIds(allIds);
+  };
 
   useBodyScrollLock(isMobileOpen);
 
@@ -150,6 +285,7 @@ export function FloatingHeader({
       ) {
         setIsMegaOpen(false);
         setIsLangMenuOpen(false);
+        setIsNotifOpen(false);
         setIsProfileMenuOpen(false);
       }
     };
@@ -158,6 +294,7 @@ export function FloatingHeader({
         setIsMegaOpen(false);
         setIsMobileOpen(false);
         setIsLangMenuOpen(false);
+        setIsNotifOpen(false);
         setIsProfileMenuOpen(false);
       }
     };
@@ -349,6 +486,7 @@ export function FloatingHeader({
                 type="button"
                 onClick={() => {
                   setIsMobileOpen(false);
+                  setIsNotifOpen(false);
                   setIsProfileMenuOpen(false);
                   setIsLangMenuOpen((prev) => !prev);
                 }}
@@ -407,6 +545,7 @@ export function FloatingHeader({
               onClick={() => {
                 setIsMobileOpen(false);
                 setIsLangMenuOpen(false);
+                setIsNotifOpen(false);
                 setIsProfileMenuOpen(false);
                 onOpenSearch();
               }}
@@ -417,6 +556,135 @@ export function FloatingHeader({
               <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
             </button>
 
+            {/* Notification Bell Center */}
+            <div className="relative flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileOpen(false);
+                  setIsLangMenuOpen(false);
+                  setIsProfileMenuOpen(false);
+                  setIsNotifOpen((prev) => !prev);
+                }}
+                aria-expanded={isNotifOpen}
+                aria-label={
+                  isEn
+                    ? `Notifications (${unreadCount} unread)`
+                    : `การแจ้งเตือน (${unreadCount} รายการใหม่)`
+                }
+                title={isEn ? 'Notifications & Updates' : 'แจ้งเตือนและอัปเดตล่าสุด'}
+                className={`relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer ${
+                  isNotifOpen
+                    ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
+                    : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF]'
+                }`}
+              >
+                <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                {unreadCount > 0 && (
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold inline-flex items-center justify-center tabular-nums border ${
+                      isNotifOpen
+                        ? 'bg-white text-[#6D4AFF] border-[#6D4AFF]'
+                        : 'bg-[#6D4AFF] text-white border-white dark:border-[#15131E]'
+                    }`}
+                  >
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {isNotifOpen && (
+                  <motion.div
+                    key="header-notif-menu"
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 top-full mt-2 w-76 sm:w-84 max-w-[90vw] rounded-3xl bg-white/95 dark:bg-[#191529]/95 backdrop-blur-xl border border-[#E2DCFF] dark:border-[#322B4A] shadow-2xl overflow-hidden z-50"
+                  >
+                    <div className="px-4 py-3 border-b border-[#EFEBF7] dark:border-[#282438] flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                          {isEn ? 'Updates & Reminders' : 'แจ้งเตือนและอัปเดตล่าสุด'}
+                        </p>
+                        <p className="text-[10px] text-[#777584] dark:text-[#A19DB2]">
+                          {unreadCount > 0
+                            ? isEn
+                              ? `${unreadCount} unread updates`
+                              : `${unreadCount} รายการที่ยังไม่ได้อ่าน`
+                            : isEn
+                              ? 'You are all caught up'
+                              : 'อ่านครบทุกรายการแล้ว'}
+                        </p>
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllNotifsRead}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFEAFF] dark:bg-[#2A214B] text-[10px] font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E2D8FF] cursor-pointer"
+                        >
+                          <CheckCheck className="w-3 h-3" />
+                          <span>{isEn ? 'Mark all' : 'อ่านทั้งหมด'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#F1EEF8] dark:divide-[#272238]">
+                      {notifications.length === 0 ? (
+                        <div className="py-8 px-4 text-center text-xs text-[#777584] dark:text-[#A19DB2]">
+                          {isEn ? 'No new updates right now.' : 'ยังไม่มีรายการอัปเดตใหม่ในขณะนี้'}
+                        </div>
+                      ) : (
+                        notifications.map((item) => {
+                          const isUnread = !readSet.has(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                markNotifRead(item.id);
+                                setIsNotifOpen(false);
+                                handleLinkClick(item.href, item.targetId);
+                              }}
+                              className={`w-full px-4 py-3 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
+                                isUnread
+                                  ? 'bg-[#F8F5FF]/70 dark:bg-[#221B3A]/55 hover:bg-[#EFEAFF] dark:hover:bg-[#2A214B]'
+                                  : 'hover:bg-[#FAF9FC] dark:hover:bg-[#1E1A2E]'
+                              }`}
+                            >
+                              <span
+                                className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                                  isUnread
+                                    ? 'bg-[#6D4AFF]'
+                                    : 'bg-[#D5CFE8] dark:bg-[#3A3352]'
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF]">
+                                    {item.badge}
+                                  </span>
+                                  {item.meta && (
+                                    <span className="text-[10px] text-[#8E89A3] truncate tabular-nums">
+                                      {item.meta}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] line-clamp-2 mt-0.5">
+                                  {item.title}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             {/* Far-Right Corner: Profile Icon + Dropdown Menu (Sign In / Theme / Help when signed out) */}
             <div className="relative flex items-center shrink-0">
               <button
@@ -424,6 +692,7 @@ export function FloatingHeader({
                 onClick={() => {
                   setIsMobileOpen(false);
                   setIsLangMenuOpen(false);
+                  setIsNotifOpen(false);
                   setIsProfileMenuOpen((prev) => !prev);
                 }}
                 aria-expanded={isProfileMenuOpen}
@@ -622,6 +891,7 @@ export function FloatingHeader({
               type="button"
               onClick={() => {
                 setIsLangMenuOpen(false);
+                setIsNotifOpen(false);
                 setIsProfileMenuOpen(false);
                 setIsMobileOpen((prev) => !prev);
               }}

@@ -179,6 +179,14 @@ export function AboutWebsitePage({ settings, onNavigate }: AboutWebsitePageProps
               >
                 {isEn ? 'Privacy Policy' : 'นโยบายความเป็นส่วนตัว (Privacy Policy)'}
               </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('/disclaimer')}
+                className="text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline cursor-pointer"
+              >
+                {isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ (Disclaimer)'}
+              </button>
             </div>
           </div>
         </motion.div>

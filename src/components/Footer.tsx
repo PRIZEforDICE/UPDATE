@@ -256,6 +256,17 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
                 </a>
                 <span aria-hidden="true">·</span>
                 <a
+                  href="/disclaimer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/disclaimer');
+                  }}
+                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ'}
+                </a>
+                <span aria-hidden="true">·</span>
+                <a
                   href="/help"
                   onClick={(e) => {
                     e.preventDefault();
@@ -264,6 +275,17 @@ export function Footer({ settings, columns, onNavigate, onOpenAdmin }: FooterPro
                   className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
                 >
                   {isEn ? 'Help' : 'ช่วยเหลือ'}
+                </a>
+                <span aria-hidden="true">·</span>
+                <a
+                  href="/status"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/status');
+                  }}
+                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isEn ? 'System Status' : 'สถานะเว็บ'}
                 </a>
                 <span aria-hidden="true">·</span>
                 <button

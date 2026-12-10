@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Archive,
   ArrowRight,
   Bell,
   BellRing,
@@ -13,6 +14,7 @@ import {
   List,
   MapPin,
   Maximize2,
+  Search,
   Smartphone,
   Sparkles,
   Ticket,
@@ -192,29 +194,40 @@ const SHORT_MONTHS_EN = [
   'DEC',
 ];
 
-const MIN_SCHEDULE_YEAR = 2026;
-const MIN_SCHEDULE_MONTH_INDEX = 10; // November 2026 (พฤศจิกายน 2569)
+const DEFAULT_MIN_SCHEDULE_YEAR = 2026;
+const DEFAULT_MIN_SCHEDULE_MONTH_INDEX = 10; // November 2026 (พฤศจิกายน 2569)
 
-function clampScheduleMonth(year: number, monthIndex: number) {
-  const minTotal = MIN_SCHEDULE_YEAR * 12 + MIN_SCHEDULE_MONTH_INDEX;
-  const targetTotal = Math.max(minTotal, year * 12 + monthIndex);
+function clampScheduleMonth(
+  year: number,
+  monthIndex: number,
+  minTotalOverride = DEFAULT_MIN_SCHEDULE_YEAR * 12 + DEFAULT_MIN_SCHEDULE_MONTH_INDEX
+) {
+  const targetTotal = Math.max(minTotalOverride, year * 12 + monthIndex);
   return {
     year: Math.floor(targetTotal / 12),
     monthIndex: targetTotal % 12,
   };
 }
 
-function parseYmToYearMonth(ym: string): { year: number; monthIndex: number } | null {
+function parseYmToYearMonth(
+  ym: string,
+  minTotalOverride = DEFAULT_MIN_SCHEDULE_YEAR * 12 + DEFAULT_MIN_SCHEDULE_MONTH_INDEX
+): { year: number; monthIndex: number } | null {
   if (!/^\d{4}-\d{2}$/.test(ym)) return null;
   const [yStr, mStr] = ym.split('-');
   const y = Number(yStr);
   const m = Number(mStr) - 1;
   if (Number.isNaN(y) || Number.isNaN(m)) return null;
-  return clampScheduleMonth(y, m);
+  return clampScheduleMonth(y, m, minTotalOverride);
 }
 
-function getMonthMetaByYearMonth(rawYear: number, rawMonthIndex: number, isEn: boolean) {
-  const { year, monthIndex } = clampScheduleMonth(rawYear, rawMonthIndex);
+function getMonthMetaByYearMonth(
+  rawYear: number,
+  rawMonthIndex: number,
+  isEn: boolean,
+  minTotalOverride = DEFAULT_MIN_SCHEDULE_YEAR * 12 + DEFAULT_MIN_SCHEDULE_MONTH_INDEX
+) {
+  const { year, monthIndex } = clampScheduleMonth(rawYear, rawMonthIndex, minTotalOverride);
   const target = new Date(year, monthIndex, 1);
   const ymKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
@@ -290,23 +303,40 @@ export function ScheduleSection({
         : 'สวัสดีพี่ไพรซ์ค้าบ น้องเว็บไพรซ์สรุปตารางงานประจำวันนี้ของน้องไดซ์มาให้แล้ว กดดูปฏิทินเต็มได้เลยนะค้าบ',
   });
 
-  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
+  const [viewMode, setViewMode] = useState<'calendar' | 'list' | 'archive'>('calendar');
   const [artistFilter, setArtistFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeYearMonth, setActiveYearMonth] = useState<{ year: number; monthIndex: number }>(() =>
     clampScheduleMonth(today.now.getFullYear(), today.now.getMonth())
   );
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Online' | 'Onsite'>('ALL');
   const [overviewPosterUrl, setOverviewPosterUrl] = useState<string | null>(null);
 
+  const minScheduleTotal = useMemo(() => {
+    const defaultMin = DEFAULT_MIN_SCHEDULE_YEAR * 12 + DEFAULT_MIN_SCHEDULE_MONTH_INDEX;
+    return events.reduce((acc, ev) => {
+      if (!ev.date || !/^\d{4}-\d{2}/.test(ev.date)) return acc;
+      const [yStr, mStr] = ev.date.slice(0, 7).split('-');
+      const total = Number(yStr) * 12 + (Number(mStr) - 1);
+      return Number.isFinite(total) ? Math.min(acc, total) : acc;
+    }, defaultMin);
+  }, [events]);
+
   const activeMonth = useMemo(
-    () => getMonthMetaByYearMonth(activeYearMonth.year, activeYearMonth.monthIndex, isEn),
-    [activeYearMonth.year, activeYearMonth.monthIndex, isEn]
+    () =>
+      getMonthMetaByYearMonth(
+        activeYearMonth.year,
+        activeYearMonth.monthIndex,
+        isEn,
+        minScheduleTotal
+      ),
+    [activeYearMonth.year, activeYearMonth.monthIndex, isEn, minScheduleTotal]
   );
 
   const selectableMonths = useMemo(() => {
-    const startTotal = MIN_SCHEDULE_YEAR * 12 + MIN_SCHEDULE_MONTH_INDEX;
+    const startTotal = minScheduleTotal;
     const maxEventTotal = events.reduce((acc, ev) => {
-      const parsed = ev.date ? parseYmToYearMonth(ev.date.slice(0, 7)) : null;
+      const parsed = ev.date ? parseYmToYearMonth(ev.date.slice(0, 7), minScheduleTotal) : null;
       if (!parsed) return acc;
       return Math.max(acc, parsed.year * 12 + parsed.monthIndex);
     }, startTotal);
@@ -315,13 +345,14 @@ export function ScheduleSection({
     const endTotal = Math.max(defaultMaxTotal, maxEventTotal, activeTotal + 2);
     const list = [];
     for (let total = startTotal; total <= endTotal; total += 1) {
-      list.push(getMonthMetaByYearMonth(Math.floor(total / 12), total % 12, isEn));
+      list.push(
+        getMonthMetaByYearMonth(Math.floor(total / 12), total % 12, isEn, minScheduleTotal)
+      );
     }
     return list;
-  }, [events, activeMonth.year, activeMonth.monthIndex, today.now, isEn]);
+  }, [events, activeMonth.year, activeMonth.monthIndex, today.now, isEn, minScheduleTotal]);
 
-  const isAtMinMonth =
-    activeMonth.year === MIN_SCHEDULE_YEAR && activeMonth.monthIndex === MIN_SCHEDULE_MONTH_INDEX;
+  const isAtMinMonth = activeMonth.year * 12 + activeMonth.monthIndex <= minScheduleTotal;
   const baseYm = today.ymKey >= '2026-11' ? today.ymKey : '2026-11';
 
   // Events occurring strictly TODAY (Homepage)
@@ -345,8 +376,9 @@ export function ScheduleSection({
     [events, savedReminders]
   );
 
-  // Filter by artist + Online/Onsite mode + Personal Reminders for /schedule
+  // Filter by artist + Online/Onsite mode + Personal Reminders + Keyword Search for /schedule
   const filteredByMemberAndType = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
       const matchArtist =
         artistFilter === 'ALL'
@@ -357,9 +389,29 @@ export function ScheduleSection({
       const mode = normalizeScheduleMode(ev.eventType);
       const matchType = typeFilter === 'ALL' || mode === typeFilter;
       const matchReminder = !onlyMyAppointments || Boolean(savedReminders[ev.id]);
-      return matchArtist && matchType && matchReminder;
+      const matchSearch =
+        !q ||
+        ev.title.toLowerCase().includes(q) ||
+        ev.location.toLowerCase().includes(q) ||
+        ev.relatedArtist.toLowerCase().includes(q) ||
+        ev.description.toLowerCase().includes(q) ||
+        ev.eventType.toLowerCase().includes(q);
+      return matchArtist && matchType && matchReminder && matchSearch;
     });
-  }, [events, artistFilter, typeFilter, onlyMyAppointments, savedReminders]);
+  }, [events, artistFilter, typeFilter, onlyMyAppointments, savedReminders, searchQuery]);
+
+  // Past Events Archive (events strictly before Today or marked Completed, sorted newest first)
+  const pastArchiveEvents = useMemo(() => {
+    return filteredByMemberAndType
+      .filter((ev) => {
+        if (ev.status === 'Completed') return true;
+        if (typeof ev.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.date)) {
+          return ev.date < today.isoDate;
+        }
+        return false;
+      })
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [filteredByMemberAndType, today.isoDate]);
 
   // Events in active month (Nov 2026 onward)
   const monthEvents = useMemo(() => {
@@ -660,7 +712,7 @@ export function ScheduleSection({
   useEffect(() => {
     if (!isFullPage || !selectedEvent) return;
     const evYm = resolveEventYearMonth(selectedEvent, baseYm);
-    const parsed = parseYmToYearMonth(evYm);
+    const parsed = parseYmToYearMonth(evYm, minScheduleTotal);
     if (parsed) {
       setActiveYearMonth((prev) =>
         prev.year === parsed.year && prev.monthIndex === parsed.monthIndex ? prev : parsed
@@ -672,7 +724,7 @@ export function ScheduleSection({
     setFocusedDetailEvent((prev) =>
       prev?.id === selectedEvent.id ? prev : selectedEvent
     );
-  }, [isFullPage, selectedEvent, baseYm]);
+  }, [isFullPage, selectedEvent, baseYm, minScheduleTotal]);
 
   // Keep focusedDetailEvent aligned strictly with selectedDay without auto-jumping away from Today
   useEffect(() => {
@@ -739,7 +791,7 @@ export function ScheduleSection({
   };
 
   const handleMonthSwitch = (nextYear: number, nextMonthIndex: number) => {
-    const clamped = clampScheduleMonth(nextYear, nextMonthIndex);
+    const clamped = clampScheduleMonth(nextYear, nextMonthIndex, minScheduleTotal);
     setActiveYearMonth(clamped);
     const nextYm = `${clamped.year}-${String(clamped.monthIndex + 1).padStart(2, '0')}`;
     const nextMonthEvs = filteredByMemberAndType
@@ -761,7 +813,11 @@ export function ScheduleSection({
   };
 
   const handleJumpToToday = () => {
-    const clamped = clampScheduleMonth(today.now.getFullYear(), today.now.getMonth());
+    const clamped = clampScheduleMonth(
+      today.now.getFullYear(),
+      today.now.getMonth(),
+      minScheduleTotal
+    );
     const targetYm = `${clamped.year}-${String(clamped.monthIndex + 1).padStart(2, '0')}`;
     setActiveYearMonth(clamped);
     const targetDay = targetYm === today.ymKey ? today.dayOfMonth : 1;
@@ -828,13 +884,13 @@ export function ScheduleSection({
 
           {isFullPage ? (
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
-              {/* Row 1 on mobile: Calendar/List switcher + My Appointments pin filter */}
-              <div className="flex items-center gap-2">
-                <div className="grid grid-cols-2 sm:inline-flex flex-1 sm:flex-none items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-[#EFEAFF] dark:bg-[#1E1833] border border-[#DFD6FF]/80 dark:border-[#342A5B]">
+              {/* Row 1 on mobile: Calendar / List / Past Archive switcher + My Appointments pin filter */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-3 sm:inline-flex flex-1 sm:flex-none items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-[#EFEAFF] dark:bg-[#1E1833] border border-[#DFD6FF]/80 dark:border-[#342A5B]">
                   <button
                     type="button"
                     onClick={() => setViewMode('calendar')}
-                    className={`min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl sm:rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl sm:rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       viewMode === 'calendar'
                         ? 'bg-[#6D4AFF] text-white shadow-xs'
                         : 'text-[#4930A8] dark:text-[#D5C9FF] hover:bg-white/60 dark:hover:bg-[#2A2245]'
@@ -846,7 +902,7 @@ export function ScheduleSection({
                   <button
                     type="button"
                     onClick={() => setViewMode('list')}
-                    className={`min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl sm:rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl sm:rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       viewMode === 'list'
                         ? 'bg-[#6D4AFF] text-white shadow-xs'
                         : 'text-[#4930A8] dark:text-[#D5C9FF] hover:bg-white/60 dark:hover:bg-[#2A2245]'
@@ -854,6 +910,18 @@ export function ScheduleSection({
                   >
                     <List className="w-3.5 h-3.5 shrink-0" />
                     <span>{isEn ? 'List' : 'รายการ'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('archive')}
+                    className={`min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl sm:rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      viewMode === 'archive'
+                        ? 'bg-[#6D4AFF] text-white shadow-xs'
+                        : 'text-[#4930A8] dark:text-[#D5C9FF] hover:bg-white/60 dark:hover:bg-[#2A2245]'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isEn ? 'Archive' : 'ประวัติงาน'}</span>
                   </button>
                 </div>
 
@@ -1048,61 +1116,166 @@ export function ScheduleSection({
               )}
             </AnimatePresence>
 
-            {/* Artist Filter Strip — Clean Touch Horizontal Scroll */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {ARTIST_FILTERS.map((token) => {
-                const isSelected = artistFilter === token;
-                const unitDotClass =
-                  token === 'DICE'
-                    ? 'bg-[#6D4AFF]'
-                    : token === 'DICERED'
-                      ? 'bg-rose-500'
-                      : token === 'DICEBLUE'
-                        ? 'bg-sky-500'
-                        : null;
+            {/* Artist Filter Strip + Quick Search */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {ARTIST_FILTERS.map((token) => {
+                  const isSelected = artistFilter === token;
+                  const unitDotClass =
+                    token === 'DICE'
+                      ? 'bg-[#6D4AFF]'
+                      : token === 'DICERED'
+                        ? 'bg-rose-500'
+                        : token === 'DICEBLUE'
+                          ? 'bg-sky-500'
+                          : null;
 
-                const chipColorClass = isSelected
-                  ? token === 'DICERED'
-                    ? 'bg-rose-500 border-rose-500 text-white shadow-xs'
-                    : token === 'DICEBLUE'
-                      ? 'bg-sky-500 border-sky-500 text-white shadow-xs'
-                      : 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
-                  : token === 'DICE'
-                    ? 'bg-[#EFEAFF] dark:bg-[#231B3E] border-[#C9B8FF] dark:border-[#4D3B94] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]'
-                    : token === 'DICERED'
-                      ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 hover:border-rose-500'
+                  const chipColorClass = isSelected
+                    ? token === 'DICERED'
+                      ? 'bg-rose-500 border-rose-500 text-white shadow-xs'
                       : token === 'DICEBLUE'
-                        ? 'bg-sky-50 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:border-sky-500'
-                        : 'bg-white/90 dark:bg-[#1C172E] border-[#DFD6FF]/85 dark:border-[#342A5B] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]';
+                        ? 'bg-sky-500 border-sky-500 text-white shadow-xs'
+                        : 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-xs'
+                    : token === 'DICE'
+                      ? 'bg-[#EFEAFF] dark:bg-[#231B3E] border-[#C9B8FF] dark:border-[#4D3B94] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]'
+                      : token === 'DICERED'
+                        ? 'bg-rose-50 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 hover:border-rose-500'
+                        : token === 'DICEBLUE'
+                          ? 'bg-sky-50 dark:bg-sky-950/35 border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:border-sky-500'
+                          : 'bg-white/90 dark:bg-[#1C172E] border-[#DFD6FF]/85 dark:border-[#342A5B] text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF]';
 
-                return (
-                  <button
-                    key={token}
-                    type="button"
-                    onClick={() => setArtistFilter(token)}
-                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 snap-start inline-flex items-center gap-1.5 cursor-pointer ${chipColorClass}`}
-                  >
-                    {unitDotClass && (
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isSelected ? 'bg-white' : unitDotClass
-                        }`}
-                      />
-                    )}
-                    <span>
-                      {token === 'ALL'
-                        ? isEn
-                          ? `All (${monthEvents.length})`
-                          : `ทั้งหมด (${monthEvents.length})`
-                        : token}
-                    </span>
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={token}
+                      type="button"
+                      onClick={() => setArtistFilter(token)}
+                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 snap-start inline-flex items-center gap-1.5 cursor-pointer ${chipColorClass}`}
+                    >
+                      {unitDotClass && (
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isSelected ? 'bg-white' : unitDotClass
+                          }`}
+                        />
+                      )}
+                      <span>
+                        {token === 'ALL'
+                          ? isEn
+                            ? `All (${viewMode === 'archive' ? pastArchiveEvents.length : monthEvents.length})`
+                            : `ทั้งหมด (${viewMode === 'archive' ? pastArchiveEvents.length : monthEvents.length})`
+                          : token}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full md:w-64 shrink-0">
+                <Search className="w-3.5 h-3.5 text-[#6D4AFF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isEn ? 'Search title or location...' : 'ค้นหางาน / สถานที่...'}
+                  aria-label={isEn ? 'Search schedule events' : 'ค้นหาตารางงาน'}
+                  className="w-full h-9 pl-9 pr-3.5 rounded-full bg-white/92 dark:bg-[#15131E]/92 border border-[#DFD6FF] dark:border-[#342B59] text-xs focus:outline-none focus:border-[#6D4AFF]"
+                />
+              </div>
             </div>
 
-            {viewMode === 'calendar' ? (
+            {viewMode === 'archive' ? (
+              <div className="space-y-4">
+                <div className="rounded-3xl bg-white/95 dark:bg-[#15131E]/95 border border-[#E6E3EF]/85 dark:border-[#2C2642] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8] flex items-center gap-2">
+                      <Archive className="w-4 h-4 text-[#6D4AFF]" />
+                      <span>
+                        {isEn
+                          ? 'DICE Past Events Archive'
+                          : 'คลังประวัติตารางงานที่ผ่านมา (#DICESCHEDULE Archive)'}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-[#777584] dark:text-[#A19DB2] mt-0.5">
+                      {isEn
+                        ? 'Browse completed events and past appearances sorted newest-first.'
+                        : 'รวมงานที่ผ่านมาของ DICE เรียงตามวันที่ล่าสุด กดที่งานเพื่อดูรายละเอียดและโปสเตอร์'}
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] tabular-nums">
+                    {pastArchiveEvents.length} {isEn ? 'archived events' : 'งานที่ผ่านมา'}
+                  </span>
+                </div>
+
+                {pastArchiveEvents.length === 0 ? (
+                  <div className="rounded-3xl bg-white/95 dark:bg-[#15131E]/95 border border-[#E6E3EF]/85 dark:border-[#2C2642] p-10 text-center space-y-3 text-sm text-[#777584] dark:text-[#A19DB2]">
+                    <p>
+                      {isEn
+                        ? 'No past events match your current filters.'
+                        : 'ไม่พบประวัติงานที่ผ่านมาที่ตรงกับตัวกรอง'}
+                    </p>
+                    {(searchQuery || artistFilter !== 'ALL' || typeFilter !== 'ALL' || onlyMyAppointments) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setArtistFilter('ALL');
+                          setTypeFilter('ALL');
+                          setOnlyMyAppointments(false);
+                        }}
+                        className="px-4 py-1.5 rounded-full bg-[#EFEAFF] dark:bg-[#241C40] text-[#4930A8] dark:text-[#D5C9FF] text-xs font-semibold cursor-pointer"
+                      >
+                        {isEn ? 'Reset Filters' : 'ล้างตัวกรอง'}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-3xl bg-white/95 dark:bg-[#15131E]/95 border border-[#E6E3EF]/85 dark:border-[#2C2642] divide-y divide-[#E6E3EF]/80 dark:divide-[#282438] overflow-hidden shadow-[0_16px_40px_-20px_rgba(109,74,255,0.16)]">
+                    {pastArchiveEvents.map((ev) => {
+                      const mode = normalizeScheduleMode(ev.eventType);
+                      const unitKey = resolveScheduleUnit(ev);
+                      const unitStyle = UNIT_STYLE[unitKey];
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          onClick={() => onSelectEvent(ev)}
+                          className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-[#F8F5FF]/75 dark:hover:bg-[#1C172E]/75 transition-colors cursor-pointer group"
+                        >
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <div
+                              className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 ${unitStyle.miniBoxClass}`}
+                            >
+                              <span className="text-[10px] font-semibold uppercase">{ev.monthShort}</span>
+                              <span className="text-lg font-bold tabular-nums leading-tight">{ev.dayNumber}</span>
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                                <span className={`font-bold ${unitStyle.textClass}`}>{unitKey}</span>
+                                <span className="text-[#777584]">·</span>
+                                <span className="tabular-nums text-[#5D596C] dark:text-[#C5C1D6]">
+                                  {ev.date} · {ev.timeDisplay}
+                                </span>
+                                <span className="text-[#777584]">·</span>
+                                <span className="text-[#5D596C] dark:text-[#C5C1D6]">{mode}</span>
+                              </div>
+                              <h4 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] line-clamp-1">
+                                {ev.title}
+                              </h4>
+                              <p className="text-xs text-[#777584] dark:text-[#A19DB2] line-clamp-1">
+                                {ev.location !== '-' ? `${ev.location} · ` : ''}
+                                {ev.relatedArtist}
+                              </p>
+                            </div>
+                          </div>
+                          <ArrowRight className="w-4 h-4 text-[#777584] group-hover:text-[#6D4AFF] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : viewMode === 'calendar' ? (
               <div className="flex flex-col gap-5 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
                 {/*
                   Desktop: Left 5-col rail holds Calendar + Month Quick Jump + Dec Overview Posters.
@@ -1166,7 +1339,7 @@ export function ScheduleSection({
                           aria-label={isEn ? 'Select month' : 'เลือกเดือน'}
                           value={activeMonth.ymKey}
                           onChange={(e) => {
-                            const parsed = parseYmToYearMonth(e.target.value);
+                            const parsed = parseYmToYearMonth(e.target.value, minScheduleTotal);
                             if (parsed) handleMonthSwitch(parsed.year, parsed.monthIndex);
                           }}
                           className="h-9 px-3 rounded-full bg-white dark:bg-[#231C3E] border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] cursor-pointer"
@@ -1609,7 +1782,7 @@ export function ScheduleSection({
                       aria-label={isEn ? 'Select month' : 'เลือกเดือน'}
                       value={activeMonth.ymKey}
                       onChange={(e) => {
-                        const parsed = parseYmToYearMonth(e.target.value);
+                        const parsed = parseYmToYearMonth(e.target.value, minScheduleTotal);
                         if (parsed) handleMonthSwitch(parsed.year, parsed.monthIndex);
                       }}
                       className="h-10 px-4 rounded-full bg-white dark:bg-[#231C3E] border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] cursor-pointer"
