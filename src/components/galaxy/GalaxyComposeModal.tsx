@@ -36,12 +36,18 @@ export function GalaxyComposeModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    const cleanName = senderName.trim();
+    const cleanMessage = message.trim();
+    if (cleanName.length < 1 || cleanMessage.length < 3) {
+      setErrorMsg(translateGalaxyError('INVALID_GALAXY_MESSAGE', isEn));
+      return;
+    }
     setBusy(true);
     try {
       const res = await submitGalaxyMessage(
         {
-          senderName: senderName.trim(),
-          message: message.trim(),
+          senderName: cleanName,
+          message: cleanMessage,
         },
         memberToken
       );

@@ -1347,13 +1347,122 @@ function hasMeaningfulJsonData(val: unknown): boolean {
   return Boolean(val && typeof val === 'object' && Object.keys(val as Record<string, unknown>).length > 0);
 }
 
+const bgCloudSyncPendingData = new Map<string, { filePath: string; data: unknown }>();
+const bgCloudSyncInFlight = new Map<string, Promise<void>>();
+
+function serializeJsonForCloud(cloudKey: string, data: unknown): Buffer {
+  const compact =
+    cloudKey === 'little-galaxy.json' ||
+    cloudKey === 'translation-cache.json' ||
+    cloudKey === 'fan-gallery-backup.json';
+  return Buffer.from(compact ? JSON.stringify(data) : JSON.stringify(data, null, 2), 'utf8');
+}
+
+async function uploadJsonToSupabaseStorage(
+  cloudKey: string,
+  data: unknown
+): Promise<boolean> {
+  const sbConfig = getSupabaseConfig();
+  if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) {
+    return false;
+  }
+  const sb = createServerSupabaseClient();
+  if (!sb) return false;
+
+  const buf = serializeJsonForCloud(cloudKey, data);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await withTimeout(
+        ensureSystemCloudBucket(sb),
+        4500,
+        `Supabase bucket timeout (${cloudKey})`
+      );
+      const res = await withTimeout(
+        sb.storage
+          .from(SYSTEM_CLOUD_BUCKET)
+          .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
+        12000,
+        `Supabase upload timeout (${cloudKey})`
+      );
+      if (!res.error) {
+        supabaseDownUntilMs = 0;
+        return true;
+      }
+      const isTransient = /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]/i.test(
+        res.error.message || ''
+      );
+      if (isTransient && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      if (isTransient) {
+        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+      }
+      console.warn(`Supabase cloud sync error (${cloudKey}):`, res.error.message);
+      return false;
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+      console.warn(
+        `Supabase cloud sync exception (${cloudKey}):`,
+        err instanceof Error ? err.message : err
+      );
+      return false;
+    }
+  }
+  return false;
+}
+
+function scheduleBackgroundCloudSync(cloudKey: string, filePath: string, data: unknown): void {
+  bgCloudSyncPendingData.set(cloudKey, { filePath, data });
+  if (bgCloudSyncInFlight.has(cloudKey)) return;
+
+  const runner = (async () => {
+    try {
+      while (bgCloudSyncPendingData.has(cloudKey)) {
+        const latest = bgCloudSyncPendingData.get(cloudKey);
+        bgCloudSyncPendingData.delete(cloudKey);
+        if (!latest) break;
+        await uploadJsonToSupabaseStorage(cloudKey, latest.data);
+      }
+    } finally {
+      bgCloudSyncInFlight.delete(cloudKey);
+      if (bgCloudSyncPendingData.has(cloudKey)) {
+        const next = bgCloudSyncPendingData.get(cloudKey);
+        if (next) {
+          scheduleBackgroundCloudSync(cloudKey, next.filePath, next.data);
+        }
+      }
+    }
+  })();
+  bgCloudSyncInFlight.set(cloudKey, runner);
+}
+
+async function flushPendingBackgroundCloudSyncs(maxWaitMs = 4000): Promise<void> {
+  if (bgCloudSyncPendingData.size === 0 && bgCloudSyncInFlight.size === 0) return;
+  for (const [cloudKey, pending] of bgCloudSyncPendingData.entries()) {
+    if (!bgCloudSyncInFlight.has(cloudKey)) {
+      scheduleBackgroundCloudSync(cloudKey, pending.filePath, pending.data);
+    }
+  }
+  const tasks = Array.from(bgCloudSyncInFlight.values());
+  if (tasks.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(tasks),
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
+}
+
 async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createServerSupabaseClient>>): Promise<boolean> {
   if (systemBucketReady) return true;
   if (Date.now() < supabaseDownUntilMs) return false;
   try {
     const { data, error } = await withTimeout(
       sb.storage.getBucket(SYSTEM_CLOUD_BUCKET),
-      1800,
+      4500,
       'Supabase getBucket timeout'
     );
     if (error && /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(error.message || '')) {
@@ -1363,7 +1472,7 @@ async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createS
     if (!data) {
       await withTimeout(
         sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }),
-        1800,
+        4500,
         'Supabase createBucket timeout'
       );
     }
@@ -1397,11 +1506,34 @@ async function fetchCloudJsonFromStorage<T>(
       try {
         const bucketOk = await ensureSystemCloudBucket(sb);
         if (bucketOk) {
-          const dl = await withTimeout(
-            sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
-            1800,
-            `Supabase download timeout (${cloudKey})`
-          );
+          let dl: { data: Blob | null; error: { message?: string } | null } = {
+            data: null,
+            error: null,
+          };
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              dl = await withTimeout(
+                sb.storage.from(SYSTEM_CLOUD_BUCKET).download(cloudKey),
+                6500,
+                `Supabase download timeout (${cloudKey})`
+              );
+              if (
+                dl.error &&
+                /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '') &&
+                attempt === 0
+              ) {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                continue;
+              }
+              break;
+            } catch (dlErr) {
+              if (attempt === 0) {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                continue;
+              }
+              throw dlErr;
+            }
+          }
           if (!dl.error && dl.data) {
             const text = await dl.data.text();
             const parsed = JSON.parse(text) as T;
@@ -1429,25 +1561,29 @@ async function fetchCloudJsonFromStorage<T>(
             return parsed;
           }
 
-          if (
-            dl.error &&
-            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
-          ) {
-            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-          } else {
+          const dlMsg = String(dl.error?.message || '');
+          const dlStatus = String((dl.error as { statusCode?: unknown; status?: unknown } | null)?.statusCode || (dl.error as { status?: unknown } | null)?.status || '');
+          const isExplicitMissing = dlStatus === '404' || /not[\s_-]?found|no such object|404/i.test(dlMsg);
+          if (isExplicitMissing) {
             const localData = await readLocalJsonFallback<T>(filePath, fallback);
             if (hasMeaningfulJsonData(localData)) {
-              const buf = Buffer.from(JSON.stringify(localData, null, 2), 'utf8');
+              const buf = serializeJsonForCloud(cloudKey, localData);
               void withTimeout(
                 sb.storage
                   .from(SYSTEM_CLOUD_BUCKET)
                   .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-                2000,
+                5000,
                 'Supabase seed timeout'
               ).catch(() => {});
             }
             cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
             return localData;
+          }
+          if (
+            dl.error &&
+            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]|429/i.test(dlMsg)
+          ) {
+            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
           }
         }
       } catch {
@@ -1459,6 +1595,11 @@ async function fetchCloudJsonFromStorage<T>(
         }
       }
     }
+  }
+
+  const cachedPrev = cloudJsonCache.get(cloudKey);
+  if (cachedPrev && hasMeaningfulJsonData(cachedPrev.data)) {
+    return cachedPrev.data as T;
   }
 
   const localData = await readLocalJsonFallback<T>(filePath, fallback);
@@ -1523,8 +1664,17 @@ async function readCloudBackedJson<T>(
 }
 
 async function writeLocalJsonOnly(filePath: string, data: unknown): Promise<void> {
+  const cloudKey = path.basename(filePath);
+  const compact =
+    cloudKey === 'little-galaxy.json' ||
+    cloudKey === 'translation-cache.json' ||
+    cloudKey === 'fan-gallery-backup.json';
   const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  await fs.writeFile(
+    tmpPath,
+    compact ? JSON.stringify(data) : JSON.stringify(data, null, 2),
+    'utf8'
+  );
   await fs.rename(tmpPath, filePath);
 }
 
@@ -1553,7 +1703,7 @@ async function relayCmsStateToPeer(state: unknown): Promise<void> {
 async function writeJsonAtomic(
   filePath: string,
   data: unknown,
-  options?: { skipRelay?: boolean }
+  options?: { skipRelay?: boolean; backgroundCloudSync?: boolean }
 ): Promise<boolean> {
   const previousTask = fileWriteQueues.get(filePath) ?? Promise.resolve();
   const nextTask = previousTask
@@ -1568,36 +1718,13 @@ async function writeJsonAtomic(
 
       let cloudOk = true;
       const sbConfig = getSupabaseConfig();
-      if (
-        sbConfig.hasServerConfig &&
-        sbConfig.usesServiceRole &&
-        Date.now() >= supabaseDownUntilMs
-      ) {
-        const sb = createServerSupabaseClient();
-        if (sb) {
-          try {
-            await withTimeout(ensureSystemCloudBucket(sb), 3000, `Supabase bucket timeout (${cloudKey})`);
-            const buf = Buffer.from(JSON.stringify(data, null, 2), 'utf8');
-            const res = await withTimeout(
-              sb.storage.from(SYSTEM_CLOUD_BUCKET).upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-              4000,
-              `Supabase upload timeout (${cloudKey})`
-            );
-            if (res.error) {
-              if (/fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(res.error.message || '')) {
-                supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-              }
-              console.warn(`Supabase cloud sync error (${cloudKey}):`, res.error.message);
-              cloudOk = false;
-            }
-          } catch (err) {
-            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-            console.warn(
-              `Supabase cloud sync exception (${cloudKey}):`,
-              err instanceof Error ? err.message : err
-            );
-            cloudOk = false;
-          }
+      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+        if (options?.backgroundCloudSync) {
+          scheduleBackgroundCloudSync(cloudKey, filePath, data);
+        } else if (Date.now() >= supabaseDownUntilMs) {
+          cloudOk = await uploadJsonToSupabaseStorage(cloudKey, data);
+        } else {
+          cloudOk = false;
         }
       }
 
@@ -1879,7 +2006,7 @@ const SPAM_OR_EXPLICIT_PATTERNS: RegExp[] = [
   /https?:\/\//i,
   /www\.[a-z0-9-]+\.[a-z]{2,}/i,
   /\b(t\.me|line\.me|bit\.ly|tinyurl|casino|betting|slot|baccarat|พนัน|บาคาร่า|เว็บตรง|สล็อต|เครดิตฟรี|ขายบริการ|18\+|nsfw|porn|xxx|hentai|onlyfans|nude)\b/i,
-  /(.)\1{9,}/,
+  /(.)\1{39,}/,
 ];
 
 function detectTextSpamOrAdultKeyword(text: string): string | null {
@@ -6095,14 +6222,30 @@ async function startServer() {
     if (!token) return null;
     const decoded = verifyMemberToken(token);
     if (!decoded) return null;
-    const members = await readFanMembersFile(fanMembersFile);
-    const stored = members.find((m) => m.id === decoded.id);
-    if (!stored) return null;
-    const pub = toPublicMemberUser(stored);
-    return {
-      id: pub.id,
-      displayName: pub.displayName,
-    };
+    try {
+      const members = await withTimeout(
+        readFanMembersFile(fanMembersFile),
+        1500,
+        'Member lookup timeout'
+      );
+      const stored = members.find((m) => m.id === decoded.id);
+      if (!stored) {
+        return {
+          id: decoded.id,
+          displayName: decoded.displayName,
+        };
+      }
+      const pub = toPublicMemberUser(stored);
+      return {
+        id: pub.id,
+        displayName: pub.displayName,
+      };
+    } catch {
+      return {
+        id: decoded.id,
+        displayName: decoded.displayName,
+      };
+    }
   };
 
   registerGalaxyRoutes({
@@ -6603,8 +6746,10 @@ async function startServer() {
       }
     }
     cmsSseClients.clear();
-    httpServer.close(() => {
-      process.exit(0);
+    void flushPendingBackgroundCloudSyncs(4000).finally(() => {
+      httpServer.close(() => {
+        process.exit(0);
+      });
     });
     setTimeout(() => {
       process.exit(0);

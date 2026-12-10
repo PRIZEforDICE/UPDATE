@@ -157,15 +157,48 @@ export async function submitGalaxyMessage(
   payload: { senderName: string; message: string },
   memberToken?: string | null
 ): Promise<{ star: GalaxyMessageStar }> {
-  const res = await fetch('/api/galaxy/messages', {
-    method: 'POST',
-    credentials: 'include',
-    headers: buildHeaders(memberToken, true),
-    body: JSON.stringify(payload),
-  });
-  const data = await parseJsonOrThrow<{ star: GalaxyMessageStar }>(res);
-  appendStarToGalaxyCache(data.star);
-  return data;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 18_000) : null;
+    try {
+      const res = await fetch('/api/galaxy/messages', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(memberToken, true),
+        body: JSON.stringify(payload),
+        signal: controller?.signal,
+      });
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+
+      // Retry once if reverse proxy / cold-start node worker briefly returned 502/503/504
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, 650));
+        continue;
+      }
+
+      const data = await parseJsonOrThrow<{ star: GalaxyMessageStar }>(res);
+      appendStarToGalaxyCache(data.star);
+      return data;
+    } catch (err) {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      lastError = err;
+      const msg = err instanceof Error ? err.message : '';
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const isTransientNetwork =
+        !isAbort &&
+        (err instanceof TypeError || /failed to fetch|network|load failed|HTTP_50[234]/i.test(msg));
+      if (isTransientNetwork && attempt === 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, 650));
+        continue;
+      }
+      if (isAbort) {
+        throw new Error('REQUEST_TIMEOUT');
+      }
+      throw err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('FAILED_TO_SAVE_GALAXY_MESSAGE');
 }
 
 export async function reportGalaxyMessage(payload: {
@@ -341,6 +374,9 @@ export function translateGalaxyError(code: string, isEn = false): string {
         return 'You have already reported this message. Thank you.';
       case 'INVALID_GALAXY_MESSAGE':
         return 'Please enter your name and a message of at least 3 characters for DICE.';
+      case 'REQUEST_TIMEOUT':
+      case 'GALAXY_CLOUD_TEMPORARILY_UNAVAILABLE':
+        return 'The connection to the galaxy took a bit long. Please tap send again in a moment.';
       default:
         return 'Unable to send your message to the stars right now. Please try again.';
     }
@@ -357,6 +393,9 @@ export function translateGalaxyError(code: string, isEn = false): string {
       return 'คุณได้แจ้งตรวจสอบข้อความนี้ไปแล้ว ขอบคุณนะคะ';
     case 'INVALID_GALAXY_MESSAGE':
       return 'กรุณากรอกชื่อและข้อความถึงน้องไดซ์อย่างน้อย 3 ตัวอักษร';
+    case 'REQUEST_TIMEOUT':
+    case 'GALAXY_CLOUD_TEMPORARILY_UNAVAILABLE':
+      return 'การเชื่อมต่อใช้เวลานานกว่าปกติเล็กน้อย ลองกดส่งใหม่อีกครั้งนะ';
     default:
       return 'ไม่สามารถส่งข้อความขึ้นสู่ดวงดาวได้ในขณะนี้ ลองใหม่อีกครั้งนะ';
   }

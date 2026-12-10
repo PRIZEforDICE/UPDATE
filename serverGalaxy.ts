@@ -43,7 +43,11 @@ export interface RegisterGalaxyDeps {
     fallback: T,
     options?: { bypassCache?: boolean }
   ) => Promise<T>;
-  writeJsonAtomic: (filePath: string, data: unknown) => Promise<boolean | void>;
+  writeJsonAtomic: (
+    filePath: string,
+    data: unknown,
+    options?: { skipRelay?: boolean; backgroundCloudSync?: boolean }
+  ) => Promise<boolean | void>;
   getSupabaseAdminClient: () => SupabaseClient | null;
   resolveOptionalMember: (req: Request) => Promise<{ id: string; displayName: string } | null>;
   requireAdminRole: RequestHandler;
@@ -276,6 +280,12 @@ function makeId(prefix: string): string {
 }
 
 function getClientIp(req: Request): string {
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf) return cf;
+  const trueClient = String(req.headers['true-client-ip'] || '').trim();
+  if (trueClient) return trueClient;
+  const realIp = String(req.headers['x-real-ip'] || '').trim();
+  if (realIp) return realIp;
   const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   return fwd || req.ip || 'unknown';
 }
@@ -351,25 +361,36 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       );
     });
 
-  let sbReadyCache = { checkedAt: 0, ready: false };
+  let sbReadyCache = { checkedAt: 0, ready: false, tableMissing: false };
   const checkSupabaseReady = async (forceRefresh = false): Promise<SupabaseClient | null> => {
     const sb = getSupabaseAdminClient();
     if (!sb) return null;
     const now = Date.now();
-    if (!forceRefresh && now - sbReadyCache.checkedAt < 15_000) {
+    const ttlMs = sbReadyCache.tableMissing ? 600_000 : 30_000;
+    if (!forceRefresh && sbReadyCache.checkedAt > 0 && now - sbReadyCache.checkedAt < ttlMs) {
       return sbReadyCache.ready ? sb : null;
     }
     try {
       const { error } = await withTimeout(
         sb.from('galaxy_messages').select('id', { count: 'exact', head: true }),
-        3500,
+        4500,
         'GALAXY_READY_PROBE_TIMEOUT'
       );
-      const ok = !error;
-      sbReadyCache = { checkedAt: now, ready: ok };
-      return ok ? sb : null;
+      if (!error) {
+        sbReadyCache = { checkedAt: now, ready: true, tableMissing: false };
+        return sb;
+      }
+      const code = String((error as { code?: unknown }).code || '');
+      const msg = String(error.message || '');
+      const isMissingTable =
+        code === 'PGRST205' ||
+        code === '42P01' ||
+        msg.includes('Could not find the table') ||
+        msg.includes('does not exist');
+      sbReadyCache = { checkedAt: now, ready: false, tableMissing: isMissingTable };
+      return null;
     } catch {
-      sbReadyCache = { checkedAt: now, ready: false };
+      sbReadyCache = { checkedAt: now, ready: false, tableMissing: false };
       return null;
     }
   };
@@ -392,14 +413,34 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     );
 
     if (!raw || !Array.isArray(raw.messages)) {
+      if (lastKnownGoodFallbackMessages && lastKnownGoodFallbackMessages.length > 0) {
+        return {
+          seededSamples: true,
+          messages: [...lastKnownGoodFallbackMessages],
+          reports: [],
+        };
+      }
       // Never overwrite disk/cloud state during read paths; return read-only fallback in memory
       return createInitialStore();
     }
 
     const reports = Array.isArray(raw.reports) ? raw.reports : [];
+    const loadedMessages = raw.messages;
+    if (
+      lastKnownGoodFallbackMessages &&
+      lastKnownGoodFallbackMessages.length > loadedMessages.length &&
+      loadedMessages.every((m) => m.isSample)
+    ) {
+      return {
+        seededSamples: true,
+        messages: [...lastKnownGoodFallbackMessages],
+        reports,
+      };
+    }
+
     return {
       seededSamples: raw.seededSamples ?? true,
-      messages: raw.messages,
+      messages: loadedMessages,
       reports,
     };
   };
@@ -548,7 +589,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const messages = await fetchAllSupabaseMessages(sbClient);
-            sbReadyCache = { checkedAt: Date.now(), ready: true };
+            sbReadyCache = { checkedAt: Date.now(), ready: true, tableMissing: false };
             lastKnownGoodSupabaseMessages = messages;
             messagesCache = {
               messages,
@@ -573,7 +614,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
               msg.includes('Could not find the table') ||
               msg.includes('does not exist')
             ) {
-              sbReadyCache = { checkedAt: Date.now(), ready: false };
+              sbReadyCache = { checkedAt: Date.now(), ready: false, tableMissing: true };
               break;
             }
             if (attempt === 0) {
@@ -868,7 +909,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
   app.post('/api/galaxy/messages', async (req: Request, res: Response) => {
     try {
       const ip = getClientIp(req);
-      if (!checkRateLimit(`galaxy-post:${ip}`, 10, 10 * 60 * 1000)) {
+      if (!checkRateLimit(`galaxy-post:${ip}`, 30, 10 * 60 * 1000)) {
         res.status(429).json({ error: 'RATE_LIMITED' });
         return;
       }
@@ -900,10 +941,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
             .eq('message', message)
             .gte('created_at', twoMinAgoIso)
             .limit(10),
-          3500,
+          7000,
           'GALAXY_DUP_CHECK_TIMEOUT'
         );
         if (dupRes.error) {
+          console.error('[Galaxy] Duplicate check error:', dupRes.error.message);
           res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
           return;
         }
@@ -921,7 +963,7 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         if (currentCount <= 0) {
           const countRes = await withTimeout(
             sb.from('galaxy_messages').select('id', { count: 'exact', head: true }),
-            3000,
+            4000,
             'GALAXY_COUNT_TIMEOUT'
           ).catch(() => ({ count: 6 }));
           currentCount = typeof countRes.count === 'number' ? countRes.count : 6;
@@ -961,16 +1003,26 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
             is_hidden: false,
             created_at: nowIso,
           }),
-          4000,
+          8000,
           'GALAXY_INSERT_TIMEOUT'
         );
         if (error) {
+          console.error('[Galaxy] Supabase insert error:', error.message);
           res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
           return;
         }
       } else {
         await enqueueJsonMutation(async () => {
-          const current = await readFallbackStore(true);
+          const hasHydratedFallback = Boolean(
+            (lastKnownGoodFallbackMessages && lastKnownGoodFallbackMessages.length > 0) ||
+              (messagesCache &&
+                messagesCache.storageMode === 'cloud-storage-fallback' &&
+                messagesCache.messages.length > 0)
+          );
+          const current = await readFallbackStore(!hasHydratedFallback);
+          if (current.messages.length > 0) {
+            lastKnownGoodFallbackMessages = current.messages;
+          }
           duplicateHit = current.messages.some(
             (m) =>
               m.senderName.trim().toLowerCase() === senderName.toLowerCase() &&
@@ -998,7 +1050,8 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           };
           current.seededSamples = true;
           current.messages.unshift(created);
-          await writeJsonAtomic(galaxyFile, current);
+          lastKnownGoodFallbackMessages = current.messages;
+          await writeJsonAtomic(galaxyFile, current, { backgroundCloudSync: true });
           newStar = created;
         });
         if (duplicateHit) {
@@ -1034,7 +1087,11 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
       const publicStar = toPublicStar(newStar);
       broadcastEvent({ type: 'star_created', starId: newStar.id, star: publicStar });
       res.status(201).json({ star: publicStar });
-    } catch {
+    } catch (err) {
+      console.error(
+        '[Galaxy] POST /api/galaxy/messages error:',
+        err instanceof Error ? err.message : err
+      );
       res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
     }
   });
