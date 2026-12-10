@@ -153,6 +153,38 @@ export async function fetchGalaxyMessages(params?: {
   return runFetch();
 }
 
+export async function searchGalaxyMessages(
+  query: string,
+  options?: { limit?: number; signal?: AbortSignal }
+): Promise<GalaxyMessagesResponse> {
+  const clean = query.trim();
+  if (!clean) {
+    return {
+      stars: [],
+      totalCount: 0,
+      hasMore: false,
+      storageMode: 'cloud-storage-fallback',
+    };
+  }
+  const qs = new URLSearchParams();
+  qs.set('q', clean);
+  if (options?.limit) qs.set('limit', String(options.limit));
+
+  const controller = !options?.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? window.setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const res = await fetch(`/api/galaxy/messages?${qs.toString()}`, {
+      cache: 'no-store',
+      signal: options?.signal ?? controller?.signal,
+    });
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    return await parseJsonOrThrow<GalaxyMessagesResponse>(res);
+  } catch (err) {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    throw err;
+  }
+}
+
 export async function submitGalaxyMessage(
   payload: { senderName: string; message: string },
   memberToken?: string | null

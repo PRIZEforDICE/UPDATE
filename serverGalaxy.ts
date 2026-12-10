@@ -859,12 +859,33 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
     void getSerializedPublicPage(150, 0).catch(() => null);
   });
 
-  // Public GET paginated message stars (SWR + pre-compressed Brotli/Gzip + ETag cached)
+  // Public GET paginated message stars or search across all visible stars (?q=...)
   app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
     try {
+      const rawQuery = typeof req.query.q === 'string' ? sanitizeText(req.query.q, 80) : '';
+      const bypassCache = req.query.fresh === '1';
+
+      if (rawQuery) {
+        const qLower = rawQuery.toLowerCase();
+        const searchLimit = Math.min(60, Math.max(10, Number(req.query.limit) || 40));
+        const { messages, storageMode } = await loadPublicMessages(bypassCache);
+        const matched = messages
+          .filter((m) => !m.isHidden && m.senderName.toLowerCase().includes(qLower))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+        const payload: GalaxyMessagesResponse = {
+          stars: matched.slice(0, searchLimit).map(toPublicStar),
+          totalCount: matched.length,
+          hasMore: matched.length > searchLimit,
+          storageMode,
+        };
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(payload);
+        return;
+      }
+
       const limit = Math.min(500, Math.max(12, Number(req.query.limit) || 120));
       const offset = Math.max(0, Number(req.query.offset) || 0);
-      const bypassCache = req.query.fresh === '1';
       const entry = await getSerializedPublicPage(limit, offset, bypassCache);
 
       if (!res.headersSent && !res.writableEnded) {
