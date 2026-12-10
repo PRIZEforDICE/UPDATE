@@ -115,6 +115,62 @@ export interface DiceChartResolvedRankingRow extends DiceChartRankingRecord {
   song: DiceChartSong;
 }
 
+export interface DiceChartApiConnectionInfo {
+  platform: DiceChartPlatformSlug;
+  providerName: string;
+  authMode: string;
+  quotaDailyLimit: number | null;
+  rateLimitRpm: number | null;
+  lastTokenRefreshedAt: string | null;
+  isConfigured: boolean;
+  envVarHint: string;
+}
+
+export interface DiceChartSyncItemResult {
+  platform: DiceChartPlatformSlug;
+  status: 'success' | 'error' | 'disabled' | 'not_connected' | 'no_linked_songs';
+  updated: number;
+  error?: string;
+  message: string;
+}
+
+export interface DiceChartExternalChartEntry {
+  rank: number;
+  previousRank: number | null;
+  rankDelta: number | null;
+  isNew: boolean;
+  isReEntry?: boolean;
+  peakRank: number | null;
+  daysOnChart: number | null;
+  title: string;
+  artist: string;
+  metricValue: number | null;
+  metricDelta: number | null;
+  metricLabel: string;
+  totalValue: number | null;
+  externalUrl: string;
+  coverUrl?: string;
+  spotifyTrackId?: string;
+  youtubeVideoId?: string;
+  isDiceArtist: boolean;
+  matchedDiceSongSlug?: string;
+}
+
+export interface DiceChartExternalChartFeed {
+  id: string;
+  platform: DiceChartPlatformSlug;
+  title: string;
+  subtitle: string;
+  sourceLabel: string;
+  chartDate: string | null;
+  country: string;
+  timeframe: 'daily' | 'weekly';
+  syncedAt: string;
+  totalEntries: number;
+  diceHighlightCount: number;
+  entries: DiceChartExternalChartEntry[];
+}
+
 export interface DiceChartOverviewResponse {
   ok: true;
   brand: {
@@ -143,6 +199,7 @@ export interface DiceChartOverviewResponse {
     entryType: DiceChartEntryType;
     recordedAt: string;
   }>;
+  externalCharts?: DiceChartExternalChartFeed[];
   songs: DiceChartSong[];
   artists: DiceChartArtist[];
 }
@@ -154,8 +211,10 @@ export interface DiceChartPlatformResponse {
   page: number;
   limit: number;
   total: number;
+  categories?: string[];
   rankings: DiceChartResolvedRankingRow[];
   latestStatsBySong: Record<string, DiceChartStreamingStatRecord>;
+  externalCharts?: DiceChartExternalChartFeed[];
 }
 
 export interface DiceChartSongDetailResponse {
@@ -185,6 +244,7 @@ export interface DiceChartAdminStateResponse {
   storageMode: 'supabase' | 'local-fallback';
   lastUpdated: string | null;
   platforms: DiceChartPlatformConfig[];
+  apiConnections?: DiceChartApiConnectionInfo[];
   artists: DiceChartArtist[];
   songs: DiceChartSong[];
   rankings: DiceChartRankingRecord[];

@@ -121,9 +121,13 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
                       ? isEn
                         ? 'Open Trends on X'
                         : 'เปิดดู Trends บน X โดยตรง'
-                      : isEn
-                        ? `View ${card.title} Status`
-                        : `ดูสถานะ ${card.title}`}
+                      : card.slug === 'dice-chart'
+                        ? isEn
+                          ? 'Open DICE CHART'
+                          : 'เปิดใช้งาน DICE CHART'
+                        : isEn
+                          ? `View ${card.title} Status`
+                          : `ดูสถานะ ${card.title}`}
                   </span>
                   {isExternal ? (
                     <ExternalLink className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />

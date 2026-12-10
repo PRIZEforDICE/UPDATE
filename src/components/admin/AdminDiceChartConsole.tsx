@@ -26,6 +26,7 @@ import {
   deleteDiceChartSong,
   deleteManualRankingEntry,
   fetchAdminDiceChartState,
+  triggerDiceChartAutoDiscover,
   triggerDiceChartSync,
   updateDiceChartArtist,
   updateDiceChartPlatform,
@@ -35,6 +36,7 @@ import type {
   DiceChartAdminStateResponse,
   DiceChartArtist,
   DiceChartPlatformSlug,
+  DiceChartRankingRecord,
   DiceChartSong,
 } from '../../types/diceChart';
 
@@ -358,6 +360,27 @@ export function AdminDiceChartConsole() {
     }
   };
 
+  const handleLoadRankingToForm = (rk: DiceChartRankingRecord) => {
+    setManualForm({
+      songId: rk.songId,
+      platform: rk.platform,
+      rank: String(rk.rank),
+      previousRank: rk.previousRank !== null ? String(rk.previousRank) : '',
+      peakRank: String(rk.peakRank),
+      metricValue: rk.metricValue !== null ? String(rk.metricValue) : '',
+      metricLabel: rk.metricLabel || '',
+      chartCategory: rk.chartCategory || 'Manual Chart Entry',
+      country: rk.country || 'TH',
+      timeframe: rk.timeframe || 'daily',
+      sourceNote: (rk.sourceNote || '').split(' · ')[0] || '',
+      isNew: Boolean(rk.isNew),
+    });
+    setFeedback({
+      type: 'success',
+      text: 'โหลดข้อมูลอันดับลงในแบบฟอร์มแล้ว แก้ไขแล้วกดบันทึกเพื่ออัปเดต',
+    });
+  };
+
   const handleSavePlatformConfig = async (slug: DiceChartPlatformSlug) => {
     if (!accessToken) return;
     try {
@@ -382,7 +405,18 @@ export function AdminDiceChartConsole() {
       setBusyAction(`sync-${target}`);
       setFeedback(null);
       const res = await triggerDiceChartSync(accessToken, target);
-      const summary = res.results.map((r) => `${r.platform}: ${r.status}`).join(' · ');
+      const list = Array.isArray(res.results)
+        ? res.results
+        : Object.entries((res.results || {}) as Record<string, { status?: string }>).map(
+            ([platform, info]) => ({
+              platform,
+              status: info?.status || 'unknown',
+            })
+          );
+      const summary =
+        list.length > 0
+          ? list.map((r) => `${r.platform.toUpperCase()}: ${r.status}`).join(' · ')
+          : 'เสร็จสิ้น';
       setFeedback({
         type: res.ok ? 'success' : 'error',
         text: `ผลการซิงก์ (${summary}) — ตรวจสอบรายละเอียดใน Sync Logs ด้านล่าง`,
@@ -392,6 +426,30 @@ export function AdminDiceChartConsole() {
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : 'ซิงก์ข้อมูลไม่สำเร็จ',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAutoDiscover = async () => {
+    if (!accessToken) return;
+    try {
+      setBusyAction('auto-discover');
+      setFeedback(null);
+      const res = await triggerDiceChartAutoDiscover(accessToken, {
+        platform: 'all',
+        overwrite: false,
+      });
+      setFeedback({
+        type: res.ok ? 'success' : 'error',
+        text: `ค้นหาเพลงทางการอัตโนมัติสำเร็จ (YouTube +${res.youtubeLinked}, Spotify +${res.spotifyLinked}) และซิงก์ข้อมูลชาร์ตแล้ว`,
+      });
+      await loadState();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'ค้นหาและผูกเพลงอัตโนมัติไม่สำเร็จ',
       });
     } finally {
       setBusyAction(null);
@@ -432,6 +490,17 @@ export function AdminDiceChartConsole() {
               <span>เปิดหน้า DICE CHART</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
+            <button
+              type="button"
+              onClick={() => void handleAutoDiscover()}
+              disabled={busyAction === 'auto-discover'}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD6FF] dark:border-[#392E63] bg-[#F5F2FF] dark:bg-[#221B3A] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#EAE3FF] cursor-pointer disabled:opacity-60"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === 'auto-discover' ? 'กำลังค้นหาเพลงจาก API...' : 'ค้นหา & ผูก ID อัตโนมัติ'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => void handleRunSync('all')}
@@ -1049,15 +1118,25 @@ export function AdminDiceChartConsole() {
                               {rk.metricValue !== null ? ` · ${rk.metricValue.toLocaleString()}` : ''}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteRanking(rk.id)}
-                            disabled={busyAction === `del-rank-${rk.id}`}
-                            className="p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2C2740] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
-                            aria-label="ลบรายการอันดับ"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadRankingToForm(rk)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2C2740] text-xs font-medium text-[#4C4959] dark:text-[#C5C0D8] hover:bg-[#F5F2FF] dark:hover:bg-[#221B3A] cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>แก้ไข</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteRanking(rk.id)}
+                              disabled={busyAction === `del-rank-${rk.id}`}
+                              className="p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2C2740] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
+                              aria-label="ลบรายการอันดับ"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1085,6 +1164,9 @@ export function AdminDiceChartConsole() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {(state?.platforms || []).map((plat) => {
                   const draft = platformDrafts[plat.platform];
+                  const conn = (state?.apiConnections || []).find(
+                    (c) => c.platform === plat.platform
+                  );
                   return (
                     <div
                       key={plat.platform}
@@ -1114,6 +1196,26 @@ export function AdminDiceChartConsole() {
                           <span>{plat.isConnected ? 'Connected' : 'Not Connected'}</span>
                         </span>
                       </div>
+
+                      {conn && (
+                        <div className="rounded-xl bg-[#FAF9FC] dark:bg-[#1A1726] border border-[#ECE9F4] dark:border-[#282438] px-3 py-2.5 space-y-1 text-[11px] text-[#5E5B6C] dark:text-[#C5C0D8] tabular-nums">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>ผู้ให้บริการ: {conn.providerName}</span>
+                            <span className="font-semibold text-[#4930A8] dark:text-[#C8B9FF]">
+                              {conn.isConfigured ? 'Env Secret Active' : 'Secret Missing'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[#777584] dark:text-[#9893AB]">
+                            <span>ตัวแปร: {conn.envVarHint}</span>
+                            {conn.quotaDailyLimit !== null && (
+                              <span>โควตา: {conn.quotaDailyLimit.toLocaleString()}/วัน</span>
+                            )}
+                            {conn.rateLimitRpm !== null && (
+                              <span>จำกัด: {conn.rateLimitRpm} req/นาที</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-3">
                         <div>

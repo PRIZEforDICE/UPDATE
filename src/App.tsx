@@ -7,6 +7,7 @@ import { Dices } from 'lucide-react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   Component,
+  ComponentType,
   ErrorInfo,
   lazy,
   ReactNode,
@@ -21,12 +22,52 @@ import { DiceBackgroundDecor } from './components/DiceBackgroundDecor';
 import type { DiceSubPage } from './components/DicePages';
 import { FloatingHeader } from './components/FloatingHeader';
 import { HeroBanner } from './components/HeroBanner';
-const AdminMaintenancePreviewBar = lazy(() =>
+
+function isChunkLoadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|chunkloaderror|outdated optimize dep/i.test(
+    msg
+  );
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastError = err;
+        if (!isChunkLoadError(err) || attempt === 2) {
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+    if (typeof window !== 'undefined' && isChunkLoadError(lastError)) {
+      try {
+        const key = 'pfd_chunk_reload_once';
+        if (!window.sessionStorage.getItem(key)) {
+          window.sessionStorage.setItem(key, '1');
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    }
+    throw lastError;
+  });
+}
+
+const AdminMaintenancePreviewBar = lazyWithRetry(() =>
   import('./components/MaintenanceScreen').then((m) => ({
     default: m.AdminMaintenancePreviewBar,
   }))
 );
-const MaintenanceScreen = lazy(() =>
+const MaintenanceScreen = lazyWithRetry(() =>
   import('./components/MaintenanceScreen').then((m) => ({
     default: m.MaintenanceScreen,
   }))
@@ -42,112 +83,112 @@ import {
   getRouteSeoMeta,
 } from './utils/seoMeta';
 
-const ArtistInfoSection = lazy(() =>
+const ArtistInfoSection = lazyWithRetry(() =>
   import('./components/ArtistInfoSection').then((m) => ({ default: m.ArtistInfoSection }))
 );
-const AutoTranslateEngine = lazy(() =>
+const AutoTranslateEngine = lazyWithRetry(() =>
   import('./components/AutoTranslateEngine').then((m) => ({ default: m.AutoTranslateEngine }))
 );
-const CookieConsentBanner = lazy(() =>
+const CookieConsentBanner = lazyWithRetry(() =>
   import('./components/CookieConsentBanner').then((m) => ({ default: m.CookieConsentBanner }))
 );
-const DiceRollGimmick = lazy(() =>
+const DiceRollGimmick = lazyWithRetry(() =>
   import('./components/DiceRollGimmick').then((m) => ({ default: m.DiceRollGimmick }))
 );
-const LittleGalaxyShowcase = lazy(() =>
+const LittleGalaxyShowcase = lazyWithRetry(() =>
   import('./components/LittleGalaxyShowcase').then((m) => ({ default: m.LittleGalaxyShowcase }))
 );
-const Footer = lazy(() =>
+const Footer = lazyWithRetry(() =>
   import('./components/Footer').then((m) => ({ default: m.Footer }))
 );
-const NewsSection = lazy(() =>
+const NewsSection = lazyWithRetry(() =>
   import('./components/NewsSection').then((m) => ({ default: m.NewsSection }))
 );
-const ScheduleSection = lazy(() =>
+const ScheduleSection = lazyWithRetry(() =>
   import('./components/ScheduleSection').then((m) => ({ default: m.ScheduleSection }))
 );
-const WorksSection = lazy(() =>
+const WorksSection = lazyWithRetry(() =>
   import('./components/WorksSection').then((m) => ({ default: m.WorksSection }))
 );
 
-const AboutWebsitePage = lazy(() =>
+const AboutWebsitePage = lazyWithRetry(() =>
   import('./components/AboutWebsitePage').then((m) => ({ default: m.AboutWebsitePage }))
 );
-const AncientTomeDocumentary = lazy(() =>
+const AncientTomeDocumentary = lazyWithRetry(() =>
   import('./components/AncientTomeDocumentary').then((m) => ({
     default: m.AncientTomeDocumentary,
   }))
 );
-const ContactPage = lazy(() =>
+const ContactPage = lazyWithRetry(() =>
   import('./components/ContactPage').then((m) => ({ default: m.ContactPage }))
 );
-const DicePages = lazy(() =>
+const DicePages = lazyWithRetry(() =>
   import('./components/DicePages').then((m) => ({ default: m.DicePages }))
 );
-const FanbasePage = lazy(() =>
+const FanbasePage = lazyWithRetry(() =>
   import('./components/FanbasePage').then((m) => ({ default: m.FanbasePage }))
 );
-const GallerySection = lazy(() =>
+const GallerySection = lazyWithRetry(() =>
   import('./components/GallerySection').then((m) => ({ default: m.GallerySection }))
 );
-const HelpPage = lazy(() =>
+const HelpPage = lazyWithRetry(() =>
   import('./components/HelpPage').then((m) => ({ default: m.HelpPage }))
 );
-const LegalDocumentPage = lazy(() =>
+const LegalDocumentPage = lazyWithRetry(() =>
   import('./components/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage }))
 );
-const LetterToSonrayPage = lazy(() =>
+const LetterToSonrayPage = lazyWithRetry(() =>
   import('./components/LetterToSonrayPage').then((m) => ({ default: m.LetterToSonrayPage }))
 );
-const MemberDashboardPage = lazy(() =>
+const MemberDashboardPage = lazyWithRetry(() =>
   import('./components/MemberDashboardPage').then((m) => ({ default: m.MemberDashboardPage }))
 );
-const MemberLoginPage = lazy(() =>
+const MemberLoginPage = lazyWithRetry(() =>
   import('./components/MemberLoginPage').then((m) => ({ default: m.MemberLoginPage }))
 );
-const MemberPortalModal = lazy(() =>
+const MemberPortalModal = lazyWithRetry(() =>
   import('./components/MemberPortalModal').then((m) => ({ default: m.MemberPortalModal }))
 );
-const PrizeGuidePage = lazy(() =>
+const PrizeGuidePage = lazyWithRetry(() =>
   import('./components/PrizeGuidePage').then((m) => ({ default: m.PrizeGuidePage }))
 );
-const RoadmapPage = lazy(() =>
+const RoadmapPage = lazyWithRetry(() =>
   import('./components/RoadmapPage').then((m) => ({ default: m.RoadmapPage }))
 );
-const SearchModal = lazy(() =>
+const SearchModal = lazyWithRetry(() =>
   import('./components/SearchModal').then((m) => ({ default: m.SearchModal }))
 );
-const SearchPage = lazy(() =>
+const SearchPage = lazyWithRetry(() =>
   import('./components/SearchPage').then((m) => ({ default: m.SearchPage }))
 );
-const SystemStatusPage = lazy(() =>
+const SystemStatusPage = lazyWithRetry(() =>
   import('./components/SystemStatusPage').then((m) => ({ default: m.SystemStatusPage }))
 );
-const AdminDashboardPage = lazy(() =>
+const AdminDashboardPage = lazyWithRetry(() =>
   import('./components/admin/AdminDashboardPage').then((m) => ({
     default: m.AdminDashboardPage,
   }))
 );
-const AdminLoginPage = lazy(() =>
+const AdminLoginPage = lazyWithRetry(() =>
   import('./components/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
 );
-const DiceChartPage = lazy(() =>
+const DiceChartPage = lazyWithRetry(() =>
   import('./components/extensions/DiceChartPage').then((m) => ({ default: m.DiceChartPage }))
 );
-const DiceLiveCountPage = lazy(() =>
+const DiceLiveCountPage = lazyWithRetry(() =>
   import('./components/extensions/DiceLiveCountPage').then((m) => ({
     default: m.DiceLiveCountPage,
   }))
 );
-const DiceTrendsXPage = lazy(() =>
+const DiceTrendsXPage = lazyWithRetry(() =>
   import('./components/extensions/DiceTrendsXPage').then((m) => ({ default: m.DiceTrendsXPage }))
 );
-const ExtensionHubPage = lazy(() =>
+const ExtensionHubPage = lazyWithRetry(() =>
   import('./components/extensions/ExtensionHubPage').then((m) => ({
     default: m.ExtensionHubPage,
   }))
 );
-const LittleGalaxyPage = lazy(() =>
+const LittleGalaxyPage = lazyWithRetry(() =>
   import('./components/galaxy/LittleGalaxyPage').then((m) => ({
     default: m.LittleGalaxyPage,
   }))
@@ -443,12 +484,12 @@ function AppContent() {
 
     const warmHomepageChunks = () => {
       if (cancelled) return;
-      void import('./components/DiceRollGimmick');
-      void import('./components/ScheduleSection');
-      void import('./components/NewsSection');
-      void import('./components/WorksSection');
-      void import('./components/ArtistInfoSection');
-      void import('./components/Footer');
+      void import('./components/DiceRollGimmick').catch(() => null);
+      void import('./components/ScheduleSection').catch(() => null);
+      void import('./components/NewsSection').catch(() => null);
+      void import('./components/WorksSection').catch(() => null);
+      void import('./components/ArtistInfoSection').catch(() => null);
+      void import('./components/Footer').catch(() => null);
     };
 
     const scheduleWarmup = () => {

@@ -508,14 +508,14 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       };
     case '/extension/dice-chart':
       return {
-        title: 'DICE Chart | ติดตามอันดับชาร์ตเพลงวง DICE — PRIZE FOR DICE',
+        title: 'DICE CHART | DICE Music Ranking & Streaming Tracker — PRIZE FOR DICE',
         description:
-          'หน้าส่วนเสริม DICE Chart สำหรับติดตามอันดับชาร์ตเพลงและสถิติสตรีมมิงของซิงเกิลและอัลบั้มวง DICE',
-        h1: 'DICE Chart — ติดตามชาร์ตเพลงวง DICE',
-        lead: 'เครื่องมือช่วยแฟนคลับติดตามอันดับชาร์ตเพลงของวง DICE บนแพลตฟอร์มสตรีมมิง',
+          'DICE CHART ศูนย์รวมติดตามอันดับเพลง ยอดวิว YouTube / YouTube Music และสถิติสตรีมมิงวง DICE บน Spotify',
+        h1: 'DICE CHART — DICE Music Ranking & Streaming Tracker',
+        lead: 'ศูนย์รวมอันดับเพลงและสถิติสตรีมมิงวง DICE บน YouTube / YouTube Music และ Spotify',
         pageType: 'WebPage',
         canonicalPath: '/extension/dice-chart',
-        breadcrumbLabel: 'DICE Chart',
+        breadcrumbLabel: 'DICE CHART',
         parentPath: '/extension',
       };
     case '/extension/dice-live-count':

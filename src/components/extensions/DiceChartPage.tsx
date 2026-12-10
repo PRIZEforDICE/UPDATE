@@ -7,14 +7,12 @@ import {
   Clock,
   Disc3,
   ExternalLink,
-  Flame,
+  Globe,
   Music2,
   Play,
   RefreshCw,
   Search,
-  TrendingUp,
-  Wifi,
-  WifiOff,
+  Sparkles,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
@@ -27,11 +25,10 @@ import {
 } from '../../services/diceChartApi';
 import type {
   DiceChartEntryType,
+  DiceChartExternalChartFeed,
   DiceChartOverviewResponse,
-  DiceChartPlatformConfig,
   DiceChartPlatformResponse,
   DiceChartPlatformSlug,
-  DiceChartResolvedRankingRow,
   DiceChartSong,
   DiceChartSongDetailResponse,
 } from '../../types/diceChart';
@@ -114,7 +111,7 @@ function RankDeltaBadge({
   if (rankDelta === null || rankDelta === 0) {
     return (
       <span className="text-xs font-medium text-[#8B879B] dark:text-[#8E89A3] tabular-nums">
-        —
+        –
       </span>
     );
   }
@@ -141,39 +138,14 @@ function EntrySourceBadge({ entryType }: { entryType: DiceChartEntryType | null 
   );
 }
 
-function PlatformStatusBadge({
-  config,
-  isEn,
-}: {
-  config: DiceChartPlatformConfig;
-  isEn: boolean;
-}) {
-  if (!config.enabled) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#777584] dark:text-[#9893AB]">
-        <WifiOff className="w-3.5 h-3.5" />
-        <span>{isEn ? 'Disabled' : 'ปิดใช้งาน'}</span>
-      </span>
-    );
-  }
-  if (config.isConnected) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-        <Wifi className="w-3.5 h-3.5" />
-        <span>{isEn ? 'Connected' : 'Connected'}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
-      <WifiOff className="w-3.5 h-3.5" />
-      <span>{isEn ? 'Not Connected' : 'Not Connected'}</span>
-    </span>
-  );
-}
-
 function SongCoverThumb({ song, size = 'md' }: { song: DiceChartSong; size?: 'sm' | 'md' | 'lg' }) {
   const src = resolveOptimizedImageUrl(song.coverUrl, size === 'lg' ? 480 : 160);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+
   const dim =
     size === 'lg'
       ? 'w-28 h-28 sm:w-36 sm:h-36 rounded-2xl'
@@ -181,12 +153,14 @@ function SongCoverThumb({ song, size = 'md' }: { song: DiceChartSong; size?: 'sm
         ? 'w-10 h-10 rounded-lg'
         : 'w-12 h-12 rounded-xl';
 
-  if (src) {
+  if (src && !imgError) {
     return (
       <img
         src={src}
         alt={song.title}
         loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
         className={`${dim} object-cover bg-[#F1EEFB] dark:bg-[#221D35] border border-[#E6E3EF] dark:border-[#2C2740] shrink-0`}
       />
     );
@@ -196,6 +170,439 @@ function SongCoverThumb({ song, size = 'md' }: { song: DiceChartSong; size?: 'sm
       className={`${dim} bg-[#F1EEFB] dark:bg-[#221D35] border border-[#E6E3EF] dark:border-[#2C2740] shrink-0 flex items-center justify-center text-[#6D4AFF] dark:text-[#B9A7FF]`}
     >
       <Disc3 className={size === 'lg' ? 'w-10 h-10' : 'w-5 h-5'} />
+    </div>
+  );
+}
+
+function getShortFeedTabLabel(feed: DiceChartExternalChartFeed, isEn: boolean): string {
+  switch (feed.id) {
+    case 'spotify-th-daily':
+      return isEn ? 'Spotify TH Daily' : 'Spotify ไทย (รายวัน)';
+    case 'spotify-th-weekly':
+      return isEn ? 'Spotify TH Weekly' : 'Spotify ไทย (รายสัปดาห์)';
+    case 'youtube-th-daily':
+      return isEn ? 'YouTube TH Daily' : 'YouTube ไทย (รายวัน)';
+    default:
+      return feed.title;
+  }
+}
+
+function LiveExternalChartsPanel({
+  feeds,
+  isEn,
+  onNavigate,
+  title,
+  subtitle,
+}: {
+  feeds: DiceChartExternalChartFeed[];
+  isEn: boolean;
+  onNavigate: (path: string) => void;
+  title?: string;
+  subtitle?: string;
+}) {
+  const [selectedFeedId, setSelectedFeedId] = useState<string>(feeds[0]?.id || '');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [diceOnly, setDiceOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  useEffect(() => {
+    if (feeds.length > 0 && !feeds.some((f) => f.id === selectedFeedId)) {
+      setSelectedFeedId(feeds[0].id);
+      setPage(1);
+    }
+  }, [feeds, selectedFeedId]);
+
+  const activeFeed = useMemo(
+    () => feeds.find((f) => f.id === selectedFeedId) || feeds[0] || null,
+    [feeds, selectedFeedId]
+  );
+
+  const diceEntries = useMemo(
+    () => (activeFeed ? activeFeed.entries.filter((e) => e.isDiceArtist) : []),
+    [activeFeed]
+  );
+
+  const filteredEntries = useMemo(() => {
+    if (!activeFeed) return [];
+    const q = searchTerm.trim().toLowerCase();
+    return activeFeed.entries.filter((entry) => {
+      if (diceOnly && !entry.isDiceArtist) return false;
+      if (!q) return true;
+      return (
+        entry.title.toLowerCase().includes(q) ||
+        entry.artist.toLowerCase().includes(q) ||
+        String(entry.rank).includes(q)
+      );
+    });
+  }, [activeFeed, searchTerm, diceOnly]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visibleEntries = filteredEntries.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  if (feeds.length === 0 || !activeFeed) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[#DFDCEB] dark:border-[#2C2740] bg-[#FAF9FC] dark:bg-[#12101A] p-8 text-center space-y-2">
+        <div className="w-10 h-10 rounded-xl bg-[#F1ECFF] dark:bg-[#221B3A] text-[#6D4AFF] dark:text-[#C8B9FF] mx-auto inline-flex items-center justify-center">
+          <Globe className="w-5 h-5" />
+        </div>
+        <h3 className="text-sm font-bold text-[#22212A] dark:text-[#F4F3F8]">
+          {isEn ? 'Fetching Live Music Charts...' : 'กำลังซิงก์ชาร์ตเพลงจริงล่าสุด...'}
+        </h3>
+        <p className="text-xs text-[#777584] dark:text-[#A19DB2]">
+          {isEn
+            ? 'Click Refresh to pull the latest Spotify Thailand & YouTube Thailand charts.'
+            : 'กดปุ่มรีเฟรชข้อมูลเพื่อโหลดชาร์ตเพลงจริงประเทศไทยจาก Spotify และ YouTube'}
+        </p>
+      </div>
+    );
+  }
+
+  const hasStreamsCol = activeFeed.entries.some((e) => e.metricValue !== null);
+  const hasTotalCol = activeFeed.entries.some((e) => e.totalValue !== null);
+  const hasDaysCol = activeFeed.entries.some((e) => e.daysOnChart !== null);
+
+  return (
+    <div className="space-y-3.5">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-[#22212A] dark:text-[#F4F3F8] flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#6D4AFF]" />
+            <span>
+              {title || (isEn ? 'Live Real Music Charts — Thailand' : 'ชาร์ตเพลงจริงประเทศไทยล่าสุด')}
+            </span>
+          </h2>
+          <p className="text-xs text-[#777584] dark:text-[#A19DB2]">
+            {subtitle ||
+              `${activeFeed.subtitle}${activeFeed.chartDate ? ` · ${isEn ? 'Chart Date:' : 'ข้อมูลชาร์ตวันที่'} ${activeFeed.chartDate}` : ''}`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {feeds.map((feed) => {
+            const isSelected = feed.id === activeFeed.id;
+            return (
+              <button
+                key={feed.id}
+                type="button"
+                onClick={() => {
+                  setSelectedFeedId(feed.id);
+                  setPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  isSelected
+                    ? 'bg-[#6D4AFF] text-white'
+                    : 'bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] text-[#4C4959] dark:text-[#C5C0D8] hover:border-[#CBBDFB]'
+                }`}
+              >
+                <span>{getShortFeedTabLabel(feed, isEn)}</span>
+                {feed.diceHighlightCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[#EDE8FF] dark:bg-[#2A2049] text-[#5B3DF5] dark:text-[#C8B9FF]'
+                    }`}
+                  >
+                    DICE {feed.diceHighlightCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* DICE Charting Spotlight Strip */}
+      {diceEntries.length > 0 && (
+        <div className="rounded-2xl border border-[#DFD6FF] dark:border-[#392E63] bg-[#F6F3FF] dark:bg-[#1E1833] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#6D4AFF] text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#5B3DF5] dark:text-[#C8B9FF]">
+                {isEn ? 'DICE on This Chart' : 'เพลงของ DICE บนชาร์ตจริงนี้'}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {diceEntries.map((de) => (
+                  <button
+                    key={`${activeFeed.id}-dice-${de.rank}-${de.title}`}
+                    type="button"
+                    onClick={() => {
+                      if (de.matchedDiceSongSlug) {
+                        onNavigate(`/extension/dice-chart/song/${de.matchedDiceSongSlug}`);
+                      }
+                    }}
+                    className="text-xs sm:text-sm font-bold text-[#22212A] dark:text-[#F4F3F8] hover:text-[#6D4AFF] dark:hover:text-[#C8B9FF] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="text-[#6D4AFF] dark:text-[#B9A7FF] tabular-nums">#{de.rank}</span>
+                    <span>{de.title}</span>
+                    <span className="text-xs font-medium text-[#6E6B7B] dark:text-[#B6B0CA]">
+                      ({de.artist})
+                    </span>
+                    {de.metricValue !== null && (
+                      <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        · {de.metricValue.toLocaleString()} {de.metricLabel}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDiceOnly((v) => !v);
+              setPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              diceOnly
+                ? 'bg-[#6D4AFF] text-white'
+                : 'bg-white dark:bg-[#15131E] border border-[#D4C8FF] dark:border-[#493A78] text-[#4930A8] dark:text-[#D5C9FF]'
+            }`}
+          >
+            {diceOnly
+              ? isEn
+                ? 'Showing DICE Only'
+                : 'กำลังแสดงเฉพาะ DICE'
+              : isEn
+                ? 'Filter DICE Only'
+                : 'ดูเฉพาะเพลง DICE'}
+          </button>
+        </div>
+      )}
+
+      {/* Main Live Chart Card */}
+      <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#ECE9F4] dark:border-[#262235] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[#FAF9FD] dark:bg-[#191625]">
+          <div className="text-xs text-[#5E5B6C] dark:text-[#C5C0D8] flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-bold text-[#22212A] dark:text-[#F4F3F8]">{activeFeed.title}</span>
+            <span>·</span>
+            <span>{activeFeed.sourceLabel}</span>
+            {activeFeed.chartDate && (
+              <>
+                <span>·</span>
+                <span className="tabular-nums">{activeFeed.chartDate}</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 sm:w-52">
+              <Search className="w-3.5 h-3.5 text-[#8B879B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setPage(1);
+                }}
+                placeholder={isEn ? 'Search track or artist...' : 'ค้นหาชื่อเพลง / ศิลปิน...'}
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-[#E6E3EF] dark:border-[#2C2740] bg-white dark:bg-[#15131E] text-xs text-[#22212A] dark:text-[#F4F3F8] focus:outline-none focus:border-[#6D4AFF]"
+              />
+            </div>
+            {diceEntries.length === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDiceOnly((v) => !v);
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer whitespace-nowrap ${
+                  diceOnly
+                    ? 'bg-[#6D4AFF] text-white border-[#6D4AFF]'
+                    : 'bg-white dark:bg-[#15131E] border-[#E6E3EF] dark:border-[#2C2740] text-[#5E5B6C] dark:text-[#C5C0D8]'
+                }`}
+              >
+                DICE Only
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[#ECE9F4] dark:border-[#262235] text-[11px] font-semibold uppercase tracking-wider text-[#777584] dark:text-[#9893AB]">
+                <th className="py-2.5 pl-4 pr-2 w-14 text-center">{isEn ? 'Pos' : 'อันดับ'}</th>
+                <th className="py-2.5 px-2 w-16 text-center">{isEn ? 'Move' : 'ขยับ'}</th>
+                <th className="py-2.5 px-2 w-14 text-center hidden sm:table-cell">Peak</th>
+                {hasDaysCol && (
+                  <th className="py-2.5 px-2 w-14 text-center hidden md:table-cell">
+                    {activeFeed.timeframe === 'weekly' ? 'Wks' : 'Days'}
+                  </th>
+                )}
+                <th className="py-2.5 px-3">{isEn ? 'Track & Artist' : 'เพลง / ศิลปิน'}</th>
+                {hasStreamsCol && (
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {activeFeed.entries[0]?.metricLabel || (isEn ? 'Streams' : 'สตรีม / วิว')}
+                  </th>
+                )}
+                {hasTotalCol && (
+                  <th className="py-2.5 px-3 text-right hidden lg:table-cell whitespace-nowrap">
+                    {isEn ? 'Total' : 'ยอดสะสม'}
+                  </th>
+                )}
+                <th className="py-2.5 pr-4 pl-2 text-right w-16">{isEn ? 'Link' : 'ฟัง'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0EEF7] dark:divide-[#231F31] text-xs sm:text-sm">
+              {visibleEntries.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="py-8 px-4 text-center text-xs text-[#777584] dark:text-[#A19DB2]"
+                  >
+                    {isEn
+                      ? 'No tracks matched your filter on this chart.'
+                      : 'ไม่พบเพลงที่ตรงกับคำค้นหาในชาร์ตนี้'}
+                  </td>
+                </tr>
+              ) : (
+                visibleEntries.map((entry) => (
+                  <tr
+                    key={`${activeFeed.id}-${entry.rank}-${entry.title}`}
+                    className={
+                      entry.isDiceArtist
+                        ? 'bg-[#F5F1FF] dark:bg-[#221B3A]/90 hover:bg-[#EFE8FF] dark:hover:bg-[#292046] transition-colors'
+                        : 'hover:bg-[#FAF8FF] dark:hover:bg-[#1C1829] transition-colors'
+                    }
+                  >
+                    <td className="py-2.5 pl-4 pr-2 text-center font-bold text-sm sm:text-base text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                      #{entry.rank}
+                    </td>
+                    <td className="py-2.5 px-2 text-center">
+                      {entry.isReEntry ? (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#EDE8FF] dark:bg-[#271F45] text-[10px] font-bold text-[#5B3DF5] dark:text-[#C8B9FF]">
+                          RE
+                        </span>
+                      ) : (
+                        <RankDeltaBadge rankDelta={entry.rankDelta} isNew={entry.isNew} />
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 text-center hidden sm:table-cell text-xs font-medium text-[#777584] dark:text-[#9893AB] tabular-nums">
+                      {entry.peakRank ? `#${entry.peakRank}` : '–'}
+                    </td>
+                    {hasDaysCol && (
+                      <td className="py-2.5 px-2 text-center hidden md:table-cell text-xs text-[#777584] dark:text-[#9893AB] tabular-nums">
+                        {entry.daysOnChart ?? '–'}
+                      </td>
+                    )}
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {entry.coverUrl ? (
+                          <img
+                            src={resolveOptimizedImageUrl(entry.coverUrl, 120)}
+                            alt={entry.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-lg object-cover bg-[#F1EEFB] dark:bg-[#221D35] border border-[#E6E3EF] dark:border-[#2C2740] shrink-0"
+                          />
+                        ) : null}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {entry.matchedDiceSongSlug ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate(`/extension/dice-chart/song/${entry.matchedDiceSongSlug}`)
+                                }
+                                className="font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:underline text-left truncate cursor-pointer"
+                              >
+                                {entry.title}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-[#22212A] dark:text-[#F4F3F8] truncate">
+                                {entry.title}
+                              </span>
+                            )}
+                            {entry.isDiceArtist && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#6D4AFF] text-white text-[10px] font-bold tracking-wide">
+                                DICE
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#777584] dark:text-[#A19DB2] truncate">
+                            {entry.artist}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    {hasStreamsCol && (
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="font-semibold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                          {entry.metricValue !== null ? entry.metricValue.toLocaleString() : '—'}
+                        </div>
+                        {entry.metricDelta !== null && entry.metricDelta !== 0 && (
+                          <div
+                            className={`text-[11px] font-medium tabular-nums ${
+                              entry.metricDelta > 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {entry.metricDelta > 0
+                              ? `+${entry.metricDelta.toLocaleString()}`
+                              : entry.metricDelta.toLocaleString()}
+                          </div>
+                        )}
+                      </td>
+                    )}
+                    {hasTotalCol && (
+                      <td className="py-2.5 px-3 text-right hidden lg:table-cell text-xs font-medium text-[#5E5B6C] dark:text-[#C5C0D8] tabular-nums whitespace-nowrap">
+                        {entry.totalValue !== null ? entry.totalValue.toLocaleString() : '—'}
+                      </td>
+                    )}
+                    <td className="py-2.5 pr-4 pl-2 text-right whitespace-nowrap">
+                      <a
+                        href={entry.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2E2942] text-[#5E5B6C] dark:text-[#C5C0D8] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/40 transition-colors"
+                        aria-label={isEn ? 'Open track' : 'เปิดฟังเพลง'}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {filteredEntries.length > pageSize && (
+          <div className="px-4 py-3 border-t border-[#ECE9F4] dark:border-[#262235] flex items-center justify-between text-xs text-[#777584] dark:text-[#A19DB2]">
+            <span className="tabular-nums">
+              {isEn
+                ? `Showing ${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, filteredEntries.length)} of ${filteredEntries.length} ranked entries`
+                : `แสดงอันดับ ${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, filteredEntries.length)} จากทั้งหมด ${filteredEntries.length} อันดับ`}
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#282438] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#282438] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -214,11 +621,6 @@ export function DiceChartPage({
 
   // Platform tab state
   const [platformData, setPlatformData] = useState<DiceChartPlatformResponse | null>(null);
-  const [platformLoading, setPlatformLoading] = useState(false);
-  const [platformQuery, setPlatformQuery] = useState('');
-  const [platformCountry, setPlatformCountry] = useState('ALL');
-  const [platformTimeframe, setPlatformTimeframe] = useState('all');
-  const [platformPage, setPlatformPage] = useState(1);
 
   // Songs database tab state
   const [songsData, setSongsData] = useState<{
@@ -259,26 +661,14 @@ export function DiceChartPage({
     }
   }, []);
 
-  const loadPlatform = useCallback(
-    async (slug: DiceChartPlatformSlug) => {
-      try {
-        setPlatformLoading(true);
-        const data = await fetchDiceChartPlatform(slug, {
-          q: platformQuery.trim() || undefined,
-          country: platformCountry !== 'ALL' ? platformCountry : undefined,
-          timeframe: platformTimeframe !== 'all' ? platformTimeframe : undefined,
-          page: platformPage,
-          limit: 15,
-        });
-        setPlatformData(data);
-      } catch {
-        setPlatformData(null);
-      } finally {
-        setPlatformLoading(false);
-      }
-    },
-    [platformQuery, platformCountry, platformTimeframe, platformPage]
-  );
+  const loadPlatform = useCallback(async (slug: DiceChartPlatformSlug) => {
+    try {
+      const data = await fetchDiceChartPlatform(slug, { page: 1, limit: 15 });
+      setPlatformData(data);
+    } catch {
+      setPlatformData(null);
+    }
+  }, []);
 
   const loadSongs = useCallback(async () => {
     try {
@@ -369,137 +759,6 @@ export function DiceChartPage({
     { key: 'spotify', label: 'Spotify', href: '/extension/dice-chart/spotify' },
     { key: 'songs', label: isEn ? 'Song Database' : 'ฐานข้อมูลเพลง', href: '/extension/dice-chart/songs' },
   ];
-
-  const renderRankingTable = (
-    rows: DiceChartResolvedRankingRow[],
-    platformContext?: DiceChartPlatformSlug
-  ) => {
-    if (rows.length === 0) {
-      const targetConfig = platformContext
-        ? overview?.platforms.find((p) => p.platform === platformContext)
-        : null;
-      return (
-        <div className="rounded-2xl border border-dashed border-[#DFDCEB] dark:border-[#2C2740] bg-[#FAF9FC] dark:bg-[#12101A] p-8 sm:p-10 text-center space-y-2.5">
-          <div className="w-11 h-11 rounded-xl bg-[#F1ECFF] dark:bg-[#221B3A] text-[#6D4AFF] dark:text-[#C8B9FF] mx-auto inline-flex items-center justify-center">
-            <BarChart3 className="w-5 h-5" />
-          </div>
-          <h3 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8]">
-            {targetConfig && !targetConfig.isConnected
-              ? isEn
-                ? `${targetConfig.displayName} API is currently Not Connected`
-                : `แพลตฟอร์ม ${targetConfig.displayName} ยังอยู่ในสถานะ Not Connected`
-              : isEn
-                ? 'No ranking entries recorded yet'
-                : 'ยังไม่มีข้อมูลอันดับเพลงในชาร์ตนี้'}
-          </h3>
-          <p className="text-xs text-[#777584] dark:text-[#A19DB2] max-w-lg mx-auto leading-relaxed">
-            {isEn
-              ? 'DICE CHART never invents mock rankings. Connect official YouTube/Spotify API keys on the server or record verified entries via Admin Manual Entry.'
-              : 'DICE CHART แสดงผลเฉพาะข้อมูลจริงเท่านั้น เมื่อเชื่อมต่อ YouTube Data API v3 / Spotify Web API หรือแอดมินบันทึก Manual Entry แล้ว อันดับและสถิติจะแสดงที่นี่ทันที'}
-          </p>
-        </div>
-      );
-    }
-
-    return (
-      <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#ECE9F4] dark:border-[#262235] text-[11px] font-semibold uppercase tracking-wider text-[#777584] dark:text-[#9893AB] bg-[#FAF9FD] dark:bg-[#191625]">
-                <th className="py-3 pl-4 pr-2 w-14 text-center">{isEn ? 'Rank' : 'อันดับ'}</th>
-                <th className="py-3 px-2 w-16 text-center">{isEn ? 'Trend' : 'ขยับ'}</th>
-                <th className="py-3 px-3">{isEn ? 'Song & Artist' : 'เพลง / ศิลปิน'}</th>
-                {!platformContext && (
-                  <th className="py-3 px-3 hidden sm:table-cell">{isEn ? 'Platform' : 'แพลตฟอร์ม'}</th>
-                )}
-                <th className="py-3 px-3 text-right whitespace-nowrap">{isEn ? 'Metric' : 'สถิติล่าสุด'}</th>
-                <th className="py-3 px-3 text-center hidden md:table-cell">Peak</th>
-                <th className="py-3 pr-4 pl-2 text-right">{isEn ? 'Listen' : 'ฟังเพลง'}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F0EEF7] dark:divide-[#231F31] text-xs sm:text-sm">
-              {rows.map((row) => {
-                const externalUrl =
-                  row.platform === 'youtube' ? row.song.youtubeUrl : row.song.spotifyUrl;
-                return (
-                  <tr
-                    key={row.id}
-                    className="hover:bg-[#FAF8FF] dark:hover:bg-[#1C1829] transition-colors"
-                  >
-                    <td className="py-3 pl-4 pr-2 text-center font-bold text-base text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                      #{row.rank}
-                    </td>
-                    <td className="py-3 px-2 text-center">
-                      <RankDeltaBadge rankDelta={row.rankDelta} isNew={row.isNew} />
-                    </td>
-                    <td className="py-3 px-3">
-                      <button
-                        type="button"
-                        onClick={() => onNavigate(`/extension/dice-chart/song/${row.song.slug}`)}
-                        className="flex items-center gap-3 text-left group cursor-pointer"
-                      >
-                        <SongCoverThumb song={row.song} size="sm" />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-[#22212A] dark:text-[#F4F3F8] group-hover:text-[#6D4AFF] dark:group-hover:text-[#B9A7FF] transition-colors truncate">
-                              {row.song.title}
-                            </span>
-                            <EntrySourceBadge entryType={row.entryType} />
-                          </div>
-                          <p className="text-xs text-[#777584] dark:text-[#A19DB2] truncate">
-                            {row.song.artistName} · {row.country} · {row.timeframe}
-                          </p>
-                        </div>
-                      </button>
-                    </td>
-                    {!platformContext && (
-                      <td className="py-3 px-3 hidden sm:table-cell text-xs font-medium text-[#5E5B6C] dark:text-[#C5C0D8] whitespace-nowrap">
-                        {row.platform === 'youtube' ? 'YouTube / YT Music' : 'Spotify'}
-                      </td>
-                    )}
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <div className="font-semibold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                        {formatMetricDisplay(row.metricValue, row.platform)}
-                      </div>
-                      <div className="text-[11px] text-[#777584] dark:text-[#9893AB]">
-                        {row.metricLabel}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 text-center hidden md:table-cell font-medium text-[#5E5B6C] dark:text-[#C5C0D8] tabular-nums">
-                      #{row.peakRank}
-                    </td>
-                    <td className="py-3 pr-4 pl-2 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onNavigate(`/extension/dice-chart/song/${row.song.slug}`)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2E2942] text-xs font-medium text-[#4930A8] dark:text-[#C8B9FF] hover:bg-[#F3EEFF] dark:hover:bg-[#241E38] cursor-pointer"
-                        >
-                          {isEn ? 'Stats' : 'สถิติ'}
-                        </button>
-                        {externalUrl && (
-                          <a
-                            href={externalUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1.5 rounded-lg border border-[#E6E3EF] dark:border-[#2E2942] text-[#5E5B6C] dark:text-[#C5C0D8] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/40 transition-colors"
-                            aria-label={isEn ? 'Open platform link' : 'เปิดลิงก์แพลตฟอร์ม'}
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  };
 
   return (
     <section className="pt-20 sm:pt-28 pb-14 sm:pb-20">
@@ -617,215 +876,27 @@ export function DiceChartPage({
         {/* ================================================================ */}
         {tab === 'overview' && (
           <div className="space-y-6">
-            {/* Summary Metrics (Strict 4 KPIs, tabular-nums, zero fake numbers) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-4 space-y-1">
-                <p className="text-xs font-medium text-[#777584] dark:text-[#A19DB2]">
-                  {isEn ? 'Tracked Songs' : 'เพลงที่ติดตาม'}
-                </p>
-                <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                  {overviewLoading ? '—' : overview?.summary.totalSongs ?? 0}
-                </p>
-                <p className="text-[11px] text-[#8B879B]">
-                  {isEn ? 'Official DICE Discography' : 'ซิงเกิลและเพลงในระบบ'}
-                </p>
+            {overviewLoading && !overview ? (
+              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-10 text-center text-xs text-[#777584] dark:text-[#A19DB2]">
+                {isEn ? 'Loading DICE CHART...' : 'กำลังโหลดชาร์ตเพลงจริง...'}
               </div>
+            ) : (
+              <LiveExternalChartsPanel
+                feeds={overview?.externalCharts || []}
+                isEn={isEn}
+                onNavigate={onNavigate}
+              />
+            )}
 
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-4 space-y-1">
-                <p className="text-xs font-medium text-[#777584] dark:text-[#A19DB2]">
-                  {isEn ? 'Artists & Units' : 'ศิลปินและยูนิต'}
-                </p>
-                <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                  {overviewLoading ? '—' : overview?.summary.totalArtists ?? 0}
-                </p>
-                <p className="text-[11px] text-[#8B879B]">DICE · DICEBLUE · DICERED</p>
-              </div>
-
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-4 space-y-1">
-                <p className="text-xs font-medium text-[#777584] dark:text-[#A19DB2]">
-                  {isEn ? 'API Platforms' : 'การเชื่อมต่อ API'}
-                </p>
-                <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                  {overviewLoading
-                    ? '—'
-                    : `${overview?.summary.connectedPlatforms ?? 0}/${overview?.summary.totalPlatforms ?? 2}`}
-                </p>
-                <p className="text-[11px] text-[#8B879B]">YouTube &amp; Spotify</p>
-              </div>
-
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-4 space-y-1">
-                <p className="text-xs font-medium text-[#777584] dark:text-[#A19DB2]">
-                  {isEn ? 'Chart Entries' : 'รายการอันดับชาร์ต'}
-                </p>
-                <p className="text-2xl font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
-                  {overviewLoading ? '—' : overview?.summary.rankedEntries ?? 0}
-                </p>
-                <p className="text-[11px] text-[#8B879B]">
-                  {isEn ? 'API Sync & Manual Entries' : 'ข้อมูล API และ Manual Entry'}
-                </p>
-              </div>
-            </div>
-
-            {/* Platform Connection Status Cards (YouTube & Spotify Only) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {(overview?.platforms || []).map((plat) => (
-                <div
-                  key={plat.platform}
-                  className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <h2 className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                        {plat.displayName}
-                      </h2>
-                      <PlatformStatusBadge config={plat} isEn={isEn} />
-                    </div>
-                    <p className="text-xs text-[#777584] dark:text-[#A19DB2]">{plat.subtitle}</p>
-                    <p className="text-xs text-[#5E5B6C] dark:text-[#C5C0D8] leading-relaxed">
-                      {plat.connectionNote}
-                    </p>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#F0EEF7] dark:border-[#242033] flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-[#777584] dark:text-[#9893AB] tabular-nums">
-                      {isEn ? 'Interval:' : 'รอบซิงก์:'} {plat.syncIntervalMinutes}m · {plat.countryScope}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`/extension/dice-chart/${plat.platform}`)}
-                      className="inline-flex items-center gap-1 font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] hover:underline cursor-pointer"
-                    >
-                      <span>{isEn ? 'View Chart' : 'ดูชาร์ตแพลตฟอร์มนี้'}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Overall Rankings */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                    {isEn ? 'Overall DICE CHART Rankings' : 'สรุปอันดับเพลง DICE CHART'}
-                  </h2>
-                  <p className="text-xs text-[#777584] dark:text-[#A19DB2]">
-                    {isEn
-                      ? 'Separated cleanly by official platform metrics (YouTube Views vs. Spotify Popularity).'
-                      : 'แสดงอันดับแยกตามแพลตฟอร์มจริง (ไม่นำยอดวิว YouTube มารวมกับ Spotify Popularity)'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/extension/dice-chart/songs')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD6FF] dark:border-[#392E63] bg-[#F5F2FF] dark:bg-[#221B3A] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#EAE3FF] cursor-pointer"
-                >
-                  <span>{isEn ? 'Browse All Songs' : 'ดูฐานข้อมูลเพลงทั้งหมด'}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {renderRankingTable(overview?.topRankings || [])}
-            </div>
-
-            {/* Trending & Fastest Growing */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Trending */}
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8] flex items-center gap-2">
-                    <Flame className="w-4 h-4 text-[#6D4AFF]" />
-                    <span>{isEn ? 'Trending Movers' : 'เพลงอันดับขยับขึ้น / มาใหม่'}</span>
-                  </h3>
-                </div>
-
-                {(overview?.trendingSongs?.length || 0) === 0 ? (
-                  <p className="text-xs text-[#777584] dark:text-[#A19DB2] py-4">
-                    {isEn
-                      ? 'No rank movers recorded yet.'
-                      : 'ยังไม่มีข้อมูลเพลงที่อันดับขยับขึ้นหรือเพลงเข้าชาร์ตใหม่'}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {overview!.trendingSongs.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => onNavigate(`/extension/dice-chart/song/${item.song.slug}`)}
-                        className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border border-[#F0EEF7] dark:border-[#242033] hover:bg-[#FAF8FF] dark:hover:bg-[#1C1829] text-left cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="text-sm font-bold text-[#22212A] dark:text-[#F4F3F8] w-7 tabular-nums">
-                            #{item.rank}
-                          </span>
-                          <SongCoverThumb song={item.song} size="sm" />
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] truncate">
-                              {item.song.title}
-                            </p>
-                            <p className="text-[11px] text-[#777584] dark:text-[#A19DB2]">
-                              {item.platform === 'youtube' ? 'YouTube' : 'Spotify'} · {item.song.artistName}
-                            </p>
-                          </div>
-                        </div>
-                        <RankDeltaBadge rankDelta={item.rankDelta} isNew={item.isNew} />
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Fastest Growing */}
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8] flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-[#6D4AFF]" />
-                    <span>{isEn ? 'Fastest Growing' : 'เพลงที่เติบโตเด่นชัด'}</span>
-                  </h3>
-                </div>
-
-                {(overview?.fastestGrowing?.length || 0) === 0 ? (
-                  <p className="text-xs text-[#777584] dark:text-[#A19DB2] py-4">
-                    {isEn
-                      ? 'Streaming growth metrics appear once API syncs or stats snapshots exist.'
-                      : 'สถิติการเติบโตจะคำนวณเมื่อมีประวัติยอดวิวหรือสถิติจากแพลตฟอร์ม'}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {overview!.fastestGrowing.map((item) => (
-                      <button
-                        key={`${item.song.id}-${item.platform}`}
-                        type="button"
-                        onClick={() => onNavigate(`/extension/dice-chart/song/${item.song.slug}`)}
-                        className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border border-[#F0EEF7] dark:border-[#242033] hover:bg-[#FAF8FF] dark:hover:bg-[#1C1829] text-left cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <SongCoverThumb song={item.song} size="sm" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <p className="text-xs sm:text-sm font-semibold text-[#22212A] dark:text-[#F4F3F8] truncate">
-                                {item.song.title}
-                              </p>
-                              <EntrySourceBadge entryType={item.entryType} />
-                            </div>
-                            <p className="text-[11px] text-[#777584] dark:text-[#A19DB2]">
-                              {item.metricLabel} · {formatMetricDisplay(item.latestValue, item.platform)}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
-                          {item.dailyGrowth !== null
-                            ? `${formatGrowthDisplay(item.dailyGrowth)} / 24h`
-                            : item.weeklyGrowth !== null
-                              ? `${formatGrowthDisplay(item.weeklyGrowth)} / 7d`
-                              : 'Snapshot'}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => onNavigate('/extension/dice-chart/songs')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD6FF] dark:border-[#392E63] bg-[#F5F2FF] dark:bg-[#221B3A] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#EAE3FF] cursor-pointer"
+              >
+                <span>{isEn ? 'Browse DICE Song Database' : 'ดูฐานข้อมูลเพลง DICE ทั้งหมด'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         )}
@@ -837,101 +908,42 @@ export function DiceChartPage({
           <div className="space-y-5">
             <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-base sm:text-lg font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                    {tab === 'youtube' ? 'YouTube / YouTube Music Chart' : 'Spotify Chart'}
-                  </h2>
-                  {platformData?.platform && (
-                    <PlatformStatusBadge config={platformData.platform} isEn={isEn} />
-                  )}
-                </div>
+                <h2 className="text-base sm:text-lg font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                  {tab === 'youtube' ? 'YouTube / YouTube Music Chart' : 'Spotify Chart'}
+                </h2>
                 <p className="text-xs text-[#777584] dark:text-[#A19DB2] tabular-nums">
                   {isEn ? 'Updated:' : 'อัปเดต:'}{' '}
-                  {formatDateTime(platformData?.lastUpdated, isEn)}
+                  {formatDateTime(platformData?.lastUpdated || overview?.lastUpdated, isEn)}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#8B879B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={platformQuery}
-                    onChange={(e) => {
-                      setPlatformQuery(e.target.value);
-                      setPlatformPage(1);
-                    }}
-                    placeholder={isEn ? 'Filter song...' : 'ค้นหาในชาร์ต...'}
-                    className="pl-8 pr-3 py-1.5 rounded-xl border border-[#E6E3EF] dark:border-[#2C2740] bg-[#FAF9FC] dark:bg-[#1A1726] text-xs text-[#22212A] dark:text-[#F4F3F8] focus:outline-none focus:border-[#6D4AFF]"
-                  />
-                </div>
-
-                <select
-                  value={platformCountry}
-                  onChange={(e) => {
-                    setPlatformCountry(e.target.value);
-                    setPlatformPage(1);
-                  }}
-                  aria-label="Country Filter"
-                  className="px-3 py-1.5 rounded-xl border border-[#E6E3EF] dark:border-[#2C2740] bg-[#FAF9FC] dark:bg-[#1A1726] text-xs text-[#22212A] dark:text-[#F4F3F8]"
-                >
-                  <option value="ALL">{isEn ? 'All Countries' : 'ทุกประเทศ'}</option>
-                  <option value="TH">Thailand (TH)</option>
-                  <option value="GLOBAL">Global</option>
-                </select>
-
-                <select
-                  value={platformTimeframe}
-                  onChange={(e) => {
-                    setPlatformTimeframe(e.target.value);
-                    setPlatformPage(1);
-                  }}
-                  aria-label="Timeframe Filter"
-                  className="px-3 py-1.5 rounded-xl border border-[#E6E3EF] dark:border-[#2C2740] bg-[#FAF9FC] dark:bg-[#1A1726] text-xs text-[#22212A] dark:text-[#F4F3F8]"
-                >
-                  <option value="all">{isEn ? 'All Timeframes' : 'ทุกช่วงเวลา'}</option>
-                  <option value="daily">{isEn ? 'Daily' : 'รายวัน (Daily)'}</option>
-                  <option value="weekly">{isEn ? 'Weekly' : 'รายสัปดาห์ (Weekly)'}</option>
-                  <option value="monthly">{isEn ? 'Monthly' : 'รายเดือน (Monthly)'}</option>
-                </select>
-              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('/extension/dice-chart/songs')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD6FF] dark:border-[#392E63] bg-[#F5F2FF] dark:bg-[#221B3A] text-xs font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#EAE3FF] cursor-pointer self-start md:self-auto whitespace-nowrap"
+              >
+                <span>{isEn ? 'Song Database' : 'ฐานข้อมูลเพลง DICE'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {platformLoading ? (
-              <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-10 text-center text-xs text-[#777584]">
-                {isEn ? 'Loading platform chart...' : 'กำลังโหลดข้อมูลชาร์ต...'}
-              </div>
-            ) : (
-              renderRankingTable(platformData?.rankings || [], tab)
-            )}
-
-            {platformData && platformData.total > platformData.limit && (
-              <div className="flex items-center justify-between text-xs text-[#777584] dark:text-[#A19DB2]">
-                <span className="tabular-nums">
-                  {isEn
-                    ? `Page ${platformData.page} of ${Math.ceil(platformData.total / platformData.limit)}`
-                    : `หน้า ${platformData.page} จาก ${Math.ceil(platformData.total / platformData.limit)}`}
-                </span>
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={platformPage <= 1}
-                    onClick={() => setPlatformPage((p) => Math.max(1, p - 1))}
-                    className="p-2 rounded-xl border border-[#E6E3EF] dark:border-[#282438] disabled:opacity-40 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={platformPage * platformData.limit >= platformData.total}
-                    onClick={() => setPlatformPage((p) => p + 1)}
-                    className="p-2 rounded-xl border border-[#E6E3EF] dark:border-[#282438] disabled:opacity-40 cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            )}
+            <LiveExternalChartsPanel
+              feeds={
+                platformData?.externalCharts ||
+                (overview?.externalCharts || []).filter((c) => c.platform === tab)
+              }
+              isEn={isEn}
+              onNavigate={onNavigate}
+              title={
+                tab === 'spotify'
+                  ? isEn
+                    ? 'Spotify Thailand Top Charts'
+                    : 'ชาร์ตเพลง Spotify ประเทศไทย'
+                  : isEn
+                    ? 'YouTube Thailand Daily Top Songs'
+                    : 'ชาร์ตเพลง YouTube ประเทศไทย'
+              }
+            />
           </div>
         )}
 
@@ -1208,7 +1220,11 @@ export function DiceChartPage({
                   {(['youtube', 'spotify'] as const).map((platSlug) => {
                     const summary = songDetail.growthSummary[platSlug];
                     const ranking = songDetail.latestRankings[platSlug];
-                    const platCfg = songDetail.platforms.find((p) => p.platform === platSlug);
+                    const stat = songDetail.latestStats[platSlug];
+                    const historyPoints = songDetail.history[platSlug] || [];
+                    const recentSnapshots = historyPoints.slice(-15).reverse();
+                    const sourceNote = ranking?.sourceNote || stat?.sourceNote;
+
                     return (
                       <div key={platSlug} className="space-y-4">
                         <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] p-5 space-y-4">
@@ -1220,29 +1236,25 @@ export function DiceChartPage({
                               <p className="text-[11px] text-[#777584] dark:text-[#9893AB] tabular-nums">
                                 {summary.latestRecordedAt
                                   ? `${isEn ? 'Updated:' : 'อัปเดต:'} ${formatDateTime(summary.latestRecordedAt, isEn)}`
-                                  : platCfg?.isConnected
-                                    ? isEn
-                                      ? 'Connected · Waiting for next sync'
-                                      : 'Connected · รอรอบซิงก์ข้อมูล'
-                                    : 'Not Connected'}
+                                  : isEn
+                                    ? 'Waiting for next update'
+                                    : 'รอข้อมูลรอบถัดไป'}
                               </p>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <EntrySourceBadge entryType={summary.entryType} />
-                              {platCfg && <PlatformStatusBadge config={platCfg} isEn={isEn} />}
-                            </div>
+                            <EntrySourceBadge entryType={summary.entryType} />
                           </div>
 
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                             <div className="rounded-xl bg-[#FAF9FC] dark:bg-[#1B1826] p-3">
                               <p className="text-[#777584] dark:text-[#9893AB]">
-                                {platSlug === 'youtube'
-                                  ? isEn
-                                    ? 'YouTube Views'
-                                    : 'ยอดวิวล่าสุด'
-                                  : isEn
-                                    ? 'Popularity'
-                                    : 'Spotify Popularity'}
+                                {ranking?.metricLabel ||
+                                  (platSlug === 'youtube'
+                                    ? isEn
+                                      ? 'YouTube Views'
+                                      : 'ยอดวิวล่าสุด'
+                                    : isEn
+                                      ? 'Streams / Popularity'
+                                      : 'ยอดสตรีม / Popularity')}
                               </p>
                               <p className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums mt-0.5">
                                 {formatMetricDisplay(summary.latestValue, platSlug)}
@@ -1251,12 +1263,17 @@ export function DiceChartPage({
 
                             <div className="rounded-xl bg-[#FAF9FC] dark:bg-[#1B1826] p-3">
                               <p className="text-[#777584] dark:text-[#9893AB]">
-                                {isEn ? 'Current / Peak Rank' : 'อันดับ / Peak'}
+                                {isEn ? 'Rank / Peak' : 'อันดับ / Peak'}
                               </p>
                               <p className="text-base font-bold text-[#22212A] dark:text-[#F4F3F8] tabular-nums mt-0.5">
                                 {ranking ? `#${ranking.rank}` : '—'}
                                 {summary.peakRank ? ` (Peak #${summary.peakRank})` : ''}
                               </p>
+                              {ranking?.previousRank ? (
+                                <p className="text-[11px] text-[#777584] dark:text-[#9893AB] tabular-nums mt-0.5">
+                                  {isEn ? `Prev #${ranking.previousRank}` : `ก่อนหน้า #${ranking.previousRank}`}
+                                </p>
+                              ) : null}
                             </div>
 
                             <div className="rounded-xl bg-[#FAF9FC] dark:bg-[#1B1826] p-3 col-span-2 sm:col-span-1">
@@ -1268,13 +1285,112 @@ export function DiceChartPage({
                               </p>
                             </div>
                           </div>
+
+                          {platSlug === 'youtube' &&
+                            stat &&
+                            (stat.youtubeLikes !== null || stat.youtubeComments !== null) && (
+                              <div className="grid grid-cols-2 gap-3 text-xs pt-1 border-t border-[#F0EEF7] dark:border-[#242033]">
+                                <div className="flex items-center justify-between text-[#5E5B6C] dark:text-[#C5C0D8]">
+                                  <span>{isEn ? 'Likes' : 'ยอดถูกใจ (Likes)'}</span>
+                                  <span className="font-semibold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                                    {stat.youtubeLikes !== null ? stat.youtubeLikes.toLocaleString() : '—'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-[#5E5B6C] dark:text-[#C5C0D8]">
+                                  <span>{isEn ? 'Comments' : 'ความคิดเห็น'}</span>
+                                  <span className="font-semibold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                                    {stat.youtubeComments !== null
+                                      ? stat.youtubeComments.toLocaleString()
+                                      : '—'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                          {(summary.entryType || sourceNote) && (
+                            <p className="text-[11px] text-[#777584] dark:text-[#9893AB] pt-2 border-t border-[#F0EEF7] dark:border-[#242033] leading-relaxed">
+                              <span className="font-semibold text-[#5E5B6C] dark:text-[#C5C0D8]">
+                                {summary.entryType === 'manual' ? 'Manual Entry' : 'Official API'}
+                              </span>
+                              {sourceNote ? ` · ${sourceNote}` : ''}
+                            </p>
+                          )}
                         </div>
 
                         <DiceChartGrowthChart
                           platform={platSlug}
-                          points={songDetail.history[platSlug] || []}
+                          points={historyPoints}
                           isEn={isEn}
                         />
+
+                        {/* Ranking & Snapshot History Table */}
+                        <div className="rounded-2xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] overflow-hidden">
+                          <div className="px-4 py-3 border-b border-[#ECE9F4] dark:border-[#242033] flex items-center justify-between gap-2">
+                            <h5 className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
+                              {isEn ? 'Ranking & Snapshot History' : 'ประวัติอันดับและสถิติย้อนหลัง'}
+                            </h5>
+                            <span className="text-[11px] text-[#777584] dark:text-[#9893AB] tabular-nums">
+                              {recentSnapshots.length > 0
+                                ? isEn
+                                  ? `Latest ${recentSnapshots.length}`
+                                  : `ล่าสุด ${recentSnapshots.length} รายการ`
+                                : ''}
+                            </span>
+                          </div>
+
+                          {recentSnapshots.length === 0 ? (
+                            <p className="px-4 py-6 text-center text-xs text-[#777584] dark:text-[#A19DB2]">
+                              {isEn
+                                ? 'No historical snapshots recorded for this period yet.'
+                                : 'ยังไม่มีบันทึกอันดับหรือสถิติย้อนหลังในช่วงเวลานี้'}
+                            </p>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                  <tr className="border-b border-[#F0EEF7] dark:border-[#242033] text-[11px] font-semibold text-[#777584] dark:text-[#9893AB] bg-[#FAF9FD] dark:bg-[#191625]">
+                                    <th className="py-2.5 px-4">{isEn ? 'Date & Time' : 'วันและเวลา'}</th>
+                                    <th className="py-2.5 px-3 text-center">{isEn ? 'Rank' : 'อันดับ'}</th>
+                                    <th className="py-2.5 px-3 text-right">
+                                      {platSlug === 'youtube'
+                                        ? isEn
+                                          ? 'Views'
+                                          : 'ยอดวิว'
+                                        : isEn
+                                          ? 'Streams / Pop.'
+                                          : 'สตรีม / Pop.'}
+                                    </th>
+                                    <th className="py-2.5 px-4 text-right">{isEn ? 'Source' : 'แหล่งข้อมูล'}</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#F0EEF7] dark:divide-[#231F31]">
+                                  {recentSnapshots.map((pt) => (
+                                    <tr key={pt.id} className="hover:bg-[#FAF8FF] dark:hover:bg-[#1C1829]">
+                                      <td className="py-2 px-4 text-[#5E5B6C] dark:text-[#C5C0D8] tabular-nums whitespace-nowrap">
+                                        {formatDateTime(pt.recordedAt, isEn)}
+                                      </td>
+                                      <td className="py-2 px-3 text-center font-semibold text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                                        {pt.rank !== null ? `#${pt.rank}` : '–'}
+                                      </td>
+                                      <td className="py-2 px-3 text-right font-medium text-[#22212A] dark:text-[#F4F3F8] tabular-nums">
+                                        {formatMetricDisplay(pt.metricValue, platSlug)}
+                                      </td>
+                                      <td className="py-2 px-4 text-right whitespace-nowrap">
+                                        {pt.entryType === 'manual' ? (
+                                          <EntrySourceBadge entryType="manual" />
+                                        ) : (
+                                          <span className="text-[11px] text-[#777584] dark:text-[#9893AB]">
+                                            Official API
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

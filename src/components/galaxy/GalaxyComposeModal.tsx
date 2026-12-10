@@ -35,6 +35,7 @@ export function GalaxyComposeModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setErrorMsg(null);
     const cleanName = senderName.trim();
     const cleanMessage = message.trim();
@@ -162,12 +163,6 @@ export function GalaxyComposeModal({
                 </h2>
               </div>
 
-              {errorMsg && (
-                <div className="rounded-xl border border-rose-400/30 bg-rose-500/12 px-3 py-2 text-xs text-rose-100">
-                  {errorMsg}
-                </div>
-              )}
-
               <div className="space-y-1.5 galaxy-stagger-2">
                 <label className="block text-xs text-[#DDD6FE]/85">
                   {isEn ? 'Display Name' : 'ชื่อที่อยากให้แสดง'}
@@ -204,6 +199,15 @@ export function GalaxyComposeModal({
                   className="w-full rounded-xl border border-white/12 bg-white/[0.05] px-3.5 py-2.5 text-sm leading-relaxed text-white placeholder:text-[#C4B5FD]/35 focus:outline-none focus:ring-1 focus:ring-[#9E87FF]/60 transition-shadow"
                 />
               </div>
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-100"
+                >
+                  {errorMsg}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2.5 pt-1 galaxy-stagger-4">
                 <button

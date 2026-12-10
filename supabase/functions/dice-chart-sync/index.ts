@@ -10,6 +10,43 @@ const YOUTUBE_API_KEY = Deno.env.get('YOUTUBE_API_KEY') || '';
 const SPOTIFY_CLIENT_ID = Deno.env.get('SPOTIFY_CLIENT_ID') || '';
 const SPOTIFY_CLIENT_SECRET = Deno.env.get('SPOTIFY_CLIENT_SECRET') || '';
 
+interface HistoryRow {
+  song_id: string;
+  platform_slug: string;
+  metric_value: number | null;
+  recorded_at: string;
+}
+
+function computePeriodGrowth(historyRows: HistoryRow[], latestValue: number | null) {
+  if (latestValue === null || historyRows.length === 0) {
+    return { dailyGrowth: null, weeklyGrowth: null, monthlyGrowth: null };
+  }
+  const now = Date.now();
+  const findClosestBefore = (msAgo: number): number | null => {
+    const target = now - msAgo;
+    let best: HistoryRow | null = null;
+    for (const pt of historyRows) {
+      if (pt.metric_value === null) continue;
+      const t = new Date(pt.recorded_at).getTime();
+      if (!Number.isFinite(t)) continue;
+      if (t <= target && (!best || t > new Date(best.recorded_at).getTime())) {
+        best = pt;
+      }
+    }
+    return best?.metric_value ?? null;
+  };
+
+  const dayAgo = findClosestBefore(24 * 3600_000);
+  const weekAgo = findClosestBefore(7 * 24 * 3600_000);
+  const monthAgo = findClosestBefore(30 * 24 * 3600_000);
+
+  return {
+    dailyGrowth: dayAgo !== null ? latestValue - dayAgo : null,
+    weeklyGrowth: weekAgo !== null ? latestValue - weekAgo : null,
+    monthlyGrowth: monthAgo !== null ? latestValue - monthAgo : null,
+  };
+}
+
 async function fetchWithRetry(url: string, init?: RequestInit, retries = 2): Promise<Response> {
   let lastError: unknown;
   for (let i = 0; i <= retries; i += 1) {
@@ -29,7 +66,7 @@ async function fetchWithRetry(url: string, init?: RequestInit, retries = 2): Pro
   throw lastError instanceof Error ? lastError : new Error('Request failed');
 }
 
-Deno.serve(async (req) => {
+Deno.serve(async (_req) => {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     return new Response(JSON.stringify({ ok: false, error: 'SUPABASE_NOT_CONFIGURED' }), {
       status: 500,
@@ -40,11 +77,21 @@ Deno.serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   const nowIso = new Date().toISOString();
 
-  const [{ data: platforms }, { data: links }] = await Promise.all([
+  const [
+    { data: platforms },
+    { data: links },
+    { data: songs },
+    { data: existingRankings },
+    { data: existingHistory },
+  ] = await Promise.all([
     supabase.from('platforms').select('*'),
     supabase.from('song_platform_links').select('*').eq('is_active', true),
+    supabase.from('songs').select('id, cover_url'),
+    supabase.from('chart_rankings').select('*').eq('entry_type', 'api'),
+    supabase.from('chart_history').select('song_id, platform_slug, metric_value, recorded_at'),
   ]);
 
+  const songMap = new Map((songs || []).map((s) => [s.id as string, s]));
   const summary: Record<string, unknown> = {};
 
   // 1. YouTube Data API v3
@@ -68,37 +115,107 @@ Deno.serve(async (req) => {
       summary.youtube = 'not_connected';
     } else {
       const ytLinks = (links || []).filter((l) => l.platform_slug === 'youtube' && l.platform_track_id);
-      const videoIds = ytLinks.map((l) => l.platform_track_id).slice(0, 50);
-      if (videoIds.length > 0) {
+      const videoIds = ytLinks
+        .map((l) => l.platform_track_id as string)
+        .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id));
+      if (videoIds.length === 0) {
+        await supabase
+          .from('platforms')
+          .update({
+            last_synced_at: nowIso,
+            last_status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          })
+          .eq('slug', 'youtube');
+        await supabase.from('sync_logs').insert({
+          id: `log-yt-${Date.now()}`,
+          platform_slug: 'youtube',
+          status: 'skipped',
+          trigger_type: 'scheduled',
+          songs_processed: 0,
+          records_updated: 0,
+          message: 'YouTube API connected but no songs have a YouTube Video ID linked',
+          created_at: nowIso,
+        });
+        summary.youtube = 'no_linked_songs';
+      } else {
         try {
-          const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${encodeURIComponent(
-            videoIds.join(',')
-          )}&key=${encodeURIComponent(YOUTUBE_API_KEY)}`;
-          const res = await fetchWithRetry(url);
-          if (!res.ok) throw new Error(`YouTube API HTTP ${res.status}`);
-          const payload = await res.json();
-          const items = Array.isArray(payload.items) ? payload.items : [];
-          let updated = 0;
+          const fetchedItems: Array<{
+            id: string;
+            statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+            snippet?: {
+              thumbnails?: {
+                maxres?: { url?: string };
+                high?: { url?: string };
+                medium?: { url?: string };
+              };
+            };
+          }> = [];
 
-          const ranked = items
-            .map((vid: { id: string; statistics?: { viewCount?: string; likeCount?: string; commentCount?: string } }) => {
+          for (let i = 0; i < videoIds.length; i += 50) {
+            const batch = videoIds.slice(i, i + 50);
+            const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${encodeURIComponent(
+              batch.join(',')
+            )}&key=${encodeURIComponent(YOUTUBE_API_KEY)}`;
+            const res = await fetchWithRetry(url);
+            if (!res.ok) throw new Error(`YouTube API HTTP ${res.status}`);
+            const payload = await res.json();
+            if (Array.isArray(payload.items)) {
+              fetchedItems.push(...payload.items);
+            }
+          }
+
+          let updated = 0;
+          const ranked = fetchedItems
+            .map((vid) => {
               const link = ytLinks.find((l) => l.platform_track_id === vid.id);
-              const views = Number(vid.statistics?.viewCount || 0);
-              return link
-                ? {
-                    songId: link.song_id,
-                    views,
-                    likes: Number(vid.statistics?.likeCount || 0),
-                    comments: Number(vid.statistics?.commentCount || 0),
-                  }
-                : null;
+              if (!link) return null;
+              const thumb =
+                vid.snippet?.thumbnails?.maxres?.url ||
+                vid.snippet?.thumbnails?.high?.url ||
+                vid.snippet?.thumbnails?.medium?.url ||
+                null;
+              return {
+                songId: link.song_id as string,
+                views: Number(vid.statistics?.viewCount || 0),
+                likes: Number(vid.statistics?.likeCount || 0),
+                comments: Number(vid.statistics?.commentCount || 0),
+                thumbnail: thumb,
+              };
             })
-            .filter(Boolean)
-            .sort((a: { views: number }, b: { views: number }) => b.views - a.views);
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .sort((a, b) => b.views - a.views);
+
+          const ytPrevRankings = (existingRankings || []).filter(
+            (r) => r.platform_slug === 'youtube'
+          );
 
           for (let i = 0; i < ranked.length; i += 1) {
             const row = ranked[i];
-            if (!row) continue;
+            const newRank = i + 1;
+            const prevRow = ytPrevRankings.find((r) => r.song_id === row.songId);
+            const previousRank = prevRow ? (prevRow.rank as number) : null;
+            const peakRank = prevRow ? Math.min(prevRow.peak_rank as number, newRank) : newRank;
+            const rankDelta = previousRank !== null ? previousRank - newRank : null;
+
+            const songHist = (existingHistory || []).filter(
+              (h) => h.song_id === row.songId && h.platform_slug === 'youtube'
+            ) as HistoryRow[];
+            const growth = computePeriodGrowth(songHist, row.views);
+
+            const songMeta = songMap.get(row.songId);
+            if (
+              row.thumbnail &&
+              songMeta &&
+              (!songMeta.cover_url || String(songMeta.cover_url).startsWith('/src/assets/'))
+            ) {
+              await supabase
+                .from('songs')
+                .update({ cover_url: row.thumbnail, updated_at: nowIso })
+                .eq('id', row.songId);
+            }
+
             await supabase.from('streaming_statistics').insert({
               id: `stat-yt-${row.songId}-${Date.now()}-${i}`,
               song_id: row.songId,
@@ -107,6 +224,9 @@ Deno.serve(async (req) => {
               youtube_views: row.views,
               youtube_likes: row.likes,
               youtube_comments: row.comments,
+              daily_growth: growth.dailyGrowth,
+              weekly_growth: growth.weeklyGrowth,
+              monthly_growth: growth.monthlyGrowth,
               entry_type: 'api',
               source_note: 'YouTube Data API v3',
             });
@@ -114,9 +234,27 @@ Deno.serve(async (req) => {
               id: `hist-yt-${row.songId}-${Date.now()}-${i}`,
               song_id: row.songId,
               platform_slug: 'youtube',
-              rank: i + 1,
+              rank: newRank,
               metric_value: row.views,
               entry_type: 'api',
+              recorded_at: nowIso,
+            });
+            await supabase.from('chart_rankings').upsert({
+              id: `rank-yt-api-${row.songId}`,
+              song_id: row.songId,
+              platform_slug: 'youtube',
+              chart_category: 'YouTube Views Ranking',
+              country: ytPlatform.country_scope || 'TH',
+              timeframe: 'daily',
+              rank: newRank,
+              previous_rank: previousRank,
+              peak_rank: peakRank,
+              rank_delta: rankDelta,
+              is_new: !prevRow,
+              entry_type: 'api',
+              metric_label: 'YouTube Views',
+              metric_value: row.views,
+              source_note: 'YouTube Data API v3',
               recorded_at: nowIso,
             });
             updated += 1;
@@ -172,11 +310,44 @@ Deno.serve(async (req) => {
         .from('platforms')
         .update({ last_status: 'not_connected', last_error: null, updated_at: nowIso })
         .eq('slug', 'spotify');
+      await supabase.from('sync_logs').insert({
+        id: `log-sp-${Date.now()}`,
+        platform_slug: 'spotify',
+        status: 'skipped',
+        trigger_type: 'scheduled',
+        songs_processed: 0,
+        records_updated: 0,
+        message: 'Spotify client credentials are not configured',
+        created_at: nowIso,
+      });
       summary.spotify = 'not_connected';
     } else {
       const spLinks = (links || []).filter((l) => l.platform_slug === 'spotify' && l.platform_track_id);
-      const trackIds = spLinks.map((l) => l.platform_track_id).slice(0, 50);
-      if (trackIds.length > 0) {
+      const trackIds = spLinks
+        .map((l) => l.platform_track_id as string)
+        .filter((id) => /^[a-zA-Z0-9]{22}$/.test(id));
+      if (trackIds.length === 0) {
+        await supabase
+          .from('platforms')
+          .update({
+            last_synced_at: nowIso,
+            last_status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          })
+          .eq('slug', 'spotify');
+        await supabase.from('sync_logs').insert({
+          id: `log-sp-${Date.now()}`,
+          platform_slug: 'spotify',
+          status: 'skipped',
+          trigger_type: 'scheduled',
+          songs_processed: 0,
+          records_updated: 0,
+          message: 'Spotify API connected but no songs have a Spotify Track ID linked',
+          created_at: nowIso,
+        });
+        summary.spotify = 'no_linked_songs';
+      } else {
         try {
           const basic = btoa(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`);
           const tokenRes = await fetchWithRetry('https://accounts.spotify.com/api/token', {
@@ -191,42 +362,136 @@ Deno.serve(async (req) => {
           const tokenData = await tokenRes.json();
           const accessToken = tokenData.access_token;
 
-          const tracksRes = await fetchWithRetry(
-            `https://api.spotify.com/v1/tracks?ids=${encodeURIComponent(trackIds.join(','))}&market=TH`,
-            { headers: { Authorization: `Bearer ${accessToken}` } }
-          );
-          if (!tracksRes.ok) throw new Error(`Spotify Tracks HTTP ${tracksRes.status}`);
-          const tracksPayload = await tracksRes.json();
-          const tracks = Array.isArray(tracksPayload.tracks) ? tracksPayload.tracks.filter(Boolean) : [];
-          let updated = 0;
+          await supabase
+            .from('api_connections')
+            .update({ last_token_refreshed_at: nowIso, updated_at: nowIso })
+            .eq('platform_slug', 'spotify');
 
-          const ranked = tracks
-            .map((t: { id: string; popularity?: number }) => {
+          const fetchedTracks: Array<{
+            id: string;
+            popularity?: number | null;
+            external_urls?: { spotify?: string };
+            album?: { images?: Array<{ url?: string }> };
+          }> = [];
+
+          const market = encodeURIComponent(spPlatform.country_scope || 'TH');
+          for (let i = 0; i < trackIds.length; i += 4) {
+            const chunk = trackIds.slice(i, i + 4);
+            const items = await Promise.all(
+              chunk.map(async (id) => {
+                let res = await fetchWithRetry(
+                  `https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}?market=${market}`,
+                  { headers: { Authorization: `Bearer ${accessToken}` } }
+                );
+                if (res.status === 400 || res.status === 403) {
+                  res = await fetchWithRetry(
+                    `https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`,
+                    { headers: { Authorization: `Bearer ${accessToken}` } }
+                  );
+                }
+                if (!res.ok) return null;
+                return (await res.json()) as {
+                  id: string;
+                  popularity?: number | null;
+                  external_urls?: { spotify?: string };
+                  album?: { images?: Array<{ url?: string }> };
+                };
+              })
+            );
+            for (const trk of items) {
+              if (trk) fetchedTracks.push(trk);
+            }
+          }
+
+          let updated = 0;
+          const ranked = fetchedTracks
+            .map((t) => {
               const link = spLinks.find((l) => l.platform_track_id === t.id);
-              return link ? { songId: link.song_id, popularity: Number(t.popularity ?? 0) } : null;
+              if (!link || typeof t.popularity !== 'number') return null;
+              return {
+                songId: link.song_id as string,
+                popularity: t.popularity,
+                coverUrl: t.album?.images?.[0]?.url || null,
+                externalUrl: t.external_urls?.spotify || null,
+                linkId: link.id as string,
+                currentExternalUrl: (link.external_url as string) || '',
+              };
             })
-            .filter(Boolean)
-            .sort((a: { popularity: number }, b: { popularity: number }) => b.popularity - a.popularity);
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .sort((a, b) => b.popularity - a.popularity);
+
+          const spPrevRankings = (existingRankings || []).filter(
+            (r) => r.platform_slug === 'spotify'
+          );
 
           for (let i = 0; i < ranked.length; i += 1) {
             const row = ranked[i];
-            if (!row) continue;
+            const newRank = i + 1;
+            const prevRow = spPrevRankings.find((r) => r.song_id === row.songId);
+            const previousRank = prevRow ? (prevRow.rank as number) : null;
+            const peakRank = prevRow ? Math.min(prevRow.peak_rank as number, newRank) : newRank;
+            const rankDelta = previousRank !== null ? previousRank - newRank : null;
+
+            const songHist = (existingHistory || []).filter(
+              (h) => h.song_id === row.songId && h.platform_slug === 'spotify'
+            ) as HistoryRow[];
+            const growth = computePeriodGrowth(songHist, row.popularity);
+
+            const songMeta = songMap.get(row.songId);
+            if (
+              row.coverUrl &&
+              songMeta &&
+              (!songMeta.cover_url || String(songMeta.cover_url).startsWith('/src/assets/'))
+            ) {
+              await supabase
+                .from('songs')
+                .update({ cover_url: row.coverUrl, updated_at: nowIso })
+                .eq('id', row.songId);
+            }
+            if (row.externalUrl && !row.currentExternalUrl) {
+              await supabase
+                .from('song_platform_links')
+                .update({ external_url: row.externalUrl, updated_at: nowIso })
+                .eq('id', row.linkId);
+            }
+
             await supabase.from('streaming_statistics').insert({
               id: `stat-sp-${row.songId}-${Date.now()}-${i}`,
               song_id: row.songId,
               platform_slug: 'spotify',
               recorded_at: nowIso,
               spotify_popularity: row.popularity,
+              daily_growth: growth.dailyGrowth,
+              weekly_growth: growth.weeklyGrowth,
+              monthly_growth: growth.monthlyGrowth,
               entry_type: 'api',
-              source_note: 'Spotify Web API',
+              source_note: 'Spotify Web API (Popularity 0-100)',
             });
             await supabase.from('chart_history').insert({
               id: `hist-sp-${row.songId}-${Date.now()}-${i}`,
               song_id: row.songId,
               platform_slug: 'spotify',
-              rank: i + 1,
+              rank: newRank,
               metric_value: row.popularity,
               entry_type: 'api',
+              recorded_at: nowIso,
+            });
+            await supabase.from('chart_rankings').upsert({
+              id: `rank-sp-api-${row.songId}`,
+              song_id: row.songId,
+              platform_slug: 'spotify',
+              chart_category: 'Spotify Popularity Index',
+              country: spPlatform.country_scope || 'TH',
+              timeframe: 'daily',
+              rank: newRank,
+              previous_rank: previousRank,
+              peak_rank: peakRank,
+              rank_delta: rankDelta,
+              is_new: !prevRow,
+              entry_type: 'api',
+              metric_label: 'Popularity Index',
+              metric_value: row.popularity,
+              source_note: 'Spotify Web API',
               recorded_at: nowIso,
             });
             updated += 1;
@@ -258,6 +523,16 @@ Deno.serve(async (req) => {
             .from('platforms')
             .update({ last_status: 'error', last_error: msg, updated_at: nowIso })
             .eq('slug', 'spotify');
+          await supabase.from('sync_logs').insert({
+            id: `log-sp-${Date.now()}`,
+            platform_slug: 'spotify',
+            status: 'error',
+            trigger_type: 'scheduled',
+            songs_processed: trackIds.length,
+            records_updated: 0,
+            message: msg,
+            created_at: nowIso,
+          });
           summary.spotify = { error: msg };
         }
       }

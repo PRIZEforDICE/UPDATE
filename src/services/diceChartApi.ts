@@ -8,6 +8,7 @@ import type {
   DiceChartRankingRecord,
   DiceChartSong,
   DiceChartSongDetailResponse,
+  DiceChartSyncItemResult,
 } from '../types/diceChart';
 
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
@@ -42,6 +43,7 @@ export async function fetchDiceChartPlatform(
     q?: string;
     country?: string;
     timeframe?: string;
+    category?: string;
     page?: number;
     limit?: number;
   }
@@ -50,6 +52,7 @@ export async function fetchDiceChartPlatform(
   if (params?.q) search.set('q', params.q);
   if (params?.country) search.set('country', params.country);
   if (params?.timeframe) search.set('timeframe', params.timeframe);
+  if (params?.category) search.set('category', params.category);
   if (params?.page) search.set('page', String(params.page));
   if (params?.limit) search.set('limit', String(params.limit));
   const qs = search.toString();
@@ -280,11 +283,36 @@ export async function deleteManualRankingEntry(
 export async function triggerDiceChartSync(
   token: string | null,
   platform: DiceChartPlatformSlug | 'all' = 'all'
-): Promise<{ ok: boolean; results: Array<{ platform: string; status: string; message: string }> }> {
+): Promise<{
+  ok: boolean;
+  syncedAt?: string;
+  results: DiceChartSyncItemResult[];
+  resultsByPlatform?: Record<string, DiceChartSyncItemResult>;
+}> {
   const res = await fetch('/api/admin/dice-chart/sync', {
     method: 'POST',
     headers: authHeaders(token),
     body: JSON.stringify({ platform }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function triggerDiceChartAutoDiscover(
+  token: string | null,
+  options?: { platform?: DiceChartPlatformSlug | 'all'; overwrite?: boolean }
+): Promise<{
+  ok: boolean;
+  youtubeLinked: number;
+  spotifyLinked: number;
+  details: string[];
+}> {
+  const res = await fetch('/api/admin/dice-chart/auto-discover', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      platform: options?.platform || 'all',
+      overwrite: Boolean(options?.overwrite),
+    }),
   });
   return parseJsonOrThrow(res);
 }

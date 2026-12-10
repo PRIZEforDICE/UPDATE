@@ -76,10 +76,15 @@ function getRingOrbitSpeed(ringIdx: number): number {
   return Number((0.000056 * Math.pow(BASE_RING_RADIUS / r, 0.45)).toFixed(6));
 }
 
+const SPREAD_SLOT_CACHE = new Map<number, number[]>();
+
 function pickSpreadSlotOrder(capacity: number): number[] {
+  if (capacity <= 0) return [0];
+  const cached = SPREAD_SLOT_CACHE.get(capacity);
+  if (cached) return cached;
+
   const order: number[] = [];
   const used = new Set<number>();
-  if (capacity <= 0) return [0];
   order.push(0);
   used.add(0);
 
@@ -102,6 +107,7 @@ function pickSpreadSlotOrder(capacity: number): number[] {
     order.push(bestSlot);
     used.add(bestSlot);
   }
+  SPREAD_SLOT_CACHE.set(capacity, order);
   return order;
 }
 
@@ -110,14 +116,18 @@ const SIZE_VARIETY_CURVE = [0.88, 0.98, 1.08, 0.92, 1.04, 0.95, 1.1, 0.9, 1.01];
 function generateOrbitalPlacement(index: number) {
   const minInitialRings = 6;
   const counts: number[] = Array(minInitialRings).fill(0);
+  let totalCap = 0;
+  for (let r = 0; r < minInitialRings; r++) {
+    totalCap += getRingCapacity(r);
+  }
+
   let assignedRing = 0;
-  let assignedSlot = 0;
+  let assignedSlotIdx = 0;
 
   for (let i = 0; i <= index; i++) {
     // Expand outer ring whenever existing rings pass ~65% capacity
-    const totalCap = counts.reduce((acc, _c, rIdx) => acc + getRingCapacity(rIdx), 0);
-    const totalUsed = i;
-    if (totalUsed >= Math.floor(totalCap * 0.65)) {
+    if (i >= Math.floor(totalCap * 0.65)) {
+      totalCap += getRingCapacity(counts.length);
       counts.push(0);
     }
 
@@ -136,18 +146,19 @@ function generateOrbitalPlacement(index: number) {
 
     // If every ring happened to be full, open one more outer ring
     if (lowestFillRatio === Infinity) {
+      chosenRing = counts.length;
+      totalCap += getRingCapacity(chosenRing);
       counts.push(0);
-      chosenRing = counts.length - 1;
     }
 
-    const slotOrder = pickSpreadSlotOrder(getRingCapacity(chosenRing));
-    const slotWithinRing = slotOrder[counts[chosenRing]] ?? 0;
-    counts[chosenRing] += 1;
     assignedRing = chosenRing;
-    assignedSlot = slotWithinRing;
+    assignedSlotIdx = counts[chosenRing];
+    counts[chosenRing] += 1;
   }
 
   const cap = getRingCapacity(assignedRing);
+  const slotOrder = pickSpreadSlotOrder(cap);
+  const assignedSlot = slotOrder[assignedSlotIdx] ?? 0;
   const phaseOffset = (assignedRing * 2.399963) % (Math.PI * 2);
   const orbitRadius = getRingRadius(assignedRing);
   const orbitAngle = Number(
@@ -975,7 +986,17 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
   app.post('/api/galaxy/messages', async (req: Request, res: Response) => {
     try {
       const ip = getClientIp(req);
-      if (!checkRateLimit(`galaxy-post:${ip}`, 30, 10 * 60 * 1000)) {
+      const member = await resolveOptionalMember(req).catch(() => null);
+      const isAmbiguousIp =
+        !ip ||
+        ip === 'unknown' ||
+        ip === '127.0.0.1' ||
+        ip === '::1' ||
+        ip === '::ffff:127.0.0.1';
+      const rateLimitKey = isAmbiguousIp
+        ? `galaxy-post:${member?.id || crypto.createHash('sha1').update(`${ip}:${req.headers['user-agent'] || ''}`).digest('hex').slice(0, 12)}`
+        : `galaxy-post:${ip}`;
+      if (!checkRateLimit(rateLimitKey, 30, 10 * 60 * 1000)) {
         res.status(429).json({ error: 'RATE_LIMITED' });
         return;
       }
@@ -991,7 +1012,6 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
         return;
       }
 
-      const member = await resolveOptionalMember(req).catch(() => null);
       const sb = await checkSupabaseReady(false);
       const twoMinAgo = Date.now() - 2 * 60 * 1000;
 
@@ -1053,25 +1073,36 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
           createdAt: nowIso,
         };
 
-        const { error } = await withTimeout(
-          sb.from('galaxy_messages').insert({
-            id: newStar.id,
-            sender_name: newStar.senderName,
-            message: newStar.message,
-            dice_face: newStar.diceFace,
-            orbit_radius: newStar.orbitRadius,
-            orbit_angle: newStar.orbitAngle,
-            orbit_speed: newStar.orbitSpeed,
-            star_size: newStar.starSize,
-            color_tone: newStar.colorTone,
-            member_id: newStar.memberId,
-            is_sample: false,
-            is_hidden: false,
-            created_at: nowIso,
-          }),
+        const insertPayload = {
+          id: newStar.id,
+          sender_name: newStar.senderName,
+          message: newStar.message,
+          dice_face: newStar.diceFace,
+          orbit_radius: newStar.orbitRadius,
+          orbit_angle: newStar.orbitAngle,
+          orbit_speed: newStar.orbitSpeed,
+          star_size: newStar.starSize,
+          color_tone: newStar.colorTone,
+          member_id: newStar.memberId,
+          is_sample: false,
+          is_hidden: false,
+          created_at: nowIso,
+        };
+
+        let { error } = await withTimeout(
+          sb.from('galaxy_messages').insert(insertPayload),
           8000,
           'GALAXY_INSERT_TIMEOUT'
         );
+        if (error && String((error as { code?: unknown }).code || '') === '23503' && newStar.memberId) {
+          newStar.memberId = null;
+          const retry = await withTimeout(
+            sb.from('galaxy_messages').insert({ ...insertPayload, member_id: null }),
+            8000,
+            'GALAXY_INSERT_TIMEOUT'
+          );
+          error = retry.error;
+        }
         if (error) {
           console.error('[Galaxy] Supabase insert error:', error.message);
           res.status(500).json({ error: 'FAILED_TO_SAVE_GALAXY_MESSAGE' });
@@ -1086,13 +1117,20 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
                 messagesCache.messages.length > 0)
           );
           const current = await readFallbackStore(!hasHydratedFallback);
+          if (
+            lastKnownGoodFallbackMessages &&
+            current.messages.length < lastKnownGoodFallbackMessages.length &&
+            current.messages.every((m) => m.isSample)
+          ) {
+            current.messages = [...lastKnownGoodFallbackMessages];
+          }
           if (current.messages.length > 0) {
             lastKnownGoodFallbackMessages = current.messages;
           }
           duplicateHit = current.messages.some(
             (m) =>
-              m.senderName.trim().toLowerCase() === senderName.toLowerCase() &&
-              m.message.trim() === message &&
+              String(m.senderName || '').trim().toLowerCase() === senderName.toLowerCase() &&
+              String(m.message || '').trim() === message &&
               new Date(m.createdAt).getTime() >= twoMinAgo
           );
           if (duplicateHit) return;

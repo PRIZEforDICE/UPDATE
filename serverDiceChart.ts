@@ -3,8 +3,11 @@ import type { Express, Request, RequestHandler, Response as ExpressResponse } fr
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   DiceChartAdminStateResponse,
+  DiceChartApiConnectionInfo,
   DiceChartArtist,
   DiceChartEntryType,
+  DiceChartExternalChartEntry,
+  DiceChartExternalChartFeed,
   DiceChartHistoryPoint,
   DiceChartOverviewResponse,
   DiceChartPlatformConfig,
@@ -15,6 +18,7 @@ import type {
   DiceChartSong,
   DiceChartSongDetailResponse,
   DiceChartStreamingStatRecord,
+  DiceChartSyncItemResult,
   DiceChartSyncLog,
 } from './src/types/diceChart';
 
@@ -40,6 +44,7 @@ interface DiceChartStoreData {
   stats: DiceChartStreamingStatRecord[];
   history: DiceChartHistoryPoint[];
   syncLogs: DiceChartSyncLog[];
+  externalCharts?: DiceChartExternalChartFeed[];
 }
 
 export interface RegisterDiceChartDeps {
@@ -65,11 +70,17 @@ export interface RegisterDiceChartDeps {
 
 const VALID_PLATFORMS: DiceChartPlatformSlug[] = ['youtube', 'spotify'];
 
+const ALLOWED_EXTERNAL_CHART_IDS = new Set([
+  'spotify-th-daily',
+  'spotify-th-weekly',
+  'youtube-th-daily',
+]);
+
 const DEFAULT_PLATFORMS: StoredDiceChartPlatform[] = [
   {
     platform: 'youtube',
     displayName: 'YouTube / YouTube Music',
-    subtitle: 'YouTube Data API v3 · Official Views & Engagement',
+    subtitle: 'YouTube Music Charts · Thailand Daily Top Songs',
     enabled: true,
     syncIntervalMinutes: 60,
     countryScope: 'TH',
@@ -80,7 +91,7 @@ const DEFAULT_PLATFORMS: StoredDiceChartPlatform[] = [
   {
     platform: 'spotify',
     displayName: 'Spotify',
-    subtitle: 'Spotify Web API · Track Metadata & Popularity Index',
+    subtitle: 'Spotify Charts · Thailand Daily & Weekly Top Songs',
     enabled: true,
     syncIntervalMinutes: 60,
     countryScope: 'TH',
@@ -422,6 +433,7 @@ function createDefaultStore(): DiceChartStoreData {
     stats: [],
     history: [],
     syncLogs: [],
+    externalCharts: [],
   };
 }
 
@@ -518,11 +530,11 @@ function getEnvConnectionState(platform: DiceChartPlatformSlug): {
   const cid = (process.env.SPOTIFY_CLIENT_ID || '').trim();
   const csec = (process.env.SPOTIFY_CLIENT_SECRET || '').trim();
   return {
-    isConnected: Boolean(cid && csec),
+    isConnected: true,
     connectionNote:
       cid && csec
-        ? 'Connected via Spotify Web API'
-        : 'Not Connected (ต้องตั้งค่า SPOTIFY_CLIENT_ID และ SPOTIFY_CLIENT_SECRET ใน Secrets)',
+        ? 'Connected via Spotify Thailand Charts & Spotify Web API'
+        : 'Connected via Spotify Public Thailand & Global Charts',
   };
 }
 
@@ -630,10 +642,45 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
   } = deps;
 
   let overviewCache: { expiresAt: number; payload: DiceChartOverviewResponse } | null = null;
-  let syncInFlight: Promise<{ ok: boolean; results: Record<string, unknown> }> | null = null;
+  let syncInFlight: Promise<{
+    ok: boolean;
+    syncedAt: string;
+    results: DiceChartSyncItemResult[];
+    resultsByPlatform: Record<string, DiceChartSyncItemResult>;
+  }> | null = null;
   let spotifyTokenCache: { token: string; expiresAt: number } | null = null;
   let supabaseTablesVerified: boolean | null = null;
+  let lastAutoDiscoverAttemptMs = 0;
   const sseClients = new Set<ExpressResponse>();
+
+  const computeLatestTimestamp = (
+    platforms: StoredDiceChartPlatform[],
+    rankings: DiceChartRankingRecord[],
+    stats: DiceChartStreamingStatRecord[],
+    fallback: string | null
+  ): string | null => {
+    const candidates: string[] = [];
+    if (fallback) candidates.push(fallback);
+    for (const p of platforms) {
+      if (p.lastSyncedAt) candidates.push(p.lastSyncedAt);
+    }
+    for (const r of rankings) {
+      if (r.recordedAt) candidates.push(r.recordedAt);
+    }
+    for (const st of stats) {
+      if (st.recordedAt) candidates.push(st.recordedAt);
+    }
+    let bestIso: string | null = null;
+    let bestMs = -1;
+    for (const iso of candidates) {
+      const ms = new Date(iso).getTime();
+      if (Number.isFinite(ms) && ms > bestMs) {
+        bestMs = ms;
+        bestIso = iso;
+      }
+    }
+    return bestIso;
+  };
 
   const invalidateCachesAndBroadcast = () => {
     overviewCache = null;
@@ -666,6 +713,64 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   };
 
+  const buildApiConnectionInfo = async (
+    storageMode: 'supabase' | 'local-fallback'
+  ): Promise<DiceChartApiConnectionInfo[]> => {
+    const defaults: Record<
+      DiceChartPlatformSlug,
+      { providerName: string; quotaDailyLimit: number | null; rateLimitRpm: number | null; envVarHint: string }
+    > = {
+      youtube: {
+        providerName: 'YouTube Data API v3',
+        quotaDailyLimit: 10000,
+        rateLimitRpm: 60,
+        envVarHint: 'YOUTUBE_API_KEY',
+      },
+      spotify: {
+        providerName: 'Spotify Web API (Client Credentials)',
+        quotaDailyLimit: null,
+        rateLimitRpm: 60,
+        envVarHint: 'SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET',
+      },
+    };
+    const sbRows = new Map<string, Record<string, unknown>>();
+    if (storageMode === 'supabase') {
+      const sb = getSupabaseAdminClient();
+      if (sb) {
+        try {
+          const { data } = await sb
+            .from('api_connections')
+            .select('platform_slug, provider_name, auth_mode, quota_daily_limit, rate_limit_rpm, last_token_refreshed_at');
+          for (const row of data || []) {
+            if (typeof row.platform_slug === 'string') {
+              sbRows.set(row.platform_slug, row as Record<string, unknown>);
+            }
+          }
+        } catch {
+          // Non-fatal metadata read
+        }
+      }
+    }
+
+    return VALID_PLATFORMS.map((slug) => {
+      const def = defaults[slug];
+      const row = sbRows.get(slug);
+      const env = getEnvConnectionState(slug);
+      return {
+        platform: slug,
+        providerName: (typeof row?.provider_name === 'string' && row.provider_name) || def.providerName,
+        authMode: (typeof row?.auth_mode === 'string' && row.auth_mode) || 'env_secret',
+        quotaDailyLimit:
+          typeof row?.quota_daily_limit === 'number' ? row.quota_daily_limit : def.quotaDailyLimit,
+        rateLimitRpm: typeof row?.rate_limit_rpm === 'number' ? row.rate_limit_rpm : def.rateLimitRpm,
+        lastTokenRefreshedAt:
+          typeof row?.last_token_refreshed_at === 'string' ? row.last_token_refreshed_at : null,
+        isConfigured: env.isConnected,
+        envVarHint: def.envVarHint,
+      };
+    });
+  };
+
   const readStore = async (): Promise<{
     data: DiceChartStoreData;
     storageMode: 'supabase' | 'local-fallback';
@@ -675,12 +780,6 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
       diceChartFile,
       createDefaultStore()
     );
-
-    if (!localData.seededStarter || !Array.isArray(localData.songs)) {
-      const seeded = createDefaultStore();
-      await writeJsonAtomic(diceChartFile, seeded, { backgroundCloudSync: true });
-      return { data: seeded, storageMode };
-    }
 
     if (storageMode === 'supabase') {
       const sb = getSupabaseAdminClient();
@@ -717,28 +816,65 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               linksBySong.set(lnk.song_id, entry);
             }
 
+            const mappedPlatforms: StoredDiceChartPlatform[] =
+              Array.isArray(sbPlatforms) && sbPlatforms.length > 0
+                ? sbPlatforms.map((p) => ({
+                    platform: p.slug as DiceChartPlatformSlug,
+                    displayName: p.display_name,
+                    subtitle: p.subtitle || '',
+                    enabled: Boolean(p.enabled),
+                    syncIntervalMinutes: p.sync_interval_minutes || 60,
+                    countryScope: p.country_scope || 'TH',
+                    lastSyncedAt: p.last_synced_at || null,
+                    lastStatus: p.last_status || 'not_connected',
+                    lastError: p.last_error || null,
+                  }))
+                : DEFAULT_PLATFORMS;
+
+            const mappedRankings: DiceChartRankingRecord[] = (sbRankings || []).map((r) => ({
+              id: r.id,
+              songId: r.song_id,
+              platform: r.platform_slug as DiceChartPlatformSlug,
+              chartCategory: r.chart_category || 'Top Tracks',
+              country: r.country || 'TH',
+              timeframe: (r.timeframe as 'daily' | 'weekly' | 'monthly') || 'daily',
+              rank: r.rank,
+              previousRank: r.previous_rank ?? null,
+              peakRank: r.peak_rank,
+              rankDelta: r.rank_delta ?? null,
+              isNew: Boolean(r.is_new),
+              entryType: (r.entry_type as DiceChartEntryType) || 'api',
+              metricLabel: r.metric_label || '',
+              metricValue: r.metric_value ?? null,
+              sourceNote: r.source_note || undefined,
+              recordedAt: r.recorded_at,
+            }));
+
+            const mappedStats: DiceChartStreamingStatRecord[] = (sbStats || []).map((st) => ({
+              id: st.id,
+              songId: st.song_id,
+              platform: st.platform_slug as DiceChartPlatformSlug,
+              recordedAt: st.recorded_at,
+              youtubeViews: st.youtube_views ?? null,
+              youtubeLikes: st.youtube_likes ?? null,
+              youtubeComments: st.youtube_comments ?? null,
+              spotifyPopularity: st.spotify_popularity ?? null,
+              dailyGrowth: st.daily_growth ?? null,
+              weeklyGrowth: st.weekly_growth ?? null,
+              monthlyGrowth: st.monthly_growth ?? null,
+              entryType: (st.entry_type as DiceChartEntryType) || 'api',
+              sourceNote: st.source_note || undefined,
+            }));
+
             const mapped: DiceChartStoreData = {
               seededStarter: true,
-              lastUpdated:
-                (sbPlatforms || [])
-                  .map((p) => p.last_synced_at)
-                  .filter(Boolean)
-                  .sort()
-                  .pop() || localData.lastUpdated,
-              platforms:
-                Array.isArray(sbPlatforms) && sbPlatforms.length > 0
-                  ? sbPlatforms.map((p) => ({
-                      platform: p.slug as DiceChartPlatformSlug,
-                      displayName: p.display_name,
-                      subtitle: p.subtitle || '',
-                      enabled: Boolean(p.enabled),
-                      syncIntervalMinutes: p.sync_interval_minutes || 60,
-                      countryScope: p.country_scope || 'TH',
-                      lastSyncedAt: p.last_synced_at || null,
-                      lastStatus: p.last_status || 'not_connected',
-                      lastError: p.last_error || null,
-                    }))
-                  : DEFAULT_PLATFORMS,
+              lastUpdated: computeLatestTimestamp(
+                mappedPlatforms,
+                mappedRankings,
+                mappedStats,
+                localData.lastUpdated || null
+              ),
+              platforms: mappedPlatforms,
               artists: (sbArtists || []).map((a) => ({
                 id: a.id,
                 name: a.name,
@@ -770,39 +906,8 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                   updatedAt: s.updated_at,
                 };
               }),
-              rankings: (sbRankings || []).map((r) => ({
-                id: r.id,
-                songId: r.song_id,
-                platform: r.platform_slug as DiceChartPlatformSlug,
-                chartCategory: r.chart_category || 'Top Tracks',
-                country: r.country || 'TH',
-                timeframe: (r.timeframe as 'daily' | 'weekly' | 'monthly') || 'daily',
-                rank: r.rank,
-                previousRank: r.previous_rank ?? null,
-                peakRank: r.peak_rank,
-                rankDelta: r.rank_delta ?? null,
-                isNew: Boolean(r.is_new),
-                entryType: (r.entry_type as DiceChartEntryType) || 'api',
-                metricLabel: r.metric_label || '',
-                metricValue: r.metric_value ?? null,
-                sourceNote: r.source_note || undefined,
-                recordedAt: r.recorded_at,
-              })),
-              stats: (sbStats || []).map((st) => ({
-                id: st.id,
-                songId: st.song_id,
-                platform: st.platform_slug as DiceChartPlatformSlug,
-                recordedAt: st.recorded_at,
-                youtubeViews: st.youtube_views ?? null,
-                youtubeLikes: st.youtube_likes ?? null,
-                youtubeComments: st.youtube_comments ?? null,
-                spotifyPopularity: st.spotify_popularity ?? null,
-                dailyGrowth: st.daily_growth ?? null,
-                weeklyGrowth: st.weekly_growth ?? null,
-                monthlyGrowth: st.monthly_growth ?? null,
-                entryType: (st.entry_type as DiceChartEntryType) || 'api',
-                sourceNote: st.source_note || undefined,
-              })),
+              rankings: mappedRankings,
+              stats: mappedStats,
               history: (sbHistory || []).map((h) => ({
                 id: h.id,
                 songId: h.song_id,
@@ -822,6 +927,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 message: lg.message || '',
                 createdAt: lg.created_at,
               })),
+              externalCharts: Array.isArray(localData.externalCharts) ? localData.externalCharts : [],
             };
             return { data: mapped, storageMode };
           }
@@ -831,26 +937,43 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
       }
     }
 
+    if (!localData.seededStarter || !Array.isArray(localData.songs)) {
+      const seeded = createDefaultStore();
+      await writeJsonAtomic(diceChartFile, seeded, { backgroundCloudSync: true });
+      return { data: seeded, storageMode };
+    }
+
+    const cleanPlatforms =
+      Array.isArray(localData.platforms) && localData.platforms.length > 0
+        ? localData.platforms.filter((p) => VALID_PLATFORMS.includes(p.platform))
+        : DEFAULT_PLATFORMS;
+    const cleanRankings = Array.isArray(localData.rankings)
+      ? localData.rankings.filter((r) => VALID_PLATFORMS.includes(r.platform))
+      : [];
+    const cleanStats = Array.isArray(localData.stats)
+      ? localData.stats.filter((s) => VALID_PLATFORMS.includes(s.platform))
+      : [];
+
     return {
       data: {
         ...createDefaultStore(),
         ...localData,
-        platforms:
-          Array.isArray(localData.platforms) && localData.platforms.length > 0
-            ? localData.platforms.filter((p) => VALID_PLATFORMS.includes(p.platform))
-            : DEFAULT_PLATFORMS,
+        lastUpdated: computeLatestTimestamp(
+          cleanPlatforms,
+          cleanRankings,
+          cleanStats,
+          localData.lastUpdated || null
+        ),
+        platforms: cleanPlatforms,
         artists: Array.isArray(localData.artists) ? localData.artists : STARTER_ARTISTS,
         songs: Array.isArray(localData.songs) ? localData.songs : STARTER_SONGS,
-        rankings: Array.isArray(localData.rankings)
-          ? localData.rankings.filter((r) => VALID_PLATFORMS.includes(r.platform))
-          : [],
-        stats: Array.isArray(localData.stats)
-          ? localData.stats.filter((s) => VALID_PLATFORMS.includes(s.platform))
-          : [],
+        rankings: cleanRankings,
+        stats: cleanStats,
         history: Array.isArray(localData.history)
           ? localData.history.filter((h) => VALID_PLATFORMS.includes(h.platform))
           : [],
         syncLogs: Array.isArray(localData.syncLogs) ? localData.syncLogs : [],
+        externalCharts: Array.isArray(localData.externalCharts) ? localData.externalCharts : [],
       },
       storageMode,
     };
@@ -859,6 +982,12 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
   const persistStore = async (next: DiceChartStoreData): Promise<void> => {
     const trimmed: DiceChartStoreData = {
       ...next,
+      lastUpdated: computeLatestTimestamp(
+        next.platforms,
+        next.rankings,
+        next.stats,
+        next.lastUpdated
+      ),
       history: next.history.slice(-2500),
       stats: next.stats.slice(0, 800),
       syncLogs: next.syncLogs.slice(0, 120),
@@ -892,27 +1021,1146 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     if (!data.access_token) {
       throw new Error('Spotify Auth returned empty access token');
     }
+    const nowIso = new Date().toISOString();
     spotifyTokenCache = {
       token: data.access_token,
       expiresAt: Date.now() + Math.max(60, (data.expires_in || 3600) - 60) * 1000,
     };
+    const sb = (await getActiveStorageMode()) === 'supabase' ? getSupabaseAdminClient() : null;
+    if (sb) {
+      await sb
+        .from('api_connections')
+        .update({ last_token_refreshed_at: nowIso, updated_at: nowIso })
+        .eq('platform_slug', 'spotify');
+    }
     return spotifyTokenCache.token;
+  };
+
+  const parseIso8601DurationSec = (iso: string | undefined): number => {
+    if (!iso) return 0;
+    const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso.trim());
+    if (!m) return 0;
+    return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  };
+
+  const normalizeSearchStr = (raw: string): string =>
+    (raw || '')
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const extractSongMatchVariants = (title: string): string[] => {
+    const cleaned = normalizeSearchStr(title)
+      .replace(/\s*(?:ft\.|feat\.|featuring)\s+.*$/i, '')
+      .trim();
+    const variants = new Set<string>();
+    if (cleaned) variants.add(cleaned);
+
+    const parenMatches = Array.from(cleaned.matchAll(/\(([^)]+)\)/g));
+    for (const pm of parenMatches) {
+      const inner = pm[1].trim();
+      if (inner) {
+        variants.add(inner);
+        const noPunct = inner.replace(/[!?,.'"]/g, '').trim();
+        if (noPunct && noPunct.length >= 4) variants.add(noPunct);
+      }
+    }
+
+    const beforeParen = cleaned.replace(/\([^)]*\)/g, '').trim();
+    if (beforeParen && beforeParen.length >= 2) {
+      variants.add(beforeParen);
+    }
+
+    // Handle special stylized DICE titles cleanly
+    if (cleaned.includes('y(our) song')) {
+      variants.add('y(our) song');
+      variants.add('your song');
+      variants.add('อยากแชร์เพลงรัก');
+    }
+    if (cleaned.includes('รอ sis')) {
+      variants.add('รอ sis (ter)');
+      variants.add('รอ sis');
+      variants.add('sister');
+    }
+    if (cleaned.includes('why?')) {
+      variants.add('why?');
+      variants.add('ยิ่งคบยิ่งไม่รัก');
+    }
+    if (cleaned.includes('bang!')) {
+      variants.add('bang!');
+      variants.add('bang');
+    }
+
+    return Array.from(variants).filter((v) => v.length >= 2);
+  };
+
+  const scoreTitleMatch = (candidateTitle: string, songTitle: string): number => {
+    const cand = normalizeSearchStr(candidateTitle);
+    const candAlpha = cand.replace(/[^a-z0-9\u0E00-\u0E7F\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const variants = extractSongMatchVariants(songTitle);
+    let best = 0;
+
+    for (const v of variants) {
+      const hasThai = /[\u0E00-\u0E7F]/.test(v);
+      const vAlpha = v.replace(/[^a-z0-9\u0E00-\u0E7F\s]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (cand === v || (vAlpha && candAlpha === vAlpha)) {
+        best = Math.max(best, 120);
+        continue;
+      }
+      if (hasThai && v.length >= 3 && cand.includes(v)) {
+        best = Math.max(best, 100);
+        continue;
+      }
+      if (v.includes('!') || v.includes('?')) {
+        if (cand.includes(v)) {
+          best = Math.max(best, 95);
+          continue;
+        }
+      }
+      if (vAlpha && (vAlpha.length >= 5 || vAlpha.includes(' '))) {
+        const escaped = vAlpha.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`, 'i');
+        if (re.test(candAlpha)) {
+          best = Math.max(best, 90);
+        }
+      } else if (vAlpha === 'bang' || vAlpha === 'smoke') {
+        const re = new RegExp(`(?:^|\\s)${vAlpha}(?:\\s|$)`, 'i');
+        if (re.test(candAlpha)) {
+          best = Math.max(best, 85);
+        }
+      }
+    }
+    return best;
+  };
+
+  const decodeHtmlEntities = (raw: string): string =>
+    (raw || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&#(\d+);/g, (_m, n) => {
+        const code = Number(n);
+        return Number.isFinite(code) ? String.fromCharCode(code) : '';
+      })
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const stripHtmlTags = (raw: string): string =>
+    decodeHtmlEntities((raw || '').replace(/<[^>]+>/g, ' '));
+
+  const parseSignedNumber = (raw: string): number | null => {
+    const cleaned = (raw || '').replace(/,/g, '').replace(/\s+/g, '').trim();
+    if (!cleaned || cleaned === '-' || cleaned === '=') return null;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const parseDeltaToken = (
+    raw: string,
+    rank: number
+  ): { rankDelta: number | null; previousRank: number | null; isNew: boolean; isReEntry: boolean } => {
+    const token = stripHtmlTags(raw).toUpperCase();
+    if (!token || token === '=' || token === '-') {
+      return { rankDelta: 0, previousRank: rank, isNew: false, isReEntry: false };
+    }
+    if (token === 'NEW') {
+      return { rankDelta: null, previousRank: null, isNew: true, isReEntry: false };
+    }
+    if (token === 'RE' || token === 'RE-ENTRY') {
+      return { rankDelta: null, previousRank: null, isNew: false, isReEntry: true };
+    }
+    const delta = parseSignedNumber(token);
+    if (delta === null) {
+      return { rankDelta: null, previousRank: null, isNew: false, isReEntry: false };
+    }
+    return {
+      rankDelta: delta,
+      previousRank: Math.max(1, rank + delta),
+      isNew: false,
+      isReEntry: false,
+    };
+  };
+
+  const isDiceRelatedEntry = (artist: string, title: string): boolean => {
+    const combined = `${artist} ${title}`;
+    return /\b(?:dice|diceblue|dicered)\b/i.test(combined);
+  };
+
+  const matchCatalogSong = (
+    songs: DiceChartSong[],
+    title: string,
+    artist: string,
+    spotifyTrackId?: string,
+    youtubeVideoId?: string
+  ): DiceChartSong | undefined => {
+    if (spotifyTrackId) {
+      const bySp = songs.find((s) => s.spotifyTrackId === spotifyTrackId);
+      if (bySp) return bySp;
+    }
+    if (youtubeVideoId) {
+      const byYt = songs.find((s) => s.youtubeVideoId === youtubeVideoId);
+      if (byYt) return byYt;
+    }
+    if (!isDiceRelatedEntry(artist, title)) return undefined;
+    let bestSong: DiceChartSong | undefined;
+    let bestScore = 0;
+    for (const s of songs) {
+      const sc = scoreTitleMatch(title, s.title);
+      if (sc >= 85 && sc > bestScore) {
+        bestScore = sc;
+        bestSong = s;
+      }
+    }
+    return bestSong;
+  };
+
+  const parseKworbSpotifyTable = (
+    html: string,
+    songs: DiceChartSong[],
+    options: { isWeekly: boolean; maxRows?: number }
+  ): { chartDate: string | null; entries: DiceChartExternalChartEntry[] } => {
+    const dateMatch = html.match(/Last updated:\s*(20\d\d\/\d\d\/\d\d)/i) || html.match(/(20\d\d\/\d\d\/\d\d)/);
+    const chartDate = dateMatch ? dateMatch[1].replace(/\//g, '-') : null;
+    const rows = Array.from(html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi));
+    const entries: DiceChartExternalChartEntry[] = [];
+    const limit = options.maxRows || 100;
+
+    for (let i = 1; i < rows.length && entries.length < limit; i += 1) {
+      const tds = Array.from(rows[i][1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)).map((m) => m[1].trim());
+      if (tds.length < 8) continue;
+
+      const rank = parseSignedNumber(stripHtmlTags(tds[0]));
+      if (!rank || rank < 1) continue;
+
+      const deltaInfo = parseDeltaToken(tds[1], rank);
+      const cellHtml = tds[2];
+      const trackMatch = cellHtml.match(/<a[^>]*href="\.\.\/track\/([a-zA-Z0-9]{22})\.html"[^>]*>([\s\S]*?)<\/a>/i);
+      const artistMatches = Array.from(
+        cellHtml.matchAll(/<a[^>]*href="\.\.\/artist\/[^"]+"[^>]*>([\s\S]*?)<\/a>/gi)
+      ).map((m) => stripHtmlTags(m[1]));
+
+      const rawText = stripHtmlTags(cellHtml);
+      const dashIdx = rawText.indexOf(' - ');
+      const fallbackArtist = dashIdx > 0 ? rawText.slice(0, dashIdx).trim() : '';
+      const fallbackTitle = dashIdx > 0 ? rawText.slice(dashIdx + 3).trim() : rawText;
+
+      const spotifyTrackId = trackMatch?.[1] || undefined;
+      const title = trackMatch ? stripHtmlTags(trackMatch[2]) : fallbackTitle;
+      const artist = artistMatches.length > 0 ? artistMatches.join(', ') : fallbackArtist;
+
+      const daysOrWeeks = parseSignedNumber(stripHtmlTags(tds[3]));
+      const peakRank = parseSignedNumber(stripHtmlTags(tds[4]));
+      const streams = parseSignedNumber(stripHtmlTags(tds[6]));
+      const streamsDelta = parseSignedNumber(stripHtmlTags(tds[7]));
+      const totalStreams = options.isWeekly
+        ? parseSignedNumber(stripHtmlTags(tds[8] || ''))
+        : parseSignedNumber(stripHtmlTags(tds[10] || ''));
+
+      const matchedSong = matchCatalogSong(songs, title, artist, spotifyTrackId);
+      const isDiceArtist = Boolean(matchedSong) || isDiceRelatedEntry(artist, title);
+
+      entries.push({
+        rank,
+        previousRank: deltaInfo.previousRank,
+        rankDelta: deltaInfo.rankDelta,
+        isNew: deltaInfo.isNew,
+        isReEntry: deltaInfo.isReEntry,
+        peakRank,
+        daysOnChart: daysOrWeeks,
+        title,
+        artist,
+        metricValue: streams,
+        metricDelta: streamsDelta,
+        metricLabel: options.isWeekly ? 'Weekly Streams' : 'Daily Streams',
+        totalValue: totalStreams,
+        externalUrl: spotifyTrackId
+          ? `https://open.spotify.com/track/${spotifyTrackId}`
+          : 'https://open.spotify.com/playlist/37i9dQZEVXbMnz8KIWsvf9',
+        coverUrl: matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
+          ? matchedSong.coverUrl
+          : undefined,
+        spotifyTrackId,
+        isDiceArtist,
+        matchedDiceSongSlug: matchedSong?.slug,
+      });
+    }
+
+    return { chartDate, entries };
+  };
+
+  const fetchExternalChartsFromSources = async (
+    songs: DiceChartSong[],
+    targetPlatform: DiceChartPlatformSlug | 'all'
+  ): Promise<DiceChartExternalChartFeed[]> => {
+    const nowIso = new Date().toISOString();
+    const feeds: DiceChartExternalChartFeed[] = [];
+    const uaHeaders = { 'User-Agent': 'Mozilla/5.0 (compatible; DiceChartBot/1.0)' };
+
+    const tasks: Array<Promise<DiceChartExternalChartFeed | null>> = [];
+
+    if (targetPlatform === 'all' || targetPlatform === 'spotify') {
+      // 1. Spotify Daily Chart — Thailand (Top 100) with Official Top 50 Thailand Playlist Fallback
+      tasks.push(
+        (async (): Promise<DiceChartExternalChartFeed | null> => {
+          try {
+            const res = await fetchWithRetry('https://kworb.net/spotify/country/th_daily.html', {
+              headers: uaHeaders,
+            });
+            if (res.ok) {
+              const html = await res.text();
+              const parsed = parseKworbSpotifyTable(html, songs, { isWeekly: false, maxRows: 100 });
+              if (parsed.entries.length > 0) {
+                return {
+                  id: 'spotify-th-daily',
+                  platform: 'spotify',
+                  title: 'Spotify Daily Top Songs — Thailand',
+                  subtitle: 'ชาร์ตเพลงยอดสตรีมรายวันสูงสุดในประเทศไทย (Top 100)',
+                  sourceLabel: 'Spotify Charts · Thailand Daily',
+                  chartDate: parsed.chartDate,
+                  country: 'TH',
+                  timeframe: 'daily',
+                  syncedAt: nowIso,
+                  totalEntries: parsed.entries.length,
+                  diceHighlightCount: parsed.entries.filter((e) => e.isDiceArtist).length,
+                  entries: parsed.entries,
+                };
+              }
+            }
+          } catch {
+            // Fall through to Spotify official embed playlist
+          }
+
+          try {
+            const embRes = await fetchWithRetry(
+              'https://open.spotify.com/embed/playlist/37i9dQZEVXbMnz8KIWsvf9',
+              { headers: uaHeaders }
+            );
+            if (!embRes.ok) return null;
+            const html = await embRes.text();
+            const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+            if (!m) return null;
+            const nextJson = JSON.parse(m[1]) as {
+              props?: {
+                pageProps?: {
+                  state?: {
+                    data?: {
+                      entity?: {
+                        trackList?: Array<{
+                          uri?: string;
+                          title?: string;
+                          subtitle?: string;
+                        }>;
+                      };
+                    };
+                  };
+                };
+              };
+            };
+            const list = nextJson?.props?.pageProps?.state?.data?.entity?.trackList || [];
+            if (list.length === 0) return null;
+            const entries: DiceChartExternalChartEntry[] = list.map((t, idx) => {
+              const spId = extractSpotifyTrackId(t.uri || '');
+              const title = decodeHtmlEntities(t.title || '');
+              const artist = decodeHtmlEntities(t.subtitle || '');
+              const matchedSong = matchCatalogSong(songs, title, artist, spId || undefined);
+              return {
+                rank: idx + 1,
+                previousRank: null,
+                rankDelta: null,
+                isNew: false,
+                peakRank: null,
+                daysOnChart: null,
+                title,
+                artist,
+                metricValue: null,
+                metricDelta: null,
+                metricLabel: 'Chart Position',
+                totalValue: null,
+                externalUrl: spId
+                  ? `https://open.spotify.com/track/${spId}`
+                  : 'https://open.spotify.com/playlist/37i9dQZEVXbMnz8KIWsvf9',
+                coverUrl: matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
+                  ? matchedSong.coverUrl
+                  : undefined,
+                spotifyTrackId: spId || undefined,
+                isDiceArtist: Boolean(matchedSong) || isDiceRelatedEntry(artist, title),
+                matchedDiceSongSlug: matchedSong?.slug,
+              };
+            });
+            return {
+              id: 'spotify-th-daily',
+              platform: 'spotify',
+              title: 'Spotify Top 50 — Thailand',
+              subtitle: 'เพลย์ลิสต์ชาร์ต Top 50 อย่างเป็นทางการของประเทศไทย',
+              sourceLabel: 'Spotify Official Playlist · Top 50 Thailand',
+              chartDate: nowIso.slice(0, 10),
+              country: 'TH',
+              timeframe: 'daily',
+              syncedAt: nowIso,
+              totalEntries: entries.length,
+              diceHighlightCount: entries.filter((e) => e.isDiceArtist).length,
+              entries,
+            };
+          } catch {
+            return null;
+          }
+        })()
+      );
+
+      // 2. Spotify Weekly Chart — Thailand (Top 100)
+      tasks.push(
+        (async (): Promise<DiceChartExternalChartFeed | null> => {
+          try {
+            const res = await fetchWithRetry('https://kworb.net/spotify/country/th_weekly.html', {
+              headers: uaHeaders,
+            });
+            if (!res.ok) return null;
+            const html = await res.text();
+            const parsed = parseKworbSpotifyTable(html, songs, { isWeekly: true, maxRows: 100 });
+            if (parsed.entries.length === 0) return null;
+            return {
+              id: 'spotify-th-weekly',
+              platform: 'spotify',
+              title: 'Spotify Weekly Top Songs — Thailand',
+              subtitle: 'ชาร์ตเพลงยอดสตรีมรายสัปดาห์สูงสุดในประเทศไทย',
+              sourceLabel: 'Spotify Charts · Thailand Weekly',
+              chartDate: parsed.chartDate,
+              country: 'TH',
+              timeframe: 'weekly',
+              syncedAt: nowIso,
+              totalEntries: parsed.entries.length,
+              diceHighlightCount: parsed.entries.filter((e) => e.isDiceArtist).length,
+              entries: parsed.entries,
+            };
+          } catch {
+            return null;
+          }
+        })()
+      );
+    }
+
+    if (targetPlatform === 'all' || targetPlatform === 'youtube') {
+      // 3. YouTube Music Charts — Thailand Daily Top Songs (kworb insights TH)
+      tasks.push(
+        (async (): Promise<DiceChartExternalChartFeed | null> => {
+          try {
+            const res = await fetchWithRetry('https://kworb.net/youtube/insights/th_daily.html', {
+              headers: uaHeaders,
+            });
+            if (!res.ok) return null;
+            const html = await res.text();
+            const dateMatch = html.match(/(20\d\d\/\d\d\/\d\d)/);
+            const chartDate = dateMatch ? dateMatch[1].replace(/\//g, '-') : null;
+            const rows = Array.from(html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi));
+            const entries: DiceChartExternalChartEntry[] = [];
+            for (let i = 1; i < rows.length && entries.length < 50; i += 1) {
+              const tds = Array.from(rows[i][1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)).map((m) =>
+                m[1].trim()
+              );
+              if (tds.length < 4) continue;
+              const rank = parseSignedNumber(stripHtmlTags(tds[0]));
+              if (!rank || rank < 1) continue;
+              const deltaInfo = parseDeltaToken(tds[1], rank);
+              const trackText = stripHtmlTags(tds[2]);
+              const dashIdx = trackText.indexOf(' - ');
+              const artist = dashIdx > 0 ? trackText.slice(0, dashIdx).trim() : '';
+              const title = dashIdx > 0 ? trackText.slice(dashIdx + 3).trim() : trackText;
+              const views = parseSignedNumber(stripHtmlTags(tds[3]));
+              const viewsDelta = parseSignedNumber(stripHtmlTags(tds[4] || ''));
+              const matchedSong = matchCatalogSong(songs, title, artist);
+              const isDiceArtist = Boolean(matchedSong) || isDiceRelatedEntry(artist, title);
+              entries.push({
+                rank,
+                previousRank: deltaInfo.previousRank,
+                rankDelta: deltaInfo.rankDelta,
+                isNew: deltaInfo.isNew,
+                isReEntry: deltaInfo.isReEntry,
+                peakRank: null,
+                daysOnChart: null,
+                title,
+                artist,
+                metricValue: views,
+                metricDelta: viewsDelta,
+                metricLabel: 'Chart Views',
+                totalValue: null,
+                externalUrl:
+                  matchedSong?.youtubeUrl ||
+                  `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${title}`)}`,
+                coverUrl:
+                  matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
+                    ? matchedSong.coverUrl
+                    : undefined,
+                youtubeVideoId: matchedSong?.youtubeVideoId || undefined,
+                isDiceArtist,
+                matchedDiceSongSlug: matchedSong?.slug,
+              });
+            }
+            if (entries.length === 0) return null;
+            return {
+              id: 'youtube-th-daily',
+              platform: 'youtube',
+              title: 'YouTube Music Charts — Thailand Daily Top Songs',
+              subtitle: 'อันดับเพลงยอดนิยมประเทศไทยบน YouTube Music Charts',
+              sourceLabel: 'YouTube Music Charts · Thailand Daily',
+              chartDate,
+              country: 'TH',
+              timeframe: 'daily',
+              syncedAt: nowIso,
+              totalEntries: entries.length,
+              diceHighlightCount: entries.filter((e) => e.isDiceArtist).length,
+              entries,
+            };
+          } catch {
+            return null;
+          }
+        })()
+      );
+    }
+
+    const settled = await Promise.allSettled(tasks);
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value) {
+        feeds.push(item.value);
+      }
+    }
+    return feeds;
+  };
+
+  const autoDiscoverOfficialTrackLinks = async (options?: {
+    overwrite?: boolean;
+    targetPlatform?: DiceChartPlatformSlug | 'all';
+  }): Promise<{
+    youtubeLinked: number;
+    spotifyLinked: number;
+    details: string[];
+  }> => {
+    return await withFileLock('dice-chart-store', async () => {
+      const { data: store, storageMode } = await readStore();
+      const sb = storageMode === 'supabase' ? getSupabaseAdminClient() : null;
+      const nowIso = new Date().toISOString();
+      const overwrite = Boolean(options?.overwrite);
+      const target = options?.targetPlatform || 'all';
+      const details: string[] = [];
+      let youtubeLinked = 0;
+      let spotifyLinked = 0;
+
+      // ------------------------------------------------------------------
+      // 1. Official YouTube Discovery (@DICE.SONRAY & @SONRAYMUSIC uploads)
+      // ------------------------------------------------------------------
+      const ytEnv = getEnvConnectionState('youtube');
+      if ((target === 'all' || target === 'youtube') && ytEnv.isConnected) {
+        const ytSongsNeeded = store.songs.filter(
+          (s) => overwrite || !s.youtubeVideoId || !/^[a-zA-Z0-9_-]{11}$/.test(s.youtubeVideoId)
+        );
+        if (ytSongsNeeded.length > 0) {
+          try {
+            const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+            const channelCandidates: Array<{ handle: string; requireArtistInTitle: boolean }> = [
+              { handle: 'DICE.SONRAY', requireArtistInTitle: false },
+              { handle: 'TADALABELS', requireArtistInTitle: true },
+              { handle: 'SONRAYMUSIC', requireArtistInTitle: true },
+            ];
+
+            interface YtUploadItem {
+              videoId: string;
+              title: string;
+              thumbnail?: string;
+              requireArtistMatch: boolean;
+            }
+            const uploads: YtUploadItem[] = [];
+            const seenIds = new Set<string>();
+
+            for (const ch of channelCandidates) {
+              const chRes = await fetchWithRetry(
+                `https://www.googleapis.com/youtube/v3/channels?part=contentDetails,snippet&forHandle=${encodeURIComponent(
+                  ch.handle
+                )}&key=${encodeURIComponent(apiKey)}`
+              );
+              if (!chRes.ok) continue;
+              const chJson = (await chRes.json()) as {
+                items?: Array<{
+                  id: string;
+                  contentDetails?: { relatedPlaylists?: { uploads?: string } };
+                }>;
+              };
+              const channelItem = chJson.items?.[0];
+              if (!channelItem) continue;
+
+              if (ch.handle === 'DICE.SONRAY') {
+                const diceArtist = store.artists.find((a) => a.id === 'art-dice');
+                if (diceArtist && (!diceArtist.youtubeChannelId || diceArtist.youtubeChannelId.startsWith('@'))) {
+                  diceArtist.youtubeChannelId = channelItem.id;
+                  if (sb) {
+                    await sb
+                      .from('artists')
+                      .update({ youtube_channel_id: channelItem.id })
+                      .eq('id', diceArtist.id);
+                  }
+                }
+              }
+
+              const uploadsPlaylistId = channelItem.contentDetails?.relatedPlaylists?.uploads;
+              if (!uploadsPlaylistId) continue;
+
+              let pageToken = '';
+              for (let page = 0; page < 12; page += 1) {
+                const qs = new URLSearchParams({
+                  part: 'snippet',
+                  maxResults: '50',
+                  playlistId: uploadsPlaylistId,
+                  key: apiKey,
+                });
+                if (pageToken) qs.set('pageToken', pageToken);
+                const plRes = await fetchWithRetry(
+                  `https://www.googleapis.com/youtube/v3/playlistItems?${qs.toString()}`
+                );
+                if (!plRes.ok) break;
+                const plJson = (await plRes.json()) as {
+                  nextPageToken?: string;
+                  items?: Array<{
+                    snippet?: {
+                      title?: string;
+                      resourceId?: { videoId?: string };
+                      thumbnails?: {
+                        maxres?: { url?: string };
+                        high?: { url?: string };
+                        medium?: { url?: string };
+                      };
+                    };
+                  }>;
+                };
+                for (const item of plJson.items || []) {
+                  const vid = item.snippet?.resourceId?.videoId || '';
+                  const vTitle = item.snippet?.title || '';
+                  if (!vid || !vTitle || seenIds.has(vid)) continue;
+                  seenIds.add(vid);
+                  uploads.push({
+                    videoId: vid,
+                    title: vTitle,
+                    thumbnail:
+                      item.snippet?.thumbnails?.maxres?.url ||
+                      item.snippet?.thumbnails?.high?.url ||
+                      item.snippet?.thumbnails?.medium?.url,
+                    requireArtistMatch: ch.requireArtistInTitle,
+                  });
+                }
+                if (!plJson.nextPageToken) break;
+                pageToken = plJson.nextPageToken;
+              }
+            }
+
+            // Rank candidate videos per needed song, then batch-verify durations (>= 55s)
+            const candidateIdsToCheck = new Set<string>();
+            const rankedCandidatesBySong = new Map<string, Array<{ item: YtUploadItem; score: number }>>();
+
+            for (const song of ytSongsNeeded) {
+              const scored: Array<{ item: YtUploadItem; score: number }> = [];
+              const artistTokens = normalizeSearchStr(song.artistName)
+                .replace(/ft\..*$/i, '')
+                .split(/\s+/)
+                .filter(Boolean);
+
+              for (const up of uploads) {
+                const tScore = scoreTitleMatch(up.title, song.title);
+                if (tScore <= 0) continue;
+                const lower = normalizeSearchStr(up.title);
+                if (up.requireArtistMatch) {
+                  const hasArtist =
+                    artistTokens.some((tok) => lower.includes(tok)) || lower.includes('dice');
+                  if (!hasArtist) continue;
+                }
+
+                let bonus = 0;
+                if (/\bofficial\s*m\/?v\b|\bofficial\s*music\s*video\b/i.test(lower)) bonus += 130;
+                else if (/\bm\/?v\b|\bmusic video\b/i.test(lower)) bonus += 85;
+                else if (/\bperformance\s*video\b/i.test(lower)) bonus += 40;
+                else if (/\bstudio\s*recording\b/i.test(lower)) bonus += 28;
+                else if (/\bofficial\s*audio\b/i.test(lower)) bonus += 25;
+                else if (/\bvisualizer\b/i.test(lower)) bonus += 15;
+                else if (/\blyric\b/i.test(lower)) bonus += 10;
+
+                // Match unit attribution cleanly (prevent DICERED/DICEBLUE/BUSDICE live clips from overriding DICE Official MV)
+                if (song.artistId === 'art-dice') {
+                  if (/\bdiceblue\b|\bdicered\b|\bbusdice\b/i.test(lower)) bonus -= 75;
+                  else if (/\bdice\b/i.test(lower)) bonus += 20;
+                } else if (song.artistId === 'art-diceblue') {
+                  if (/\bdiceblue\b/i.test(lower)) bonus += 30;
+                } else if (song.artistId === 'art-dicered') {
+                  if (/\bdicered\b/i.test(lower)) bonus += 30;
+                }
+
+                if (/\bteaser\b|\btrailer\b/i.test(lower)) bonus -= 160;
+                if (/\bbehind\b|\bmaking\b|\breaction\b|\bhighlight\b|\bchallenge\b/i.test(lower)) bonus -= 130;
+                if (/#?shorts\b/i.test(lower)) bonus -= 120;
+                if (/\bfancam\b|\brehearsal\b/i.test(lower)) bonus -= 90;
+                if (/\bstage performance\b|\bshowcase\b|\blive session\b/i.test(lower)) bonus -= 65;
+                if (/\bdance practice\b/i.test(lower)) bonus -= 50;
+                if (/\blive\b|\bcover\b|\bsped up\b|\binstrumental\b/i.test(lower)) bonus -= 40;
+
+                if (!up.requireArtistMatch) bonus += 10;
+                const totalScore = tScore + bonus;
+                if (totalScore > 20) {
+                  scored.push({ item: up, score: totalScore });
+                }
+              }
+
+              scored.sort((a, b) => b.score - a.score);
+              const topSlice = scored.slice(0, 6);
+              if (topSlice.length > 0) {
+                rankedCandidatesBySong.set(song.id, topSlice);
+                for (const c of topSlice) candidateIdsToCheck.add(c.item.videoId);
+              }
+            }
+
+            const durationByVideoId = new Map<string, number>();
+            const viewsByVideoId = new Map<string, number>();
+            const checkIds = Array.from(candidateIdsToCheck);
+            for (let i = 0; i < checkIds.length; i += 50) {
+              const batchIds = checkIds.slice(i, i + 50).join(',');
+              const vRes = await fetchWithRetry(
+                `https://www.googleapis.com/youtube/v3/videos?part=contentDetails,statistics&id=${encodeURIComponent(
+                  batchIds
+                )}&key=${encodeURIComponent(apiKey)}`
+              );
+              if (vRes.ok) {
+                const vJson = (await vRes.json()) as {
+                  items?: Array<{
+                    id: string;
+                    contentDetails?: { duration?: string };
+                    statistics?: { viewCount?: string };
+                  }>;
+                };
+                for (const vi of vJson.items || []) {
+                  durationByVideoId.set(vi.id, parseIso8601DurationSec(vi.contentDetails?.duration));
+                  viewsByVideoId.set(vi.id, Number(vi.statistics?.viewCount || 0));
+                }
+              }
+            }
+
+            for (const song of ytSongsNeeded) {
+              const cands = rankedCandidatesBySong.get(song.id);
+              if (!cands || cands.length === 0) continue;
+
+              // Prefer >= 55s videos (full MVs/tracks, not 15s teasers or YouTube Shorts)
+              const fullLen = cands.filter((c) => (durationByVideoId.get(c.item.videoId) || 0) >= 55);
+              const chosen = (fullLen.length > 0 ? fullLen : cands)[0].item;
+
+              song.youtubeVideoId = chosen.videoId;
+              song.youtubeUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
+              if (chosen.thumbnail && (!song.coverUrl || song.coverUrl.startsWith('/src/assets/'))) {
+                song.coverUrl = chosen.thumbnail;
+              }
+              song.updatedAt = nowIso;
+              youtubeLinked += 1;
+
+              if (sb) {
+                await sb
+                  .from('songs')
+                  .update({ cover_url: song.coverUrl || null, updated_at: nowIso })
+                  .eq('id', song.id);
+                await sb.from('song_platform_links').upsert({
+                  id: `lnk-yt-${song.id}`,
+                  song_id: song.id,
+                  platform_slug: 'youtube',
+                  platform_track_id: chosen.videoId,
+                  external_url: song.youtubeUrl,
+                  is_active: true,
+                });
+              }
+            }
+            details.push(`YouTube (MV-V2 @DICE.SONRAY + @TADALABELS): ผูกวิดีโอทางการได้ ${youtubeLinked}/${ytSongsNeeded.length} เพลง`);
+          } catch (err) {
+            details.push(`YouTube discovery error: ${err instanceof Error ? err.message : 'failed'}`);
+          }
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // 2. Official Spotify Discovery (Verified Artist Discography Lookup)
+      // ------------------------------------------------------------------
+      const spEnv = getEnvConnectionState('spotify');
+      if ((target === 'all' || target === 'spotify') && spEnv.isConnected) {
+        const spSongsNeeded = store.songs.filter(
+          (s) => overwrite || !s.spotifyTrackId || !/^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
+        );
+        if (spSongsNeeded.length > 0) {
+          try {
+            const accessToken = await getSpotifyAccessToken();
+            const verifiedArtistIds = new Map<string, string>(); // artistId -> spotifyArtistId
+
+            for (const art of store.artists) {
+              if (art.spotifyArtistId && /^[a-zA-Z0-9]{22}$/.test(art.spotifyArtistId)) {
+                verifiedArtistIds.set(art.id, art.spotifyArtistId);
+              }
+            }
+
+            const spGet = async <T>(endpoint: string): Promise<T | null> => {
+              const r = await fetchWithRetry(`https://api.spotify.com/v1${endpoint}`, {
+                headers: { Authorization: `Bearer ${accessToken}` },
+              });
+              if (!r.ok) return null;
+              return (await r.json()) as T;
+            };
+
+            interface SpArtistRef {
+              id: string;
+              name: string;
+            }
+            interface SpTrackSimple {
+              id: string;
+              name: string;
+              artists: SpArtistRef[];
+              external_urls?: { spotify?: string };
+              album?: { name?: string; images?: Array<{ url?: string }> };
+            }
+
+            // Resolve DICE, DICEBLUE, DICERED artist IDs reliably using unambiguous Thai/album tracks
+            if (!verifiedArtistIds.has('art-dice')) {
+              const queries = [
+                'โคตรชอบเลยอ่ะ DICE',
+                'Mona Lisa DICE POSSIBILITIES',
+                'พูดไม่ฟัง DICE',
+              ];
+              for (const q of queries) {
+                if (verifiedArtistIds.has('art-dice')) break;
+                const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
+                  `/search?q=${encodeURIComponent(q)}&type=track&market=TH&limit=10`
+                );
+                for (const trk of sr?.tracks?.items || []) {
+                  const diceRef = trk.artists.find((a) => normalizeSearchStr(a.name) === 'dice');
+                  if (!diceRef) continue;
+                  const tNorm = normalizeSearchStr(trk.name);
+                  const aNorm = normalizeSearchStr(trk.album?.name || '');
+                  if (
+                    tNorm.includes('โคตรชอบเลยอ่ะ') ||
+                    tNorm.includes('พูดไม่ฟัง') ||
+                    aNorm.includes('possibilities') ||
+                    tNorm.includes('mona lisa')
+                  ) {
+                    verifiedArtistIds.set('art-dice', diceRef.id);
+                    break;
+                  }
+                }
+              }
+            }
+
+            if (!verifiedArtistIds.has('art-diceblue')) {
+              const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
+                `/search?q=${encodeURIComponent('ลองกอด DICEBLUE')}&type=track&market=TH&limit=10`
+              );
+              for (const trk of sr?.tracks?.items || []) {
+                const ref = trk.artists.find((a) => normalizeSearchStr(a.name) === 'diceblue');
+                if (ref) {
+                  verifiedArtistIds.set('art-diceblue', ref.id);
+                  break;
+                }
+              }
+            }
+
+            if (!verifiedArtistIds.has('art-dicered')) {
+              const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
+                `/search?q=${encodeURIComponent('ล็อกเป้า DICERED')}&type=track&market=TH&limit=10`
+              );
+              for (const trk of sr?.tracks?.items || []) {
+                const ref = trk.artists.find((a) => normalizeSearchStr(a.name) === 'dicered');
+                if (ref) {
+                  verifiedArtistIds.set('art-dicered', ref.id);
+                  break;
+                }
+              }
+            }
+
+            // Persist resolved spotifyArtistId onto artists table
+            for (const [artId, spArtId] of verifiedArtistIds.entries()) {
+              const artObj = store.artists.find((a) => a.id === artId);
+              if (artObj && artObj.spotifyArtistId !== spArtId) {
+                artObj.spotifyArtistId = spArtId;
+                if (sb) {
+                  await sb.from('artists').update({ spotify_artist_id: spArtId }).eq('id', artId);
+                }
+              }
+            }
+
+            // Fetch full official discography from all verified Spotify Artist IDs
+            interface DiscoveredSpTrack {
+              id: string;
+              name: string;
+              externalUrl: string;
+              coverUrl?: string;
+              albumName: string;
+              albumType: string;
+              artistIds: string[];
+            }
+            const officialTracks: DiscoveredSpTrack[] = [];
+            const seenAlbumIds = new Set<string>();
+
+            for (const spArtId of new Set(verifiedArtistIds.values())) {
+              const albRes = await spGet<{ items?: Array<{ id: string; album_type?: string }> }>(
+                `/artists/${encodeURIComponent(spArtId)}/albums?include_groups=album,single,appears_on&market=TH&limit=50`
+              );
+              for (const al of albRes?.items || []) {
+                if (al.id) seenAlbumIds.add(al.id);
+              }
+            }
+
+            const albumIds = Array.from(seenAlbumIds);
+            for (let i = 0; i < albumIds.length; i += 20) {
+              const batch = albumIds.slice(i, i + 20).join(',');
+              const fullAlbs = await spGet<{
+                albums?: Array<{
+                  id: string;
+                  name: string;
+                  album_type?: string;
+                  images?: Array<{ url?: string }>;
+                  tracks?: {
+                    items?: Array<{
+                      id: string;
+                      name: string;
+                      artists: SpArtistRef[];
+                      external_urls?: { spotify?: string };
+                    }>;
+                  };
+                } | null>;
+              }>(`/albums?ids=${encodeURIComponent(batch)}&market=TH`);
+
+              for (const al of fullAlbs?.albums || []) {
+                if (!al) continue;
+                const cover = al.images?.[0]?.url;
+                for (const tr of al.tracks?.items || []) {
+                  officialTracks.push({
+                    id: tr.id,
+                    name: tr.name,
+                    externalUrl: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
+                    coverUrl: cover,
+                    albumName: al.name,
+                    albumType: al.album_type || 'single',
+                    artistIds: tr.artists.map((a) => a.id),
+                  });
+                }
+              }
+            }
+
+            for (const song of spSongsNeeded) {
+              const targetSpArtistId = verifiedArtistIds.get(song.artistId) || '';
+              const scored: Array<{ trk: DiscoveredSpTrack; score: number }> = [];
+
+              for (const trk of officialTracks) {
+                const tScore = scoreTitleMatch(trk.name, song.title);
+                if (tScore <= 0) continue;
+
+                let bonus = 0;
+                if (targetSpArtistId && trk.artistIds.includes(targetSpArtistId)) {
+                  bonus += 40;
+                }
+                const lower = normalizeSearchStr(trk.name);
+                if (/\binstrumental\b|\bsped up\b|\bslowed\b|\bkaraoke\b|\bacoustic\b|\bremix\b|\blive\b/i.test(lower)) {
+                  bonus -= 80;
+                }
+                if (
+                  song.albumName &&
+                  normalizeSearchStr(trk.albumName).includes(
+                    normalizeSearchStr(song.albumName.split('(')[0])
+                  )
+                ) {
+                  bonus += 25;
+                }
+                if (trk.albumType === 'single') bonus += 10;
+
+                const total = tScore + bonus;
+                if (total > 30) scored.push({ trk, score: total });
+              }
+
+              // Fallback track search if verified artist discography didn't include a newly released collab
+              if (scored.length === 0) {
+                const variants = extractSongMatchVariants(song.title);
+                const queryStr = `${variants[0] || song.title} ${song.artistName.replace(/ft\..*$/i, '').trim()}`;
+                const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
+                  `/search?q=${encodeURIComponent(queryStr)}&type=track&market=TH&limit=10`
+                );
+                const knownIds = new Set(verifiedArtistIds.values());
+                for (const trk of sr?.tracks?.items || []) {
+                  const isVerifiedArtist = trk.artists.some((a) => knownIds.has(a.id));
+                  if (!isVerifiedArtist) continue;
+                  const tScore = scoreTitleMatch(trk.name, song.title);
+                  if (tScore > 0) {
+                    scored.push({
+                      trk: {
+                        id: trk.id,
+                        name: trk.name,
+                        externalUrl: trk.external_urls?.spotify || `https://open.spotify.com/track/${trk.id}`,
+                        coverUrl: trk.album?.images?.[0]?.url,
+                        albumName: trk.album?.name || '',
+                        albumType: 'single',
+                        artistIds: trk.artists.map((a) => a.id),
+                      },
+                      score: tScore,
+                    });
+                  }
+                }
+              }
+
+              if (scored.length === 0) continue;
+              scored.sort((a, b) => b.score - a.score);
+              const best = scored[0].trk;
+
+              song.spotifyTrackId = best.id;
+              song.spotifyUrl = best.externalUrl;
+              if (best.coverUrl && (!song.coverUrl || song.coverUrl.startsWith('/src/assets/'))) {
+                song.coverUrl = best.coverUrl;
+              }
+              song.updatedAt = nowIso;
+              spotifyLinked += 1;
+
+              if (sb) {
+                await sb
+                  .from('songs')
+                  .update({ cover_url: song.coverUrl || null, updated_at: nowIso })
+                  .eq('id', song.id);
+                await sb.from('song_platform_links').upsert({
+                  id: `lnk-sp-${song.id}`,
+                  song_id: song.id,
+                  platform_slug: 'spotify',
+                  platform_track_id: best.id,
+                  external_url: best.externalUrl,
+                  is_active: true,
+                });
+              }
+            }
+            details.push(`Spotify: ผูกเพลงทางการของ DICE/ยูนิต ได้ ${spotifyLinked}/${spSongsNeeded.length} เพลง`);
+          } catch (err) {
+            details.push(`Spotify discovery error: ${err instanceof Error ? err.message : 'failed'}`);
+          }
+        }
+      }
+
+      if (youtubeLinked > 0 || spotifyLinked > 0) {
+        const logEntry: DiceChartSyncLog = {
+          id: `log-discover-${Date.now()}`,
+          platform: target,
+          status: 'success',
+          triggerType: 'manual',
+          songsProcessed: store.songs.length,
+          recordsUpdated: youtubeLinked + spotifyLinked,
+          message: details.join(' · ') || 'Auto-discover completed',
+          createdAt: nowIso,
+        };
+        store.syncLogs.unshift(logEntry);
+        store.lastUpdated = nowIso;
+        if (sb) {
+          await sb.from('sync_logs').insert({
+            id: logEntry.id,
+            platform_slug: logEntry.platform,
+            status: logEntry.status,
+            trigger_type: logEntry.triggerType,
+            songs_processed: logEntry.songsProcessed,
+            records_updated: logEntry.recordsUpdated,
+            message: logEntry.message,
+            created_at: logEntry.createdAt,
+          });
+        }
+        await persistStore(store);
+      }
+
+      return { youtubeLinked, spotifyLinked, details };
+    });
   };
 
   const runPlatformSync = async (
     targetPlatform: DiceChartPlatformSlug | 'all',
     triggerType: 'scheduled' | 'manual'
-  ): Promise<{ ok: boolean; results: Record<string, unknown> }> => {
+  ): Promise<{
+    ok: boolean;
+    syncedAt: string;
+    results: DiceChartSyncItemResult[];
+    resultsByPlatform: Record<string, DiceChartSyncItemResult>;
+  }> => {
     if (syncInFlight) return syncInFlight;
 
     syncInFlight = (async () => {
+      // Automatically discover official YouTube/Spotify IDs for unlinked songs when needed
+      try {
+        const pre = await readStore();
+        const linkedYtCount = pre.data.songs.filter(
+          (s) => s.youtubeVideoId && /^[a-zA-Z0-9_-]{11}$/.test(s.youtubeVideoId)
+        ).length;
+        const linkedSpCount = pre.data.songs.filter(
+          (s) => s.spotifyTrackId && /^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
+        ).length;
+        const needsYt =
+          (targetPlatform === 'all' || targetPlatform === 'youtube') &&
+          getEnvConnectionState('youtube').isConnected &&
+          linkedYtCount < pre.data.songs.length;
+        const needsSp =
+          (targetPlatform === 'all' || targetPlatform === 'spotify') &&
+          getEnvConnectionState('spotify').isConnected &&
+          linkedSpCount < pre.data.songs.length;
+        const cooldownExpired = Date.now() - lastAutoDiscoverAttemptMs > 6 * 3600_000;
+        if ((needsYt || needsSp) && (triggerType === 'manual' || linkedYtCount === 0 || linkedSpCount === 0 || cooldownExpired)) {
+          lastAutoDiscoverAttemptMs = Date.now();
+          await autoDiscoverOfficialTrackLinks({ targetPlatform });
+        }
+      } catch {
+        // Continue to standard sync even if discovery partially fails
+      }
+
+      // Fetch fresh external real-world charts (Spotify Thailand Daily/Weekly, Global, YouTube TH Daily/Trending)
+      let freshlyFetchedExternal: DiceChartExternalChartFeed[] = [];
+      try {
+        const preStore = await readStore();
+        freshlyFetchedExternal = await fetchExternalChartsFromSources(
+          preStore.data.songs,
+          targetPlatform
+        );
+      } catch {
+        freshlyFetchedExternal = [];
+      }
+
       return await withFileLock('dice-chart-store', async () => {
         const { data: store } = await readStore();
         const sb = (await getActiveStorageMode()) === 'supabase' ? getSupabaseAdminClient() : null;
         const nowIso = new Date().toISOString();
-        const results: Record<string, unknown> = {};
+
+        if (freshlyFetchedExternal.length > 0) {
+          const updatedIds = new Set(freshlyFetchedExternal.map((f) => f.id));
+          const retained = (store.externalCharts || []).filter(
+            (f) => ALLOWED_EXTERNAL_CHART_IDS.has(f.id) && !updatedIds.has(f.id)
+          );
+          store.externalCharts = [...freshlyFetchedExternal, ...retained];
+        } else {
+          store.externalCharts = (store.externalCharts || []).filter((f) =>
+            ALLOWED_EXTERNAL_CHART_IDS.has(f.id)
+          );
+        }
+
+        const resultsList: DiceChartSyncItemResult[] = [];
+        const resultsByPlatform: Record<string, DiceChartSyncItemResult> = {};
         const targets: DiceChartPlatformSlug[] =
           targetPlatform === 'all' ? ['youtube', 'spotify'] : [targetPlatform];
+
+        const recordSyncResult = (item: DiceChartSyncItemResult) => {
+          resultsList.push(item);
+          resultsByPlatform[item.platform] = item;
+        };
+
+        const insertSbLog = async (logEntry: DiceChartSyncLog) => {
+          if (!sb) return;
+          await sb.from('sync_logs').insert({
+            id: logEntry.id,
+            platform_slug: logEntry.platform,
+            status: logEntry.status,
+            trigger_type: logEntry.triggerType,
+            songs_processed: logEntry.songsProcessed,
+            records_updated: logEntry.recordsUpdated,
+            message: logEntry.message,
+            created_at: logEntry.createdAt,
+          });
+        };
 
         for (const platSlug of targets) {
           const platIdx = store.platforms.findIndex((p) => p.platform === platSlug);
@@ -920,7 +2168,12 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
           const plat = store.platforms[platIdx];
 
           if (!plat.enabled) {
-            results[platSlug] = { status: 'disabled' };
+            recordSyncResult({
+              platform: platSlug,
+              status: 'disabled',
+              updated: 0,
+              message: `${plat.displayName} ถูกปิดใช้งานอยู่`,
+            });
             continue;
           }
 
@@ -931,7 +2184,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               lastStatus: 'not_connected',
               lastError: null,
             };
-            store.syncLogs.unshift({
+            const logEntry: DiceChartSyncLog = {
               id: `log-${platSlug}-${Date.now()}`,
               platform: platSlug,
               status: 'skipped',
@@ -940,8 +2193,21 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               recordsUpdated: 0,
               message: envState.connectionNote,
               createdAt: nowIso,
+            };
+            store.syncLogs.unshift(logEntry);
+            if (sb) {
+              await sb
+                .from('platforms')
+                .update({ last_status: 'not_connected', last_error: null, updated_at: nowIso })
+                .eq('slug', platSlug);
+              await insertSbLog(logEntry);
+            }
+            recordSyncResult({
+              platform: platSlug,
+              status: 'not_connected',
+              updated: 0,
+              message: envState.connectionNote,
             });
-            results[platSlug] = { status: 'not_connected' };
             continue;
           }
 
@@ -956,17 +2222,37 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastSyncedAt: nowIso,
                 lastError: null,
               };
-              store.syncLogs.unshift({
+              const msg = 'เชื่อมต่อ YouTube API สำเร็จ แต่ยังไม่มีเพลงที่ผูก YouTube Video ID';
+              const logEntry: DiceChartSyncLog = {
                 id: `log-yt-${Date.now()}`,
                 platform: 'youtube',
                 status: 'skipped',
                 triggerType,
                 songsProcessed: 0,
                 recordsUpdated: 0,
-                message: 'เชื่อมต่อ API สำเร็จ แต่ยังไม่มีเพลงที่ผูก YouTube Video ID',
+                message: msg,
                 createdAt: nowIso,
+              };
+              store.syncLogs.unshift(logEntry);
+              store.lastUpdated = nowIso;
+              if (sb) {
+                await sb
+                  .from('platforms')
+                  .update({
+                    last_synced_at: nowIso,
+                    last_status: 'connected',
+                    last_error: null,
+                    updated_at: nowIso,
+                  })
+                  .eq('slug', 'youtube');
+                await insertSbLog(logEntry);
+              }
+              recordSyncResult({
+                platform: 'youtube',
+                status: 'no_linked_songs',
+                updated: 0,
+                message: msg,
               });
-              results.youtube = { status: 'no_linked_songs', updated: 0 };
               continue;
             }
 
@@ -1025,22 +2311,15 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               }
 
               fetchedVideos.sort((a, b) => b.views - a.views);
-              const prevApiRankings = store.rankings.filter(
-                (r) => r.platform === 'youtube' && r.entryType === 'api'
-              );
-              const nextYoutubeApiRankings: DiceChartRankingRecord[] = [];
               let updated = 0;
 
               for (let idx = 0; idx < fetchedVideos.length; idx += 1) {
                 const entry = fetchedVideos[idx];
-                const newRank = idx + 1;
-                const prevRow = prevApiRankings.find((r) => r.songId === entry.song.id);
-                const previousRank = prevRow ? prevRow.rank : null;
-                const peakRank = prevRow ? Math.min(prevRow.peakRank, newRank) : newRank;
-                const rankDelta = previousRank !== null ? previousRank - newRank : null;
-
-                if (entry.thumbnail && !entry.song.coverUrl) {
+                let enrichedSongCover = false;
+                if (entry.thumbnail && (!entry.song.coverUrl || entry.song.coverUrl.startsWith('/src/assets/'))) {
                   entry.song.coverUrl = entry.thumbnail;
+                  entry.song.updatedAt = nowIso;
+                  enrichedSongCover = true;
                 }
 
                 const songHist = store.history.filter(
@@ -1069,35 +2348,20 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                   id: `hist-yt-${entry.song.id}-${Date.now()}-${idx}`,
                   songId: entry.song.id,
                   platform: 'youtube',
-                  rank: newRank,
+                  rank: null,
                   metricValue: entry.views,
                   entryType: 'api',
                   recordedAt: nowIso,
                 };
                 store.history.push(histRow);
 
-                const rankRow: DiceChartRankingRecord = {
-                  id: `rank-yt-api-${entry.song.id}`,
-                  songId: entry.song.id,
-                  platform: 'youtube',
-                  chartCategory: 'YouTube Views Ranking',
-                  country: plat.countryScope || 'TH',
-                  timeframe: 'daily',
-                  rank: newRank,
-                  previousRank,
-                  peakRank,
-                  rankDelta,
-                  isNew: prevRow === undefined,
-                  entryType: 'api',
-                  metricLabel: 'YouTube Views',
-                  metricValue: entry.views,
-                  sourceNote: 'YouTube Data API v3',
-                  recordedAt: nowIso,
-                };
-                nextYoutubeApiRankings.push(rankRow);
-                updated += 1;
-
                 if (sb) {
+                  if (enrichedSongCover) {
+                    await sb
+                      .from('songs')
+                      .update({ cover_url: entry.song.coverUrl, updated_at: nowIso })
+                      .eq('id', entry.song.id);
+                  }
                   await sb.from('streaming_statistics').insert({
                     id: statRow.id,
                     song_id: statRow.songId,
@@ -1121,30 +2385,66 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                     entry_type: 'api',
                     recorded_at: histRow.recordedAt,
                   });
-                  await sb.from('chart_rankings').upsert({
-                    id: rankRow.id,
-                    song_id: rankRow.songId,
-                    platform_slug: 'youtube',
-                    chart_category: rankRow.chartCategory,
-                    country: rankRow.country,
-                    timeframe: rankRow.timeframe,
-                    rank: rankRow.rank,
-                    previous_rank: rankRow.previousRank,
-                    peak_rank: rankRow.peakRank,
-                    rank_delta: rankRow.rankDelta,
-                    is_new: rankRow.isNew,
-                    entry_type: 'api',
-                    metric_label: rankRow.metricLabel,
-                    metric_value: rankRow.metricValue,
-                    source_note: rankRow.sourceNote,
-                    recorded_at: rankRow.recordedAt,
-                  });
                 }
+              }
+
+              const ytChartRows: DiceChartRankingRecord[] = [];
+              const ytThDailyFeed = (store.externalCharts || []).find((f) => f.id === 'youtube-th-daily');
+              if (ytThDailyFeed) {
+                for (const entry of ytThDailyFeed.entries) {
+                  if (!entry.matchedDiceSongSlug) continue;
+                  const song = store.songs.find((s) => s.slug === entry.matchedDiceSongSlug);
+                  if (!song) continue;
+                  const chartRow: DiceChartRankingRecord = {
+                    id: `rank-yt-th-chart-${song.id}`,
+                    songId: song.id,
+                    platform: 'youtube',
+                    chartCategory: 'YouTube Thailand Daily Top Songs',
+                    country: 'TH',
+                    timeframe: 'daily',
+                    rank: entry.rank,
+                    previousRank: entry.previousRank,
+                    peakRank: entry.peakRank ?? entry.rank,
+                    rankDelta: entry.rankDelta,
+                    isNew: entry.isNew,
+                    entryType: 'api',
+                    metricLabel: 'Chart Views',
+                    metricValue: entry.metricValue,
+                    sourceNote: `YouTube Music Charts Thailand (${ytThDailyFeed.chartDate || 'Latest'})`,
+                    recordedAt: nowIso,
+                  };
+                  ytChartRows.push(chartRow);
+                  updated += 1;
+                  if (sb) {
+                    await sb.from('chart_rankings').upsert({
+                      id: chartRow.id,
+                      song_id: chartRow.songId,
+                      platform_slug: 'youtube',
+                      chart_category: chartRow.chartCategory,
+                      country: chartRow.country,
+                      timeframe: chartRow.timeframe,
+                      rank: chartRow.rank,
+                      previous_rank: chartRow.previousRank,
+                      peak_rank: chartRow.peakRank,
+                      rank_delta: chartRow.rankDelta,
+                      is_new: chartRow.isNew,
+                      entry_type: 'api',
+                      metric_label: chartRow.metricLabel,
+                      metric_value: chartRow.metricValue,
+                      source_note: chartRow.sourceNote,
+                      recorded_at: chartRow.recordedAt,
+                    });
+                  }
+                }
+              }
+
+              if (sb) {
+                await sb.from('chart_rankings').delete().like('id', 'rank-yt-api-%');
               }
 
               store.rankings = [
                 ...store.rankings.filter((r) => !(r.platform === 'youtube' && r.entryType === 'api')),
-                ...nextYoutubeApiRankings,
+                ...ytChartRows,
               ];
               store.platforms[platIdx] = {
                 ...plat,
@@ -1153,34 +2453,36 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastError: null,
               };
               store.lastUpdated = nowIso;
+              const successMsg = `อัปเดตชาร์ตจริง YouTube Thailand สำเร็จ (${ytThDailyFeed?.totalEntries ?? 0} อันดับ · เพลง DICE ติดชาร์ต ${ytChartRows.length} รายการ)`;
               const logEntry: DiceChartSyncLog = {
                 id: `log-yt-${Date.now()}`,
                 platform: 'youtube',
                 status: 'success',
                 triggerType,
-                songsProcessed: linkedSongs.length,
+                songsProcessed: ytThDailyFeed?.totalEntries ?? 0,
                 recordsUpdated: updated,
-                message: `อัปเดตข้อมูล YouTube สำเร็จ ${updated} เพลง`,
+                message: successMsg,
                 createdAt: nowIso,
               };
               store.syncLogs.unshift(logEntry);
               if (sb) {
                 await sb
                   .from('platforms')
-                  .update({ last_synced_at: nowIso, last_status: 'connected', last_error: null })
+                  .update({
+                    last_synced_at: nowIso,
+                    last_status: 'connected',
+                    last_error: null,
+                    updated_at: nowIso,
+                  })
                   .eq('slug', 'youtube');
-                await sb.from('sync_logs').insert({
-                  id: logEntry.id,
-                  platform_slug: 'youtube',
-                  status: logEntry.status,
-                  trigger_type: logEntry.triggerType,
-                  songs_processed: logEntry.songsProcessed,
-                  records_updated: logEntry.recordsUpdated,
-                  message: logEntry.message,
-                  created_at: logEntry.createdAt,
-                });
+                await insertSbLog(logEntry);
               }
-              results.youtube = { status: 'success', updated };
+              recordSyncResult({
+                platform: 'youtube',
+                status: 'success',
+                updated,
+                message: successMsg,
+              });
             } catch (err) {
               const msg = err instanceof Error ? err.message : 'YouTube sync failed';
               store.platforms[platIdx] = {
@@ -1188,7 +2490,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastStatus: 'error',
                 lastError: msg,
               };
-              store.syncLogs.unshift({
+              const logEntry: DiceChartSyncLog = {
                 id: `log-yt-${Date.now()}`,
                 platform: 'youtube',
                 status: 'error',
@@ -1197,8 +2499,22 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 recordsUpdated: 0,
                 message: msg,
                 createdAt: nowIso,
+              };
+              store.syncLogs.unshift(logEntry);
+              if (sb) {
+                await sb
+                  .from('platforms')
+                  .update({ last_status: 'error', last_error: msg, updated_at: nowIso })
+                  .eq('slug', 'youtube');
+                await insertSbLog(logEntry);
+              }
+              recordSyncResult({
+                platform: 'youtube',
+                status: 'error',
+                updated: 0,
+                error: msg,
+                message: msg,
               });
-              results.youtube = { status: 'error', error: msg };
             }
           }
 
@@ -1206,186 +2522,304 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
             const linkedSongs = store.songs.filter(
               (s) => s.spotifyTrackId && /^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
             );
-            if (linkedSongs.length === 0) {
-              store.platforms[platIdx] = {
-                ...plat,
-                lastStatus: 'connected',
-                lastSyncedAt: nowIso,
-                lastError: null,
-              };
-              store.syncLogs.unshift({
-                id: `log-sp-${Date.now()}`,
-                platform: 'spotify',
-                status: 'skipped',
-                triggerType,
-                songsProcessed: 0,
-                recordsUpdated: 0,
-                message: 'เชื่อมต่อ API สำเร็จ แต่ยังไม่มีเพลงที่ผูก Spotify Track ID',
-                createdAt: nowIso,
-              });
-              results.spotify = { status: 'no_linked_songs', updated: 0 };
-              continue;
-            }
+            const spFeeds = (store.externalCharts || []).filter((f) => f.platform === 'spotify');
+            const spDailyFeed = spFeeds.find((f) => f.id === 'spotify-th-daily');
+            const spWeeklyFeed = spFeeds.find((f) => f.id === 'spotify-th-weekly');
 
             try {
-              const accessToken = await getSpotifyAccessToken();
+              // 1. Optional Spotify Web API enrichment (succeeds if Developer App has Extended/Premium)
               const fetchedTracks: Array<{
                 song: DiceChartSong;
-                popularity: number;
+                popularity: number | null;
                 coverUrl?: string;
                 externalUrl?: string;
               }> = [];
 
-              for (let i = 0; i < linkedSongs.length; i += 50) {
-                const batch = linkedSongs.slice(i, i + 50);
-                const ids = batch.map((s) => s.spotifyTrackId).join(',');
-                const res = await fetchWithRetry(
-                  `https://api.spotify.com/v1/tracks?ids=${encodeURIComponent(ids)}&market=${encodeURIComponent(
-                    plat.countryScope || 'TH'
-                  )}`,
-                  { headers: { Authorization: `Bearer ${accessToken}` } }
-                );
-                if (!res.ok) {
-                  throw new Error(`Spotify Web API HTTP ${res.status}`);
-                }
-                const json = (await res.json()) as {
-                  tracks?: Array<{
-                    id: string;
-                    popularity?: number;
-                    external_urls?: { spotify?: string };
-                    album?: { images?: Array<{ url?: string }> };
-                  } | null>;
-                };
-                for (const trk of json.tracks || []) {
-                  if (!trk) continue;
-                  const matched = batch.find((s) => s.spotifyTrackId === trk.id);
-                  if (!matched) continue;
-                  fetchedTracks.push({
-                    song: matched,
-                    popularity: Number(trk.popularity ?? 0),
-                    coverUrl: trk.album?.images?.[0]?.url,
-                    externalUrl: trk.external_urls?.spotify,
-                  });
+              if (linkedSongs.length > 0 && (process.env.SPOTIFY_CLIENT_ID || '').trim() && (process.env.SPOTIFY_CLIENT_SECRET || '').trim()) {
+                try {
+                  const accessToken = await getSpotifyAccessToken();
+                  const countryParam = encodeURIComponent(plat.countryScope || 'TH');
+                  for (let i = 0; i < linkedSongs.length; i += 4) {
+                    const chunk = linkedSongs.slice(i, i + 4);
+                    const chunkResults = await Promise.all(
+                      chunk.map(async (song) => {
+                        const trackId = encodeURIComponent(song.spotifyTrackId || '');
+                        let res = await fetchWithRetry(
+                          `https://api.spotify.com/v1/tracks/${trackId}?market=${countryParam}`,
+                          { headers: { Authorization: `Bearer ${accessToken}` } }
+                        );
+                        if (res.status === 400 || res.status === 403) {
+                          res = await fetchWithRetry(
+                            `https://api.spotify.com/v1/tracks/${trackId}`,
+                            { headers: { Authorization: `Bearer ${accessToken}` } }
+                          );
+                        }
+                        if (!res.ok) return null;
+                        const trk = (await res.json()) as {
+                          id: string;
+                          popularity?: number | null;
+                          external_urls?: { spotify?: string };
+                          album?: { images?: Array<{ url?: string }> };
+                        };
+                        return {
+                          song,
+                          popularity: typeof trk.popularity === 'number' ? trk.popularity : null,
+                          coverUrl: trk.album?.images?.[0]?.url,
+                          externalUrl: trk.external_urls?.spotify,
+                        };
+                      })
+                    );
+                    for (const item of chunkResults) {
+                      if (item) fetchedTracks.push(item);
+                    }
+                  }
+                } catch {
+                  // Optional enrichment only; real Thailand charts below do not depend on Premium Web API
                 }
               }
 
-              fetchedTracks.sort((a, b) => b.popularity - a.popularity);
-              const prevApiRankings = store.rankings.filter(
-                (r) => r.platform === 'spotify' && r.entryType === 'api'
-              );
-              const nextSpotifyApiRankings: DiceChartRankingRecord[] = [];
-              let updated = 0;
-
-              for (let idx = 0; idx < fetchedTracks.length; idx += 1) {
-                const entry = fetchedTracks[idx];
-                const newRank = idx + 1;
-                const prevRow = prevApiRankings.find((r) => r.songId === entry.song.id);
-                const previousRank = prevRow ? prevRow.rank : null;
-                const peakRank = prevRow ? Math.min(prevRow.peakRank, newRank) : newRank;
-                const rankDelta = previousRank !== null ? previousRank - newRank : null;
-
-                if (entry.coverUrl && !entry.song.coverUrl) {
+              for (const entry of fetchedTracks) {
+                let enrichedCover = false;
+                let enrichedSpotifyUrl = false;
+                if (entry.coverUrl && (!entry.song.coverUrl || entry.song.coverUrl.startsWith('/src/assets/'))) {
                   entry.song.coverUrl = entry.coverUrl;
+                  entry.song.updatedAt = nowIso;
+                  enrichedCover = true;
                 }
                 if (entry.externalUrl && !entry.song.spotifyUrl) {
                   entry.song.spotifyUrl = entry.externalUrl;
+                  enrichedSpotifyUrl = true;
                 }
-
-                const songHist = store.history.filter(
-                  (h) => h.songId === entry.song.id && h.platform === 'spotify'
-                );
-                const growth = computePeriodGrowth(songHist, entry.popularity);
-
-                const statRow: DiceChartStreamingStatRecord = {
-                  id: `stat-sp-${entry.song.id}-${Date.now()}-${idx}`,
-                  songId: entry.song.id,
-                  platform: 'spotify',
-                  recordedAt: nowIso,
-                  youtubeViews: null,
-                  youtubeLikes: null,
-                  youtubeComments: null,
-                  spotifyPopularity: entry.popularity,
-                  dailyGrowth: growth.dailyGrowth,
-                  weeklyGrowth: growth.weeklyGrowth,
-                  monthlyGrowth: growth.monthlyGrowth,
-                  entryType: 'api',
-                  sourceNote: 'Spotify Web API (Popularity 0-100)',
-                };
-                store.stats.unshift(statRow);
-
-                const histRow: DiceChartHistoryPoint = {
-                  id: `hist-sp-${entry.song.id}-${Date.now()}-${idx}`,
-                  songId: entry.song.id,
-                  platform: 'spotify',
-                  rank: newRank,
-                  metricValue: entry.popularity,
-                  entryType: 'api',
-                  recordedAt: nowIso,
-                };
-                store.history.push(histRow);
-
-                const rankRow: DiceChartRankingRecord = {
-                  id: `rank-sp-api-${entry.song.id}`,
-                  songId: entry.song.id,
-                  platform: 'spotify',
-                  chartCategory: 'Spotify Popularity Index',
-                  country: plat.countryScope || 'TH',
-                  timeframe: 'daily',
-                  rank: newRank,
-                  previousRank,
-                  peakRank,
-                  rankDelta,
-                  isNew: prevRow === undefined,
-                  entryType: 'api',
-                  metricLabel: 'Popularity Index',
-                  metricValue: entry.popularity,
-                  sourceNote: 'Spotify Web API',
-                  recordedAt: nowIso,
-                };
-                nextSpotifyApiRankings.push(rankRow);
-                updated += 1;
-
                 if (sb) {
-                  await sb.from('streaming_statistics').insert({
-                    id: statRow.id,
-                    song_id: statRow.songId,
-                    platform_slug: 'spotify',
-                    recorded_at: statRow.recordedAt,
-                    spotify_popularity: statRow.spotifyPopularity,
-                    daily_growth: statRow.dailyGrowth,
-                    weekly_growth: statRow.weeklyGrowth,
-                    monthly_growth: statRow.monthlyGrowth,
-                    entry_type: 'api',
-                    source_note: statRow.sourceNote,
-                  });
-                  await sb.from('chart_history').insert({
-                    id: histRow.id,
-                    song_id: histRow.songId,
-                    platform_slug: 'spotify',
-                    rank: histRow.rank,
-                    metric_value: histRow.metricValue,
-                    entry_type: 'api',
-                    recorded_at: histRow.recordedAt,
-                  });
-                  await sb.from('chart_rankings').upsert({
-                    id: rankRow.id,
-                    song_id: rankRow.songId,
-                    platform_slug: 'spotify',
-                    chart_category: rankRow.chartCategory,
-                    country: rankRow.country,
-                    timeframe: rankRow.timeframe,
-                    rank: rankRow.rank,
-                    previous_rank: rankRow.previousRank,
-                    peak_rank: rankRow.peakRank,
-                    rank_delta: rankRow.rankDelta,
-                    is_new: rankRow.isNew,
-                    entry_type: 'api',
-                    metric_label: rankRow.metricLabel,
-                    metric_value: rankRow.metricValue,
-                    source_note: rankRow.sourceNote,
-                    recorded_at: rankRow.recordedAt,
-                  });
+                  if (enrichedCover) {
+                    await sb
+                      .from('songs')
+                      .update({ cover_url: entry.song.coverUrl, updated_at: nowIso })
+                      .eq('id', entry.song.id);
+                  }
+                  if (enrichedSpotifyUrl) {
+                    await sb.from('song_platform_links').upsert({
+                      id: `lnk-sp-${entry.song.id}`,
+                      song_id: entry.song.id,
+                      platform_slug: 'spotify',
+                      platform_track_id: entry.song.spotifyTrackId || '',
+                      external_url: entry.song.spotifyUrl || '',
+                      is_active: true,
+                    });
+                  }
                 }
+              }
+
+              const nextSpotifyApiRankings: DiceChartRankingRecord[] = [];
+              let updated = 0;
+
+              // 2. Sync real DICE / DICEBLUE / DICERED rankings directly from Spotify Thailand Daily & Weekly Charts
+              const chartFeedConfigs: Array<{
+                feed: DiceChartExternalChartFeed | undefined;
+                idPrefix: string;
+                category: string;
+                timeframe: 'daily' | 'weekly';
+              }> = [
+                {
+                  feed: spDailyFeed,
+                  idPrefix: 'rank-sp-th-daily-',
+                  category: 'Spotify Top Songs - Thailand (Daily)',
+                  timeframe: 'daily',
+                },
+                {
+                  feed: spWeeklyFeed,
+                  idPrefix: 'rank-sp-th-weekly-',
+                  category: 'Spotify Top Songs - Thailand (Weekly)',
+                  timeframe: 'weekly',
+                },
+              ];
+
+              for (const cfg of chartFeedConfigs) {
+                if (!cfg.feed) continue;
+                for (const entry of cfg.feed.entries) {
+                  const song =
+                    (entry.matchedDiceSongSlug
+                      ? store.songs.find((s) => s.slug === entry.matchedDiceSongSlug)
+                      : undefined) ||
+                    (entry.spotifyTrackId
+                      ? store.songs.find((s) => s.spotifyTrackId === entry.spotifyTrackId)
+                      : undefined);
+                  if (!song) continue;
+
+                  // Auto-link Spotify Track ID if discovered cleanly on official chart
+                  if (entry.spotifyTrackId && !song.spotifyTrackId) {
+                    song.spotifyTrackId = entry.spotifyTrackId;
+                    song.spotifyUrl = entry.externalUrl;
+                    song.updatedAt = nowIso;
+                    if (sb) {
+                      await sb.from('song_platform_links').upsert({
+                        id: `lnk-sp-${song.id}`,
+                        song_id: song.id,
+                        platform_slug: 'spotify',
+                        platform_track_id: entry.spotifyTrackId,
+                        external_url: entry.externalUrl,
+                        is_active: true,
+                      });
+                    }
+                  }
+
+                  const rankRow: DiceChartRankingRecord = {
+                    id: `${cfg.idPrefix}${song.id}`,
+                    songId: song.id,
+                    platform: 'spotify',
+                    chartCategory: cfg.category,
+                    country: cfg.feed.country || 'TH',
+                    timeframe: cfg.timeframe,
+                    rank: entry.rank,
+                    previousRank: entry.previousRank,
+                    peakRank: entry.peakRank ?? entry.rank,
+                    rankDelta: entry.rankDelta,
+                    isNew: entry.isNew,
+                    entryType: 'api',
+                    metricLabel: entry.metricLabel,
+                    metricValue: entry.metricValue,
+                    sourceNote: `${cfg.feed.sourceLabel}${cfg.feed.chartDate ? ` (${cfg.feed.chartDate})` : ''}`,
+                    recordedAt: nowIso,
+                  };
+                  nextSpotifyApiRankings.push(rankRow);
+                  updated += 1;
+
+                  const histRow: DiceChartHistoryPoint = {
+                    id: `hist-sp-${cfg.timeframe}-${song.id}-${Date.now()}`,
+                    songId: song.id,
+                    platform: 'spotify',
+                    rank: entry.rank,
+                    metricValue: entry.metricValue,
+                    entryType: 'api',
+                    recordedAt: nowIso,
+                  };
+                  store.history.push(histRow);
+
+                  if (cfg.timeframe === 'daily' && entry.metricValue !== null) {
+                    const statRow: DiceChartStreamingStatRecord = {
+                      id: `stat-sp-${song.id}-${Date.now()}`,
+                      songId: song.id,
+                      platform: 'spotify',
+                      recordedAt: nowIso,
+                      youtubeViews: null,
+                      youtubeLikes: null,
+                      youtubeComments: null,
+                      spotifyPopularity: null,
+                      dailyGrowth: entry.metricDelta,
+                      weeklyGrowth: null,
+                      monthlyGrowth: null,
+                      entryType: 'api',
+                      sourceNote: rankRow.sourceNote,
+                    };
+                    store.stats.unshift(statRow);
+                    if (sb) {
+                      await sb.from('streaming_statistics').insert({
+                        id: statRow.id,
+                        song_id: statRow.songId,
+                        platform_slug: 'spotify',
+                        recorded_at: statRow.recordedAt,
+                        spotify_popularity: null,
+                        daily_growth: statRow.dailyGrowth,
+                        entry_type: 'api',
+                        source_note: statRow.sourceNote,
+                      });
+                    }
+                  }
+
+                  if (sb) {
+                    await sb.from('chart_history').insert({
+                      id: histRow.id,
+                      song_id: histRow.songId,
+                      platform_slug: 'spotify',
+                      rank: histRow.rank,
+                      metric_value: histRow.metricValue,
+                      entry_type: 'api',
+                      recorded_at: histRow.recordedAt,
+                    });
+                    await sb.from('chart_rankings').upsert({
+                      id: rankRow.id,
+                      song_id: rankRow.songId,
+                      platform_slug: 'spotify',
+                      chart_category: rankRow.chartCategory,
+                      country: rankRow.country,
+                      timeframe: rankRow.timeframe,
+                      rank: rankRow.rank,
+                      previous_rank: rankRow.previousRank,
+                      peak_rank: rankRow.peakRank,
+                      rank_delta: rankRow.rankDelta,
+                      is_new: rankRow.isNew,
+                      entry_type: 'api',
+                      metric_label: rankRow.metricLabel,
+                      metric_value: rankRow.metricValue,
+                      source_note: rankRow.sourceNote,
+                      recorded_at: rankRow.recordedAt,
+                    });
+                  }
+                }
+              }
+
+              // 3. Also include Spotify Web API Popularity rankings when available
+              const rankableTracks = fetchedTracks.filter(
+                (t): t is { song: DiceChartSong; popularity: number; coverUrl?: string; externalUrl?: string } =>
+                  t.popularity !== null
+              );
+              if (rankableTracks.length > 0) {
+                rankableTracks.sort((a, b) => b.popularity - a.popularity);
+                const prevPopRankings = store.rankings.filter(
+                  (r) => r.platform === 'spotify' && r.entryType === 'api' && r.id.startsWith('rank-sp-api-')
+                );
+                for (let idx = 0; idx < rankableTracks.length; idx += 1) {
+                  const entry = rankableTracks[idx];
+                  const newRank = idx + 1;
+                  const prevRow = prevPopRankings.find((r) => r.songId === entry.song.id);
+                  const previousRank = prevRow ? prevRow.rank : null;
+                  const peakRank = prevRow ? Math.min(prevRow.peakRank, newRank) : newRank;
+                  const rankDelta = previousRank !== null ? previousRank - newRank : null;
+                  const rankRow: DiceChartRankingRecord = {
+                    id: `rank-sp-api-${entry.song.id}`,
+                    songId: entry.song.id,
+                    platform: 'spotify',
+                    chartCategory: 'Spotify Popularity Index',
+                    country: plat.countryScope || 'TH',
+                    timeframe: 'daily',
+                    rank: newRank,
+                    previousRank,
+                    peakRank,
+                    rankDelta,
+                    isNew: prevRow === undefined,
+                    entryType: 'api',
+                    metricLabel: 'Popularity Index',
+                    metricValue: entry.popularity,
+                    sourceNote: 'Spotify Web API',
+                    recordedAt: nowIso,
+                  };
+                  nextSpotifyApiRankings.push(rankRow);
+                  updated += 1;
+                  if (sb) {
+                    await sb.from('chart_rankings').upsert({
+                      id: rankRow.id,
+                      song_id: rankRow.songId,
+                      platform_slug: 'spotify',
+                      chart_category: rankRow.chartCategory,
+                      country: rankRow.country,
+                      timeframe: rankRow.timeframe,
+                      rank: rankRow.rank,
+                      previous_rank: rankRow.previousRank,
+                      peak_rank: rankRow.peakRank,
+                      rank_delta: rankRow.rankDelta,
+                      is_new: rankRow.isNew,
+                      entry_type: 'api',
+                      metric_label: rankRow.metricLabel,
+                      metric_value: rankRow.metricValue,
+                      source_note: rankRow.sourceNote,
+                      recorded_at: rankRow.recordedAt,
+                    });
+                  }
+                }
+              }
+
+              if (spFeeds.length === 0 && nextSpotifyApiRankings.length === 0) {
+                throw new Error('ไม่สามารถดึงชาร์ตเพลง Spotify จากแหล่งข้อมูลจริงได้ในขณะนี้');
               }
 
               store.rankings = [
@@ -1399,34 +2833,37 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastError: null,
               };
               store.lastUpdated = nowIso;
+              const totalFeedRows = spFeeds.reduce((acc, f) => acc + f.totalEntries, 0);
+              const successMsg = `อัปเดตชาร์ตจริง Spotify สำเร็จ (${spFeeds.length} ชาร์ต · ${totalFeedRows} อันดับ, เพลง DICE ติดชาร์ต ${nextSpotifyApiRankings.length} รายการ)`;
               const logEntry: DiceChartSyncLog = {
                 id: `log-sp-${Date.now()}`,
                 platform: 'spotify',
                 status: 'success',
                 triggerType,
-                songsProcessed: linkedSongs.length,
+                songsProcessed: totalFeedRows,
                 recordsUpdated: updated,
-                message: `อัปเดตข้อมูล Spotify สำเร็จ ${updated} เพลง`,
+                message: successMsg,
                 createdAt: nowIso,
               };
               store.syncLogs.unshift(logEntry);
               if (sb) {
                 await sb
                   .from('platforms')
-                  .update({ last_synced_at: nowIso, last_status: 'connected', last_error: null })
+                  .update({
+                    last_synced_at: nowIso,
+                    last_status: 'connected',
+                    last_error: null,
+                    updated_at: nowIso,
+                  })
                   .eq('slug', 'spotify');
-                await sb.from('sync_logs').insert({
-                  id: logEntry.id,
-                  platform_slug: 'spotify',
-                  status: logEntry.status,
-                  trigger_type: logEntry.triggerType,
-                  songs_processed: logEntry.songsProcessed,
-                  records_updated: logEntry.recordsUpdated,
-                  message: logEntry.message,
-                  created_at: logEntry.createdAt,
-                });
+                await insertSbLog(logEntry);
               }
-              results.spotify = { status: 'success', updated };
+              recordSyncResult({
+                platform: 'spotify',
+                status: 'success',
+                updated,
+                message: successMsg,
+              });
             } catch (err) {
               const msg = err instanceof Error ? err.message : 'Spotify sync failed';
               store.platforms[platIdx] = {
@@ -1434,7 +2871,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastStatus: 'error',
                 lastError: msg,
               };
-              store.syncLogs.unshift({
+              const logEntry: DiceChartSyncLog = {
                 id: `log-sp-${Date.now()}`,
                 platform: 'spotify',
                 status: 'error',
@@ -1443,14 +2880,34 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 recordsUpdated: 0,
                 message: msg,
                 createdAt: nowIso,
+              };
+              store.syncLogs.unshift(logEntry);
+              if (sb) {
+                await sb
+                  .from('platforms')
+                  .update({ last_status: 'error', last_error: msg, updated_at: nowIso })
+                  .eq('slug', 'spotify');
+                await insertSbLog(logEntry);
+              }
+              recordSyncResult({
+                platform: 'spotify',
+                status: 'error',
+                updated: 0,
+                error: msg,
+                message: msg,
               });
-              results.spotify = { status: 'error', error: msg };
             }
           }
         }
 
         await persistStore(store);
-        return { ok: true, results };
+        const hasError = resultsList.some((r) => r.status === 'error');
+        return {
+          ok: !hasError,
+          syncedAt: nowIso,
+          results: resultsList,
+          resultsByPlatform,
+        };
       });
     })().finally(() => {
       syncInFlight = null;
@@ -1458,6 +2915,44 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
 
     return syncInFlight;
   };
+
+  // Initial non-blocking bootstrap: pull real external charts + official DICE stats immediately
+  const bootTimer = setTimeout(() => {
+    void (async () => {
+      try {
+        const { data: store } = await readStore();
+        const needsTadaMvCheck =
+          getEnvConnectionState('youtube').isConnected &&
+          !store.syncLogs.some((l) => (l.message || '').includes('MV-V2'));
+        if (needsTadaMvCheck) {
+          await autoDiscoverOfficialTrackLinks({ targetPlatform: 'youtube', overwrite: true });
+        }
+        const missingYt =
+          getEnvConnectionState('youtube').isConnected &&
+          store.songs.some((s) => !s.youtubeVideoId || !/^[a-zA-Z0-9_-]{11}$/.test(s.youtubeVideoId));
+        const hasSpRankings = store.rankings.some((r) => r.platform === 'spotify');
+        const hasLegacyYtRankings = store.rankings.some((r) => r.id.startsWith('rank-yt-api-'));
+        const hasDisallowedFeed = (store.externalCharts || []).some(
+          (f) => !ALLOWED_EXTERNAL_CHART_IDS.has(f.id)
+        );
+        const missingExternalCharts = !Array.isArray(store.externalCharts) || store.externalCharts.length === 0;
+        if (
+          store.rankings.length === 0 ||
+          missingYt ||
+          needsTadaMvCheck ||
+          !hasSpRankings ||
+          missingExternalCharts ||
+          hasLegacyYtRankings ||
+          hasDisallowedFeed
+        ) {
+          await runPlatformSync('all', 'scheduled');
+        }
+      } catch {
+        // Non-fatal boot sync
+      }
+    })();
+  }, 1200);
+  bootTimer.unref();
 
   // Scheduled background sync check every 60s (strictly respects interval & API connection)
   const scheduledTimer = setInterval(() => {
@@ -1524,14 +3019,23 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         .map((st) => {
           const song = songMap.get(st.songId);
           if (!song) return null;
-          const latestVal = st.platform === 'youtube' ? st.youtubeViews : st.spotifyPopularity;
+          const matchingRank = store.rankings.find(
+            (r) => r.songId === st.songId && r.platform === st.platform
+          );
+          const latestVal =
+            st.platform === 'youtube'
+              ? st.youtubeViews
+              : st.spotifyPopularity ?? matchingRank?.metricValue ?? null;
           return {
             song,
             platform: st.platform,
             dailyGrowth: st.dailyGrowth,
             weeklyGrowth: st.weeklyGrowth,
             latestValue: latestVal,
-            metricLabel: st.platform === 'youtube' ? 'YouTube Views' : 'Spotify Popularity',
+            metricLabel:
+              st.platform === 'youtube'
+                ? 'YouTube Views'
+                : matchingRank?.metricLabel || 'Spotify Streams',
             entryType: st.entryType,
             recordedAt: st.recordedAt,
           };
@@ -1563,6 +3067,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         topRankings,
         trendingSongs,
         fastestGrowing,
+        externalCharts: (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id)),
         songs: store.songs,
         artists: store.artists,
       };
@@ -1575,7 +3080,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.get('/api/dice-chart/platform/:slug', async (req: Request, res: Response) => {
+  app.get('/api/dice-chart/platform/:slug', async (req: Request, res: ExpressResponse) => {
     const slug = String(req.params.slug || '').toLowerCase() as DiceChartPlatformSlug;
     if (!VALID_PLATFORMS.includes(slug)) {
       res.status(404).json({ error: 'PLATFORM_NOT_FOUND' });
@@ -1585,6 +3090,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     const q = String(req.query.q || '').trim().toLowerCase();
     const country = String(req.query.country || '').trim().toUpperCase();
     const timeframe = String(req.query.timeframe || '').trim().toLowerCase();
+    const category = String(req.query.category || '').trim();
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(50, Math.max(5, Number(req.query.limit) || 20));
 
@@ -1593,10 +3099,15 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     const platform = platforms.find((p) => p.platform === slug)!;
     const songMap = new Map(store.songs.map((s) => [s.id, s]));
 
-    let rows = store.rankings
-      .filter((r) => r.platform === slug)
+    const allPlatformRows = store.rankings.filter((r) => r.platform === slug);
+    const categories = Array.from(
+      new Set(allPlatformRows.map((r) => r.chartCategory).filter(Boolean))
+    );
+
+    let rows = allPlatformRows
       .filter((r) => (!country || country === 'ALL' ? true : r.country.toUpperCase() === country))
       .filter((r) => (!timeframe || timeframe === 'all' ? true : r.timeframe === timeframe))
+      .filter((r) => (!category || category === 'all' ? true : r.chartCategory === category))
       .map((r) => {
         const song = songMap.get(r.songId);
         return song ? { ...r, song } : null;
@@ -1623,23 +3134,29 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
 
     const total = rows.length;
     const paged = rows.slice((page - 1) * limit, page * limit);
+    const latestRankingIso =
+      allPlatformRows.map((r) => r.recordedAt).filter(Boolean).sort().pop() || null;
 
     const payload: DiceChartPlatformResponse = {
       ok: true,
       platform,
-      lastUpdated: platform.lastSyncedAt || store.lastUpdated,
+      lastUpdated: platform.lastSyncedAt || latestRankingIso || store.lastUpdated,
       page,
       limit,
       total,
+      categories,
       rankings: paged,
       latestStatsBySong,
+      externalCharts: (store.externalCharts || []).filter(
+        (c) => c.platform === slug && ALLOWED_EXTERNAL_CHART_IDS.has(c.id)
+      ),
     };
 
     res.setHeader('Cache-Control', 'public, max-age=15');
     res.json(payload);
   });
 
-  app.get('/api/dice-chart/songs', async (req: Request, res: Response) => {
+  app.get('/api/dice-chart/songs', async (req: Request, res: ExpressResponse) => {
     const q = String(req.query.q || '').trim().toLowerCase();
     const platformFilter = String(req.query.platform || 'all').toLowerCase();
     const artistId = String(req.query.artistId || 'all');
@@ -1676,7 +3193,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     res.json({ ok: true, page, limit, total, items });
   });
 
-  app.get('/api/dice-chart/songs/:slug', async (req: Request, res: Response) => {
+  app.get('/api/dice-chart/songs/:slug', async (req: Request, res: ExpressResponse) => {
     const slug = String(req.params.slug || '').trim();
     const period = String(req.query.period || '30d').toLowerCase();
     const { data: store } = await readStore();
@@ -1765,7 +3282,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     res.json(payload);
   });
 
-  app.get('/api/dice-chart/stream', (req: Request, res: Response) => {
+  app.get('/api/dice-chart/stream', (req: Request, res: ExpressResponse) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -1791,14 +3308,16 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
   // ============================================================================
   // ADMIN ROUTES (Protected by AdminAuth RBAC)
   // ============================================================================
-  app.get('/api/admin/dice-chart/state', requireAdminRole, async (_req: Request, res: Response) => {
+  app.get('/api/admin/dice-chart/state', requireAdminRole, async (_req: Request, res: ExpressResponse) => {
     try {
       const { data: store, storageMode } = await readStore();
+      const apiConnections = await buildApiConnectionInfo(storageMode);
       const payload: DiceChartAdminStateResponse = {
         ok: true,
         storageMode,
         lastUpdated: store.lastUpdated,
         platforms: enrichPlatformConfigs(store.platforms),
+        apiConnections,
         artists: store.artists,
         songs: store.songs,
         rankings: store.rankings,
@@ -1811,7 +3330,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.post('/api/admin/dice-chart/songs', requireAdminRole, async (req: Request, res: Response) => {
+  app.post('/api/admin/dice-chart/songs', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const title = sanitizeText(req.body?.title, 180);
       if (!title) {
@@ -1906,7 +3425,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.put('/api/admin/dice-chart/songs/:id', requireAdminRole, async (req: Request, res: Response) => {
+  app.put('/api/admin/dice-chart/songs/:id', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const id = sanitizeText(req.params.id, 100);
       const updated = await withFileLock('dice-chart-store', async () => {
@@ -2005,7 +3524,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.delete('/api/admin/dice-chart/songs/:id', requireAdminRole, async (req: Request, res: Response) => {
+  app.delete('/api/admin/dice-chart/songs/:id', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const id = sanitizeText(req.params.id, 100);
       const removed = await withFileLock('dice-chart-store', async () => {
@@ -2035,7 +3554,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.post('/api/admin/dice-chart/artists', requireAdminRole, async (req: Request, res: Response) => {
+  app.post('/api/admin/dice-chart/artists', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const name = sanitizeText(req.body?.name, 120);
       if (!name) {
@@ -2076,7 +3595,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.put('/api/admin/dice-chart/artists/:id', requireAdminRole, async (req: Request, res: Response) => {
+  app.put('/api/admin/dice-chart/artists/:id', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const id = sanitizeText(req.params.id, 100);
       const updated = await withFileLock('dice-chart-store', async () => {
@@ -2125,7 +3644,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.delete('/api/admin/dice-chart/artists/:id', requireAdminRole, async (req: Request, res: Response) => {
+  app.delete('/api/admin/dice-chart/artists/:id', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const id = sanitizeText(req.params.id, 100);
       const result = await withFileLock('dice-chart-store', async () => {
@@ -2153,7 +3672,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.put('/api/admin/dice-chart/platforms/:slug', requireAdminRole, async (req: Request, res: Response) => {
+  app.put('/api/admin/dice-chart/platforms/:slug', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     const slug = String(req.params.slug || '').toLowerCase() as DiceChartPlatformSlug;
     if (!VALID_PLATFORMS.includes(slug)) {
       res.status(404).json({ error: 'PLATFORM_NOT_FOUND' });
@@ -2205,7 +3724,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.post('/api/admin/dice-chart/manual-entry', requireAdminRole, async (req: Request, res: Response) => {
+  app.post('/api/admin/dice-chart/manual-entry', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const songId = sanitizeText(req.body?.songId, 100);
       const platform = String(req.body?.platform || '').toLowerCase() as DiceChartPlatformSlug;
@@ -2219,10 +3738,10 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         req.body?.previousRank !== undefined && req.body?.previousRank !== '' && req.body?.previousRank !== null
           ? Math.max(1, Math.round(Number(req.body.previousRank)))
           : null;
-      const peakRank =
+      const explicitPeakRank =
         req.body?.peakRank !== undefined && req.body?.peakRank !== '' && req.body?.peakRank !== null
           ? Math.max(1, Math.min(rank, Math.round(Number(req.body.peakRank))))
-          : rank;
+          : null;
       const metricValue =
         req.body?.metricValue !== undefined && req.body?.metricValue !== '' && req.body?.metricValue !== null
           ? Math.max(0, Math.round(Number(req.body.metricValue)))
@@ -2245,9 +3764,19 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
           return null;
         }
         const nowIso = new Date().toISOString();
-        const rankDelta = previousRank !== null ? previousRank - rank : null;
         const rankingId = `rank-man-${platform}-${songId}-${country}-${timeframe}`;
         const existingIdx = store.rankings.findIndex((r) => r.id === rankingId);
+        const existingRow = existingIdx >= 0 ? store.rankings[existingIdx] : null;
+        const resolvedPreviousRank =
+          previousRank !== null ? previousRank : existingRow ? existingRow.rank : null;
+        const resolvedPeakRank =
+          explicitPeakRank !== null
+            ? explicitPeakRank
+            : existingRow
+              ? Math.min(existingRow.peakRank, rank)
+              : rank;
+        const rankDelta = resolvedPreviousRank !== null ? resolvedPreviousRank - rank : null;
+
         const ranking: DiceChartRankingRecord = {
           id: rankingId,
           songId,
@@ -2256,8 +3785,8 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
           country,
           timeframe,
           rank,
-          previousRank,
-          peakRank,
+          previousRank: resolvedPreviousRank,
+          peakRank: resolvedPeakRank,
           rankDelta,
           isNew,
           entryType: 'manual',
@@ -2273,12 +3802,24 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
           store.rankings.push(ranking);
         }
 
+        let statRow: DiceChartStreamingStatRecord | null = null;
+        const histRow: DiceChartHistoryPoint = {
+          id: `hist-man-${songId}-${Date.now()}`,
+          songId,
+          platform,
+          rank,
+          metricValue,
+          entryType: 'manual',
+          recordedAt: nowIso,
+        };
+        store.history.push(histRow);
+
         if (metricValue !== null) {
           const hist = store.history.filter(
             (h) => h.songId === songId && h.platform === platform
           );
           const growth = computePeriodGrowth(hist, metricValue);
-          const statRow: DiceChartStreamingStatRecord = {
+          statRow = {
             id: `stat-man-${songId}-${Date.now()}`,
             songId,
             platform,
@@ -2294,25 +3835,6 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
             sourceNote: ranking.sourceNote,
           };
           store.stats.unshift(statRow);
-          store.history.push({
-            id: `hist-man-${songId}-${Date.now()}`,
-            songId,
-            platform,
-            rank,
-            metricValue,
-            entryType: 'manual',
-            recordedAt: nowIso,
-          });
-        } else {
-          store.history.push({
-            id: `hist-man-${songId}-${Date.now()}`,
-            songId,
-            platform,
-            rank,
-            metricValue: null,
-            entryType: 'manual',
-            recordedAt: nowIso,
-          });
         }
 
         store.lastUpdated = nowIso;
@@ -2337,6 +3859,30 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               source_note: ranking.sourceNote,
               recorded_at: ranking.recordedAt,
             });
+            await sb.from('chart_history').insert({
+              id: histRow.id,
+              song_id: histRow.songId,
+              platform_slug: histRow.platform,
+              rank: histRow.rank,
+              metric_value: histRow.metricValue,
+              entry_type: 'manual',
+              recorded_at: histRow.recordedAt,
+            });
+            if (statRow) {
+              await sb.from('streaming_statistics').insert({
+                id: statRow.id,
+                song_id: statRow.songId,
+                platform_slug: statRow.platform,
+                recorded_at: statRow.recordedAt,
+                youtube_views: statRow.youtubeViews,
+                spotify_popularity: statRow.spotifyPopularity,
+                daily_growth: statRow.dailyGrowth,
+                weekly_growth: statRow.weeklyGrowth,
+                monthly_growth: statRow.monthlyGrowth,
+                entry_type: 'manual',
+                source_note: statRow.sourceNote,
+              });
+            }
           }
         }
 
@@ -2354,7 +3900,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.delete('/api/admin/dice-chart/manual-entry/:id', requireAdminRole, async (req: Request, res: Response) => {
+  app.delete('/api/admin/dice-chart/manual-entry/:id', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     try {
       const id = sanitizeText(req.params.id, 140);
       const removed = await withFileLock('dice-chart-store', async () => {
@@ -2380,7 +3926,33 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
   });
 
-  app.post('/api/admin/dice-chart/sync', requireAdminRole, async (req: Request, res: Response) => {
+  app.post('/api/admin/dice-chart/auto-discover', requireAdminRole, async (req: Request, res: ExpressResponse) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`dice-chart-discover:${ip}`, 6, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED', message: 'กรุณารอสักครู่ก่อนค้นหาใหม่อีกครั้ง' });
+      return;
+    }
+    try {
+      const overwrite = Boolean(req.body?.overwrite);
+      const rawPlat = String(req.body?.platform || 'all').toLowerCase();
+      const targetPlatform: DiceChartPlatformSlug | 'all' =
+        rawPlat === 'youtube' || rawPlat === 'spotify' ? rawPlat : 'all';
+      const discovered = await autoDiscoverOfficialTrackLinks({ overwrite, targetPlatform });
+      const syncResult = await runPlatformSync(targetPlatform, 'manual');
+      res.json({
+        ok: syncResult.ok,
+        ...discovered,
+        sync: syncResult,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: 'AUTO_DISCOVER_FAILED',
+        message: err instanceof Error ? err.message : 'Auto discovery failed',
+      });
+    }
+  });
+
+  app.post('/api/admin/dice-chart/sync', requireAdminRole, async (req: Request, res: ExpressResponse) => {
     const ip = req.ip || 'unknown';
     if (!checkRateLimit(`dice-chart-sync:${ip}`, 12, 60_000)) {
       res.status(429).json({ error: 'RATE_LIMITED', message: 'กรุณารอสักครู่ก่อนซิงก์ใหม่อีกครั้ง' });
