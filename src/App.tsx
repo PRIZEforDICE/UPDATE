@@ -175,9 +175,9 @@ const AdminLoginPage = lazyWithRetry(() =>
 const DiceChartPage = lazyWithRetry(() =>
   import('./components/extensions/DiceChartPage').then((m) => ({ default: m.DiceChartPage }))
 );
-const DiceLiveCountPage = lazyWithRetry(() =>
-  import('./components/extensions/DiceLiveCountPage').then((m) => ({
-    default: m.DiceLiveCountPage,
+const DiceMvViewCounterPage = lazyWithRetry(() =>
+  import('./components/extensions/DiceMvViewCounterPage').then((m) => ({
+    default: m.DiceMvViewCounterPage,
   }))
 );
 const DiceTrendsXPage = lazyWithRetry(() =>
@@ -278,8 +278,26 @@ class AppErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('PRIZE FOR DICE runtime boundary caught:', error, info);
+    const msg = error?.message || '';
+    if (
+      typeof window !== 'undefined' &&
+      /reading 'use(?:State|Effect|Context|Ref|Memo|Callback|Reducer)'|invalid hook call|outdated optimize dep/i.test(
+        msg
+      )
+    ) {
+      try {
+        const key = 'pfd_chunk_reload_once';
+        if (!window.sessionStorage.getItem(key)) {
+          window.sessionStorage.setItem(key, '1');
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    }
     reportClientError(
-      error?.message || 'AppErrorBoundary caught runtime error',
+      msg || 'AppErrorBoundary caught runtime error',
       error?.stack || info?.componentStack || undefined,
       'app-boundary'
     );
@@ -713,6 +731,10 @@ function AppContent() {
       pathname === '/extension' ||
       pathname === '/extension/dice-chart' ||
       pathname.startsWith('/extension/dice-chart/') ||
+      pathname === '/dice-mv-counter' ||
+      pathname === '/extension/dice-mv-counter' ||
+      pathname === '/mv-counter' ||
+      pathname === '/dice-live-count' ||
       pathname === '/extension/dice-live-count' ||
       pathname === '/extension/dice-trends-x' ||
       pathname === '/trendsxdice' ||
@@ -1171,8 +1193,14 @@ function AppContent() {
     if (pathname === '/extension/dice-chart' || pathname.startsWith('/extension/dice-chart/')) {
       return <DiceChartPage pathname={pathname} onNavigate={(path) => navigateTo(path)} />;
     }
-    if (pathname === '/extension/dice-live-count') {
-      return <DiceLiveCountPage onNavigate={(path) => navigateTo(path)} />;
+    if (
+      pathname === '/extension/dice-live-count' ||
+      pathname === '/dice-live-count' ||
+      pathname === '/dice-mv-counter' ||
+      pathname === '/extension/dice-mv-counter' ||
+      pathname === '/mv-counter'
+    ) {
+      return <DiceMvViewCounterPage onNavigate={(path) => navigateTo(path)} />;
     }
     if (pathname === '/extension/dice-trends-x' || pathname === '/trendsxdice') {
       return <DiceTrendsXPage onNavigate={(path) => navigateTo(path)} />;

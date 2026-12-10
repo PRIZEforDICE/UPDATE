@@ -207,7 +207,7 @@ export const defaultDicePicks: DiceRollPick[] = [
     face: 6,
     category: 'เครื่องมือ Extension',
     title: 'Extension สำหรับ PRIZE',
-    note: 'DICE CHART, DICE LIVE COUNT และ TrendsXDICE อยู่ในระหว่างการพัฒนาเพิ่มเติมขออภัยในความไม่สะดวก',
+    note: 'DICE CHART และ DICE LIVE COUNT พร้อมใช้งานแล้ว ส่วน TrendsXDICE อยู่ในระหว่างการพัฒนาเพิ่มเติม',
     targetPath: '/extension',
     ctaLabel: 'เปิดหน้า Extension',
     accentImage: '/src/assets/images/news_lead_showcase_1795877650029.jpg',

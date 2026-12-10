@@ -527,14 +527,9 @@ function getEnvConnectionState(platform: DiceChartPlatformSlug): {
         : 'Not Connected (ต้องตั้งค่า YOUTUBE_API_KEY ใน Secrets)',
     };
   }
-  const cid = (process.env.SPOTIFY_CLIENT_ID || '').trim();
-  const csec = (process.env.SPOTIFY_CLIENT_SECRET || '').trim();
   return {
     isConnected: true,
-    connectionNote:
-      cid && csec
-        ? 'Connected via Spotify Thailand Charts & Spotify Web API'
-        : 'Connected via Spotify Public Thailand & Global Charts',
+    connectionNote: 'Connected via Spotify Public Thailand & Global Charts (No Key Required)',
   };
 }
 
@@ -552,10 +547,17 @@ function enrichPlatformConfigs(stored: StoredDiceChartPlatform[]): DiceChartPlat
     } else if (raw.lastStatus === 'not_connected') {
       lastStatus = 'connected';
     }
+    const rawSubtitle = raw.subtitle || def.subtitle;
+    const subtitle =
+      slug === 'spotify' && /Spotify Web API/i.test(rawSubtitle) ? def.subtitle : rawSubtitle;
+    const cleanLastError =
+      env.isConnected && raw.lastError && !/SPOTIFY_CREDENTIALS_MISSING/i.test(raw.lastError)
+        ? raw.lastError
+        : null;
     return {
       platform: slug,
       displayName: raw.displayName || def.displayName,
-      subtitle: raw.subtitle || def.subtitle,
+      subtitle,
       enabled: raw.enabled,
       isConnected: env.isConnected,
       connectionNote: env.connectionNote,
@@ -563,7 +565,7 @@ function enrichPlatformConfigs(stored: StoredDiceChartPlatform[]): DiceChartPlat
       countryScope: raw.countryScope || 'TH',
       lastSyncedAt: raw.lastSyncedAt || null,
       lastStatus,
-      lastError: env.isConnected ? raw.lastError || null : null,
+      lastError: cleanLastError,
     };
   });
 }
@@ -648,7 +650,6 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     results: DiceChartSyncItemResult[];
     resultsByPlatform: Record<string, DiceChartSyncItemResult>;
   }> | null = null;
-  let spotifyTokenCache: { token: string; expiresAt: number } | null = null;
   let supabaseTablesVerified: boolean | null = null;
   let lastAutoDiscoverAttemptMs = 0;
   const sseClients = new Set<ExpressResponse>();
@@ -718,19 +719,27 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
   ): Promise<DiceChartApiConnectionInfo[]> => {
     const defaults: Record<
       DiceChartPlatformSlug,
-      { providerName: string; quotaDailyLimit: number | null; rateLimitRpm: number | null; envVarHint: string }
+      {
+        providerName: string;
+        authMode: string;
+        quotaDailyLimit: number | null;
+        rateLimitRpm: number | null;
+        envVarHint: string;
+      }
     > = {
       youtube: {
         providerName: 'YouTube Data API v3',
+        authMode: 'env_secret',
         quotaDailyLimit: 10000,
         rateLimitRpm: 60,
         envVarHint: 'YOUTUBE_API_KEY',
       },
       spotify: {
-        providerName: 'Spotify Web API (Client Credentials)',
+        providerName: 'Spotify Public Charts (No Key Required)',
+        authMode: 'public_feed',
         quotaDailyLimit: null,
         rateLimitRpm: 60,
-        envVarHint: 'SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET',
+        envVarHint: 'Public Charts Feed (ไม่ต้องใช้ API Key)',
       },
     };
     const sbRows = new Map<string, Record<string, unknown>>();
@@ -756,10 +765,15 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
       const def = defaults[slug];
       const row = sbRows.get(slug);
       const env = getEnvConnectionState(slug);
+      const isPublicSpotify = slug === 'spotify';
       return {
         platform: slug,
-        providerName: (typeof row?.provider_name === 'string' && row.provider_name) || def.providerName,
-        authMode: (typeof row?.auth_mode === 'string' && row.auth_mode) || 'env_secret',
+        providerName: isPublicSpotify
+          ? def.providerName
+          : (typeof row?.provider_name === 'string' && row.provider_name) || def.providerName,
+        authMode: isPublicSpotify
+          ? def.authMode
+          : (typeof row?.auth_mode === 'string' && row.auth_mode) || def.authMode,
         quotaDailyLimit:
           typeof row?.quota_daily_limit === 'number' ? row.quota_daily_limit : def.quotaDailyLimit,
         rateLimitRpm: typeof row?.rate_limit_rpm === 'number' ? row.rate_limit_rpm : def.rateLimitRpm,
@@ -996,45 +1010,6 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     invalidateCachesAndBroadcast();
   };
 
-  const getSpotifyAccessToken = async (): Promise<string> => {
-    const clientId = (process.env.SPOTIFY_CLIENT_ID || '').trim();
-    const clientSecret = (process.env.SPOTIFY_CLIENT_SECRET || '').trim();
-    if (!clientId || !clientSecret) {
-      throw new Error('SPOTIFY_CREDENTIALS_MISSING');
-    }
-    if (spotifyTokenCache && spotifyTokenCache.expiresAt > Date.now() + 30_000) {
-      return spotifyTokenCache.token;
-    }
-    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-    const res = await fetchWithRetry('https://accounts.spotify.com/api/token', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${basic}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: 'grant_type=client_credentials',
-    });
-    if (!res.ok) {
-      throw new Error(`Spotify Auth HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as { access_token?: string; expires_in?: number };
-    if (!data.access_token) {
-      throw new Error('Spotify Auth returned empty access token');
-    }
-    const nowIso = new Date().toISOString();
-    spotifyTokenCache = {
-      token: data.access_token,
-      expiresAt: Date.now() + Math.max(60, (data.expires_in || 3600) - 60) * 1000,
-    };
-    const sb = (await getActiveStorageMode()) === 'supabase' ? getSupabaseAdminClient() : null;
-    if (sb) {
-      await sb
-        .from('api_connections')
-        .update({ last_token_refreshed_at: nowIso, updated_at: nowIso })
-        .eq('platform_slug', 'spotify');
-    }
-    return spotifyTokenCache.token;
-  };
 
   const parseIso8601DurationSec = (iso: string | undefined): number => {
     if (!iso) return 0;
@@ -1782,238 +1757,56 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
       }
 
       // ------------------------------------------------------------------
-      // 2. Official Spotify Discovery (Verified Artist Discography Lookup)
+      // 2. Keyless Spotify Discovery (Public Thailand Charts & oEmbed)
       // ------------------------------------------------------------------
-      const spEnv = getEnvConnectionState('spotify');
-      if ((target === 'all' || target === 'spotify') && spEnv.isConnected) {
+      if (target === 'all' || target === 'spotify') {
         const spSongsNeeded = store.songs.filter(
           (s) => overwrite || !s.spotifyTrackId || !/^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
         );
         if (spSongsNeeded.length > 0) {
           try {
-            const accessToken = await getSpotifyAccessToken();
-            const verifiedArtistIds = new Map<string, string>(); // artistId -> spotifyArtistId
-
-            for (const art of store.artists) {
-              if (art.spotifyArtistId && /^[a-zA-Z0-9]{22}$/.test(art.spotifyArtistId)) {
-                verifiedArtistIds.set(art.id, art.spotifyArtistId);
-              }
-            }
-
-            const spGet = async <T>(endpoint: string): Promise<T | null> => {
-              const r = await fetchWithRetry(`https://api.spotify.com/v1${endpoint}`, {
-                headers: { Authorization: `Bearer ${accessToken}` },
-              });
-              if (!r.ok) return null;
-              return (await r.json()) as T;
-            };
-
-            interface SpArtistRef {
-              id: string;
-              name: string;
-            }
-            interface SpTrackSimple {
-              id: string;
-              name: string;
-              artists: SpArtistRef[];
-              external_urls?: { spotify?: string };
-              album?: { name?: string; images?: Array<{ url?: string }> };
-            }
-
-            // Resolve DICE, DICEBLUE, DICERED artist IDs reliably using unambiguous Thai/album tracks
-            if (!verifiedArtistIds.has('art-dice')) {
-              const queries = [
-                'โคตรชอบเลยอ่ะ DICE',
-                'Mona Lisa DICE POSSIBILITIES',
-                'พูดไม่ฟัง DICE',
-              ];
-              for (const q of queries) {
-                if (verifiedArtistIds.has('art-dice')) break;
-                const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
-                  `/search?q=${encodeURIComponent(q)}&type=track&market=TH&limit=10`
-                );
-                for (const trk of sr?.tracks?.items || []) {
-                  const diceRef = trk.artists.find((a) => normalizeSearchStr(a.name) === 'dice');
-                  if (!diceRef) continue;
-                  const tNorm = normalizeSearchStr(trk.name);
-                  const aNorm = normalizeSearchStr(trk.album?.name || '');
-                  if (
-                    tNorm.includes('โคตรชอบเลยอ่ะ') ||
-                    tNorm.includes('พูดไม่ฟัง') ||
-                    aNorm.includes('possibilities') ||
-                    tNorm.includes('mona lisa')
-                  ) {
-                    verifiedArtistIds.set('art-dice', diceRef.id);
-                    break;
-                  }
-                }
-              }
-            }
-
-            if (!verifiedArtistIds.has('art-diceblue')) {
-              const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
-                `/search?q=${encodeURIComponent('ลองกอด DICEBLUE')}&type=track&market=TH&limit=10`
-              );
-              for (const trk of sr?.tracks?.items || []) {
-                const ref = trk.artists.find((a) => normalizeSearchStr(a.name) === 'diceblue');
-                if (ref) {
-                  verifiedArtistIds.set('art-diceblue', ref.id);
-                  break;
-                }
-              }
-            }
-
-            if (!verifiedArtistIds.has('art-dicered')) {
-              const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
-                `/search?q=${encodeURIComponent('ล็อกเป้า DICERED')}&type=track&market=TH&limit=10`
-              );
-              for (const trk of sr?.tracks?.items || []) {
-                const ref = trk.artists.find((a) => normalizeSearchStr(a.name) === 'dicered');
-                if (ref) {
-                  verifiedArtistIds.set('art-dicered', ref.id);
-                  break;
-                }
-              }
-            }
-
-            // Persist resolved spotifyArtistId onto artists table
-            for (const [artId, spArtId] of verifiedArtistIds.entries()) {
-              const artObj = store.artists.find((a) => a.id === artId);
-              if (artObj && artObj.spotifyArtistId !== spArtId) {
-                artObj.spotifyArtistId = spArtId;
-                if (sb) {
-                  await sb.from('artists').update({ spotify_artist_id: spArtId }).eq('id', artId);
-                }
-              }
-            }
-
-            // Fetch full official discography from all verified Spotify Artist IDs
-            interface DiscoveredSpTrack {
-              id: string;
-              name: string;
-              externalUrl: string;
-              coverUrl?: string;
-              albumName: string;
-              albumType: string;
-              artistIds: string[];
-            }
-            const officialTracks: DiscoveredSpTrack[] = [];
-            const seenAlbumIds = new Set<string>();
-
-            for (const spArtId of new Set(verifiedArtistIds.values())) {
-              const albRes = await spGet<{ items?: Array<{ id: string; album_type?: string }> }>(
-                `/artists/${encodeURIComponent(spArtId)}/albums?include_groups=album,single,appears_on&market=TH&limit=50`
-              );
-              for (const al of albRes?.items || []) {
-                if (al.id) seenAlbumIds.add(al.id);
-              }
-            }
-
-            const albumIds = Array.from(seenAlbumIds);
-            for (let i = 0; i < albumIds.length; i += 20) {
-              const batch = albumIds.slice(i, i + 20).join(',');
-              const fullAlbs = await spGet<{
-                albums?: Array<{
-                  id: string;
-                  name: string;
-                  album_type?: string;
-                  images?: Array<{ url?: string }>;
-                  tracks?: {
-                    items?: Array<{
-                      id: string;
-                      name: string;
-                      artists: SpArtistRef[];
-                      external_urls?: { spotify?: string };
-                    }>;
-                  };
-                } | null>;
-              }>(`/albums?ids=${encodeURIComponent(batch)}&market=TH`);
-
-              for (const al of fullAlbs?.albums || []) {
-                if (!al) continue;
-                const cover = al.images?.[0]?.url;
-                for (const tr of al.tracks?.items || []) {
-                  officialTracks.push({
-                    id: tr.id,
-                    name: tr.name,
-                    externalUrl: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
-                    coverUrl: cover,
-                    albumName: al.name,
-                    albumType: al.album_type || 'single',
-                    artistIds: tr.artists.map((a) => a.id),
-                  });
-                }
-              }
-            }
+            const spFeeds = await fetchExternalChartsFromSources(store.songs, 'spotify');
+            const chartEntries = spFeeds.flatMap((f) => f.entries);
 
             for (const song of spSongsNeeded) {
-              const targetSpArtistId = verifiedArtistIds.get(song.artistId) || '';
-              const scored: Array<{ trk: DiscoveredSpTrack; score: number }> = [];
+              let resolvedId = song.spotifyUrl ? extractSpotifyTrackId(song.spotifyUrl) : '';
+              let resolvedUrl =
+                song.spotifyUrl ||
+                (resolvedId ? `https://open.spotify.com/track/${resolvedId}` : '');
 
-              for (const trk of officialTracks) {
-                const tScore = scoreTitleMatch(trk.name, song.title);
-                if (tScore <= 0) continue;
-
-                let bonus = 0;
-                if (targetSpArtistId && trk.artistIds.includes(targetSpArtistId)) {
-                  bonus += 40;
-                }
-                const lower = normalizeSearchStr(trk.name);
-                if (/\binstrumental\b|\bsped up\b|\bslowed\b|\bkaraoke\b|\bacoustic\b|\bremix\b|\blive\b/i.test(lower)) {
-                  bonus -= 80;
-                }
-                if (
-                  song.albumName &&
-                  normalizeSearchStr(trk.albumName).includes(
-                    normalizeSearchStr(song.albumName.split('(')[0])
-                  )
-                ) {
-                  bonus += 25;
-                }
-                if (trk.albumType === 'single') bonus += 10;
-
-                const total = tScore + bonus;
-                if (total > 30) scored.push({ trk, score: total });
-              }
-
-              // Fallback track search if verified artist discography didn't include a newly released collab
-              if (scored.length === 0) {
-                const variants = extractSongMatchVariants(song.title);
-                const queryStr = `${variants[0] || song.title} ${song.artistName.replace(/ft\..*$/i, '').trim()}`;
-                const sr = await spGet<{ tracks?: { items?: SpTrackSimple[] } }>(
-                  `/search?q=${encodeURIComponent(queryStr)}&type=track&market=TH&limit=10`
+              if (!resolvedId) {
+                const hit = chartEntries.find(
+                  (entry) =>
+                    Boolean(entry.spotifyTrackId) &&
+                    (entry.matchedDiceSongSlug === song.slug ||
+                      matchCatalogSong([song], entry.title, entry.artist, entry.spotifyTrackId)?.id === song.id)
                 );
-                const knownIds = new Set(verifiedArtistIds.values());
-                for (const trk of sr?.tracks?.items || []) {
-                  const isVerifiedArtist = trk.artists.some((a) => knownIds.has(a.id));
-                  if (!isVerifiedArtist) continue;
-                  const tScore = scoreTitleMatch(trk.name, song.title);
-                  if (tScore > 0) {
-                    scored.push({
-                      trk: {
-                        id: trk.id,
-                        name: trk.name,
-                        externalUrl: trk.external_urls?.spotify || `https://open.spotify.com/track/${trk.id}`,
-                        coverUrl: trk.album?.images?.[0]?.url,
-                        albumName: trk.album?.name || '',
-                        albumType: 'single',
-                        artistIds: trk.artists.map((a) => a.id),
-                      },
-                      score: tScore,
-                    });
-                  }
+                if (hit?.spotifyTrackId) {
+                  resolvedId = hit.spotifyTrackId;
+                  resolvedUrl = hit.externalUrl || `https://open.spotify.com/track/${hit.spotifyTrackId}`;
                 }
               }
 
-              if (scored.length === 0) continue;
-              scored.sort((a, b) => b.score - a.score);
-              const best = scored[0].trk;
+              if (!resolvedId) continue;
 
-              song.spotifyTrackId = best.id;
-              song.spotifyUrl = best.externalUrl;
-              if (best.coverUrl && (!song.coverUrl || song.coverUrl.startsWith('/src/assets/'))) {
-                song.coverUrl = best.coverUrl;
+              song.spotifyTrackId = resolvedId;
+              song.spotifyUrl = resolvedUrl || `https://open.spotify.com/track/${resolvedId}`;
+
+              // Enrich cover artwork via keyless Spotify oEmbed when using placeholder art
+              if (!song.coverUrl || song.coverUrl.startsWith('/src/assets/')) {
+                try {
+                  const oeRes = await fetchWithRetry(
+                    `https://open.spotify.com/oembed?url=${encodeURIComponent(song.spotifyUrl)}`
+                  );
+                  if (oeRes.ok) {
+                    const oe = (await oeRes.json()) as { thumbnail_url?: string };
+                    if (oe.thumbnail_url) song.coverUrl = oe.thumbnail_url;
+                  }
+                } catch {
+                  // Non-fatal oEmbed lookup
+                }
               }
+
               song.updatedAt = nowIso;
               spotifyLinked += 1;
 
@@ -2026,15 +1819,18 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                   id: `lnk-sp-${song.id}`,
                   song_id: song.id,
                   platform_slug: 'spotify',
-                  platform_track_id: best.id,
-                  external_url: best.externalUrl,
+                  platform_track_id: resolvedId,
+                  external_url: song.spotifyUrl,
                   is_active: true,
                 });
               }
             }
-            details.push(`Spotify: ผูกเพลงทางการของ DICE/ยูนิต ได้ ${spotifyLinked}/${spSongsNeeded.length} เพลง`);
+
+            details.push(
+              `Spotify (Public Charts): จับคู่เพลงจากชาร์ตสาธารณะได้ ${spotifyLinked}/${spSongsNeeded.length} เพลง`
+            );
           } catch (err) {
-            details.push(`Spotify discovery error: ${err instanceof Error ? err.message : 'failed'}`);
+            details.push(`Spotify public discovery error: ${err instanceof Error ? err.message : 'failed'}`);
           }
         }
       }
@@ -2083,27 +1879,20 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     if (syncInFlight) return syncInFlight;
 
     syncInFlight = (async () => {
-      // Automatically discover official YouTube/Spotify IDs for unlinked songs when needed
+      // Automatically discover official YouTube IDs for unlinked songs when needed
       try {
         const pre = await readStore();
         const linkedYtCount = pre.data.songs.filter(
           (s) => s.youtubeVideoId && /^[a-zA-Z0-9_-]{11}$/.test(s.youtubeVideoId)
         ).length;
-        const linkedSpCount = pre.data.songs.filter(
-          (s) => s.spotifyTrackId && /^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
-        ).length;
         const needsYt =
           (targetPlatform === 'all' || targetPlatform === 'youtube') &&
           getEnvConnectionState('youtube').isConnected &&
           linkedYtCount < pre.data.songs.length;
-        const needsSp =
-          (targetPlatform === 'all' || targetPlatform === 'spotify') &&
-          getEnvConnectionState('spotify').isConnected &&
-          linkedSpCount < pre.data.songs.length;
         const cooldownExpired = Date.now() - lastAutoDiscoverAttemptMs > 6 * 3600_000;
-        if ((needsYt || needsSp) && (triggerType === 'manual' || linkedYtCount === 0 || linkedSpCount === 0 || cooldownExpired)) {
+        if (needsYt && (triggerType === 'manual' || linkedYtCount === 0 || cooldownExpired)) {
           lastAutoDiscoverAttemptMs = Date.now();
-          await autoDiscoverOfficialTrackLinks({ targetPlatform });
+          await autoDiscoverOfficialTrackLinks({ targetPlatform: 'youtube' });
         }
       } catch {
         // Continue to standard sync even if discovery partially fails
@@ -2519,101 +2308,15 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
           }
 
           if (platSlug === 'spotify') {
-            const linkedSongs = store.songs.filter(
-              (s) => s.spotifyTrackId && /^[a-zA-Z0-9]{22}$/.test(s.spotifyTrackId)
-            );
             const spFeeds = (store.externalCharts || []).filter((f) => f.platform === 'spotify');
             const spDailyFeed = spFeeds.find((f) => f.id === 'spotify-th-daily');
             const spWeeklyFeed = spFeeds.find((f) => f.id === 'spotify-th-weekly');
 
             try {
-              // 1. Optional Spotify Web API enrichment (succeeds if Developer App has Extended/Premium)
-              const fetchedTracks: Array<{
-                song: DiceChartSong;
-                popularity: number | null;
-                coverUrl?: string;
-                externalUrl?: string;
-              }> = [];
-
-              if (linkedSongs.length > 0 && (process.env.SPOTIFY_CLIENT_ID || '').trim() && (process.env.SPOTIFY_CLIENT_SECRET || '').trim()) {
-                try {
-                  const accessToken = await getSpotifyAccessToken();
-                  const countryParam = encodeURIComponent(plat.countryScope || 'TH');
-                  for (let i = 0; i < linkedSongs.length; i += 4) {
-                    const chunk = linkedSongs.slice(i, i + 4);
-                    const chunkResults = await Promise.all(
-                      chunk.map(async (song) => {
-                        const trackId = encodeURIComponent(song.spotifyTrackId || '');
-                        let res = await fetchWithRetry(
-                          `https://api.spotify.com/v1/tracks/${trackId}?market=${countryParam}`,
-                          { headers: { Authorization: `Bearer ${accessToken}` } }
-                        );
-                        if (res.status === 400 || res.status === 403) {
-                          res = await fetchWithRetry(
-                            `https://api.spotify.com/v1/tracks/${trackId}`,
-                            { headers: { Authorization: `Bearer ${accessToken}` } }
-                          );
-                        }
-                        if (!res.ok) return null;
-                        const trk = (await res.json()) as {
-                          id: string;
-                          popularity?: number | null;
-                          external_urls?: { spotify?: string };
-                          album?: { images?: Array<{ url?: string }> };
-                        };
-                        return {
-                          song,
-                          popularity: typeof trk.popularity === 'number' ? trk.popularity : null,
-                          coverUrl: trk.album?.images?.[0]?.url,
-                          externalUrl: trk.external_urls?.spotify,
-                        };
-                      })
-                    );
-                    for (const item of chunkResults) {
-                      if (item) fetchedTracks.push(item);
-                    }
-                  }
-                } catch {
-                  // Optional enrichment only; real Thailand charts below do not depend on Premium Web API
-                }
-              }
-
-              for (const entry of fetchedTracks) {
-                let enrichedCover = false;
-                let enrichedSpotifyUrl = false;
-                if (entry.coverUrl && (!entry.song.coverUrl || entry.song.coverUrl.startsWith('/src/assets/'))) {
-                  entry.song.coverUrl = entry.coverUrl;
-                  entry.song.updatedAt = nowIso;
-                  enrichedCover = true;
-                }
-                if (entry.externalUrl && !entry.song.spotifyUrl) {
-                  entry.song.spotifyUrl = entry.externalUrl;
-                  enrichedSpotifyUrl = true;
-                }
-                if (sb) {
-                  if (enrichedCover) {
-                    await sb
-                      .from('songs')
-                      .update({ cover_url: entry.song.coverUrl, updated_at: nowIso })
-                      .eq('id', entry.song.id);
-                  }
-                  if (enrichedSpotifyUrl) {
-                    await sb.from('song_platform_links').upsert({
-                      id: `lnk-sp-${entry.song.id}`,
-                      song_id: entry.song.id,
-                      platform_slug: 'spotify',
-                      platform_track_id: entry.song.spotifyTrackId || '',
-                      external_url: entry.song.spotifyUrl || '',
-                      is_active: true,
-                    });
-                  }
-                }
-              }
-
               const nextSpotifyApiRankings: DiceChartRankingRecord[] = [];
               let updated = 0;
 
-              // 2. Sync real DICE / DICEBLUE / DICERED rankings directly from Spotify Thailand Daily & Weekly Charts
+              // Sync real DICE / DICEBLUE / DICERED rankings directly from Spotify Public Thailand Daily & Weekly Charts
               const chartFeedConfigs: Array<{
                 feed: DiceChartExternalChartFeed | undefined;
                 idPrefix: string;
@@ -2758,68 +2461,8 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 }
               }
 
-              // 3. Also include Spotify Web API Popularity rankings when available
-              const rankableTracks = fetchedTracks.filter(
-                (t): t is { song: DiceChartSong; popularity: number; coverUrl?: string; externalUrl?: string } =>
-                  t.popularity !== null
-              );
-              if (rankableTracks.length > 0) {
-                rankableTracks.sort((a, b) => b.popularity - a.popularity);
-                const prevPopRankings = store.rankings.filter(
-                  (r) => r.platform === 'spotify' && r.entryType === 'api' && r.id.startsWith('rank-sp-api-')
-                );
-                for (let idx = 0; idx < rankableTracks.length; idx += 1) {
-                  const entry = rankableTracks[idx];
-                  const newRank = idx + 1;
-                  const prevRow = prevPopRankings.find((r) => r.songId === entry.song.id);
-                  const previousRank = prevRow ? prevRow.rank : null;
-                  const peakRank = prevRow ? Math.min(prevRow.peakRank, newRank) : newRank;
-                  const rankDelta = previousRank !== null ? previousRank - newRank : null;
-                  const rankRow: DiceChartRankingRecord = {
-                    id: `rank-sp-api-${entry.song.id}`,
-                    songId: entry.song.id,
-                    platform: 'spotify',
-                    chartCategory: 'Spotify Popularity Index',
-                    country: plat.countryScope || 'TH',
-                    timeframe: 'daily',
-                    rank: newRank,
-                    previousRank,
-                    peakRank,
-                    rankDelta,
-                    isNew: prevRow === undefined,
-                    entryType: 'api',
-                    metricLabel: 'Popularity Index',
-                    metricValue: entry.popularity,
-                    sourceNote: 'Spotify Web API',
-                    recordedAt: nowIso,
-                  };
-                  nextSpotifyApiRankings.push(rankRow);
-                  updated += 1;
-                  if (sb) {
-                    await sb.from('chart_rankings').upsert({
-                      id: rankRow.id,
-                      song_id: rankRow.songId,
-                      platform_slug: 'spotify',
-                      chart_category: rankRow.chartCategory,
-                      country: rankRow.country,
-                      timeframe: rankRow.timeframe,
-                      rank: rankRow.rank,
-                      previous_rank: rankRow.previousRank,
-                      peak_rank: rankRow.peakRank,
-                      rank_delta: rankRow.rankDelta,
-                      is_new: rankRow.isNew,
-                      entry_type: 'api',
-                      metric_label: rankRow.metricLabel,
-                      metric_value: rankRow.metricValue,
-                      source_note: rankRow.sourceNote,
-                      recorded_at: rankRow.recordedAt,
-                    });
-                  }
-                }
-              }
-
-              if (spFeeds.length === 0 && nextSpotifyApiRankings.length === 0) {
-                throw new Error('ไม่สามารถดึงชาร์ตเพลง Spotify จากแหล่งข้อมูลจริงได้ในขณะนี้');
+              if (spFeeds.length === 0) {
+                throw new Error('ไม่สามารถดึงชาร์ตเพลง Spotify จากแหล่งข้อมูลสาธารณะได้ในขณะนี้');
               }
 
               store.rankings = [
@@ -2876,7 +2519,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 platform: 'spotify',
                 status: 'error',
                 triggerType,
-                songsProcessed: linkedSongs.length,
+                songsProcessed: store.songs.length,
                 recordsUpdated: 0,
                 message: msg,
                 createdAt: nowIso,
@@ -3318,6 +2961,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         lastUpdated: store.lastUpdated,
         platforms: enrichPlatformConfigs(store.platforms),
         apiConnections,
+        externalCharts: (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id)),
         artists: store.artists,
         songs: store.songs,
         rankings: store.rankings,

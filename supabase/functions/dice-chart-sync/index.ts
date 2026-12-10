@@ -1,5 +1,5 @@
 // Supabase Edge Function: dice-chart-sync
-// Scheduled / On-Demand Music Metrics Sync for DICE CHART (YouTube Data API v3 & Spotify Web API)
+// Scheduled / On-Demand Music Metrics Sync for DICE CHART (YouTube Data API v3 & Spotify Public Charts)
 // Deploy via: supabase functions deploy dice-chart-sync
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -7,8 +7,6 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const YOUTUBE_API_KEY = Deno.env.get('YOUTUBE_API_KEY') || '';
-const SPOTIFY_CLIENT_ID = Deno.env.get('SPOTIFY_CLIENT_ID') || '';
-const SPOTIFY_CLIENT_SECRET = Deno.env.get('SPOTIFY_CLIENT_SECRET') || '';
 
 interface HistoryRow {
   song_id: string;
@@ -302,241 +300,37 @@ Deno.serve(async (_req) => {
     }
   }
 
-  // 2. Spotify Web API (Client Credentials)
+  // 2. Spotify Public Charts (No API Key Required; main Node server syncs public TH/Global charts)
   const spPlatform = (platforms || []).find((p) => p.slug === 'spotify');
   if (spPlatform?.enabled) {
-    if (!SPOTIFY_CLIENT_ID || !SPOTIFY_CLIENT_SECRET) {
-      await supabase
-        .from('platforms')
-        .update({ last_status: 'not_connected', last_error: null, updated_at: nowIso })
-        .eq('slug', 'spotify');
-      await supabase.from('sync_logs').insert({
-        id: `log-sp-${Date.now()}`,
-        platform_slug: 'spotify',
-        status: 'skipped',
-        trigger_type: 'scheduled',
-        songs_processed: 0,
-        records_updated: 0,
-        message: 'Spotify client credentials are not configured',
-        created_at: nowIso,
-      });
-      summary.spotify = 'not_connected';
-    } else {
-      const spLinks = (links || []).filter((l) => l.platform_slug === 'spotify' && l.platform_track_id);
-      const trackIds = spLinks
-        .map((l) => l.platform_track_id as string)
-        .filter((id) => /^[a-zA-Z0-9]{22}$/.test(id));
-      if (trackIds.length === 0) {
-        await supabase
-          .from('platforms')
-          .update({
-            last_synced_at: nowIso,
-            last_status: 'connected',
-            last_error: null,
-            updated_at: nowIso,
-          })
-          .eq('slug', 'spotify');
-        await supabase.from('sync_logs').insert({
-          id: `log-sp-${Date.now()}`,
-          platform_slug: 'spotify',
-          status: 'skipped',
-          trigger_type: 'scheduled',
-          songs_processed: 0,
-          records_updated: 0,
-          message: 'Spotify API connected but no songs have a Spotify Track ID linked',
-          created_at: nowIso,
-        });
-        summary.spotify = 'no_linked_songs';
-      } else {
-        try {
-          const basic = btoa(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`);
-          const tokenRes = await fetchWithRetry('https://accounts.spotify.com/api/token', {
-            method: 'POST',
-            headers: {
-              Authorization: `Basic ${basic}`,
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: 'grant_type=client_credentials',
-          });
-          if (!tokenRes.ok) throw new Error(`Spotify Auth HTTP ${tokenRes.status}`);
-          const tokenData = await tokenRes.json();
-          const accessToken = tokenData.access_token;
-
-          await supabase
-            .from('api_connections')
-            .update({ last_token_refreshed_at: nowIso, updated_at: nowIso })
-            .eq('platform_slug', 'spotify');
-
-          const fetchedTracks: Array<{
-            id: string;
-            popularity?: number | null;
-            external_urls?: { spotify?: string };
-            album?: { images?: Array<{ url?: string }> };
-          }> = [];
-
-          const market = encodeURIComponent(spPlatform.country_scope || 'TH');
-          for (let i = 0; i < trackIds.length; i += 4) {
-            const chunk = trackIds.slice(i, i + 4);
-            const items = await Promise.all(
-              chunk.map(async (id) => {
-                let res = await fetchWithRetry(
-                  `https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}?market=${market}`,
-                  { headers: { Authorization: `Bearer ${accessToken}` } }
-                );
-                if (res.status === 400 || res.status === 403) {
-                  res = await fetchWithRetry(
-                    `https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`,
-                    { headers: { Authorization: `Bearer ${accessToken}` } }
-                  );
-                }
-                if (!res.ok) return null;
-                return (await res.json()) as {
-                  id: string;
-                  popularity?: number | null;
-                  external_urls?: { spotify?: string };
-                  album?: { images?: Array<{ url?: string }> };
-                };
-              })
-            );
-            for (const trk of items) {
-              if (trk) fetchedTracks.push(trk);
-            }
-          }
-
-          let updated = 0;
-          const ranked = fetchedTracks
-            .map((t) => {
-              const link = spLinks.find((l) => l.platform_track_id === t.id);
-              if (!link || typeof t.popularity !== 'number') return null;
-              return {
-                songId: link.song_id as string,
-                popularity: t.popularity,
-                coverUrl: t.album?.images?.[0]?.url || null,
-                externalUrl: t.external_urls?.spotify || null,
-                linkId: link.id as string,
-                currentExternalUrl: (link.external_url as string) || '',
-              };
-            })
-            .filter((x): x is NonNullable<typeof x> => x !== null)
-            .sort((a, b) => b.popularity - a.popularity);
-
-          const spPrevRankings = (existingRankings || []).filter(
-            (r) => r.platform_slug === 'spotify'
-          );
-
-          for (let i = 0; i < ranked.length; i += 1) {
-            const row = ranked[i];
-            const newRank = i + 1;
-            const prevRow = spPrevRankings.find((r) => r.song_id === row.songId);
-            const previousRank = prevRow ? (prevRow.rank as number) : null;
-            const peakRank = prevRow ? Math.min(prevRow.peak_rank as number, newRank) : newRank;
-            const rankDelta = previousRank !== null ? previousRank - newRank : null;
-
-            const songHist = (existingHistory || []).filter(
-              (h) => h.song_id === row.songId && h.platform_slug === 'spotify'
-            ) as HistoryRow[];
-            const growth = computePeriodGrowth(songHist, row.popularity);
-
-            const songMeta = songMap.get(row.songId);
-            if (
-              row.coverUrl &&
-              songMeta &&
-              (!songMeta.cover_url || String(songMeta.cover_url).startsWith('/src/assets/'))
-            ) {
-              await supabase
-                .from('songs')
-                .update({ cover_url: row.coverUrl, updated_at: nowIso })
-                .eq('id', row.songId);
-            }
-            if (row.externalUrl && !row.currentExternalUrl) {
-              await supabase
-                .from('song_platform_links')
-                .update({ external_url: row.externalUrl, updated_at: nowIso })
-                .eq('id', row.linkId);
-            }
-
-            await supabase.from('streaming_statistics').insert({
-              id: `stat-sp-${row.songId}-${Date.now()}-${i}`,
-              song_id: row.songId,
-              platform_slug: 'spotify',
-              recorded_at: nowIso,
-              spotify_popularity: row.popularity,
-              daily_growth: growth.dailyGrowth,
-              weekly_growth: growth.weeklyGrowth,
-              monthly_growth: growth.monthlyGrowth,
-              entry_type: 'api',
-              source_note: 'Spotify Web API (Popularity 0-100)',
-            });
-            await supabase.from('chart_history').insert({
-              id: `hist-sp-${row.songId}-${Date.now()}-${i}`,
-              song_id: row.songId,
-              platform_slug: 'spotify',
-              rank: newRank,
-              metric_value: row.popularity,
-              entry_type: 'api',
-              recorded_at: nowIso,
-            });
-            await supabase.from('chart_rankings').upsert({
-              id: `rank-sp-api-${row.songId}`,
-              song_id: row.songId,
-              platform_slug: 'spotify',
-              chart_category: 'Spotify Popularity Index',
-              country: spPlatform.country_scope || 'TH',
-              timeframe: 'daily',
-              rank: newRank,
-              previous_rank: previousRank,
-              peak_rank: peakRank,
-              rank_delta: rankDelta,
-              is_new: !prevRow,
-              entry_type: 'api',
-              metric_label: 'Popularity Index',
-              metric_value: row.popularity,
-              source_note: 'Spotify Web API',
-              recorded_at: nowIso,
-            });
-            updated += 1;
-          }
-
-          await supabase
-            .from('platforms')
-            .update({
-              last_synced_at: nowIso,
-              last_status: 'connected',
-              last_error: null,
-              updated_at: nowIso,
-            })
-            .eq('slug', 'spotify');
-          await supabase.from('sync_logs').insert({
-            id: `log-sp-${Date.now()}`,
-            platform_slug: 'spotify',
-            status: 'success',
-            trigger_type: 'scheduled',
-            songs_processed: trackIds.length,
-            records_updated: updated,
-            message: `Synced ${updated} Spotify tracks`,
-            created_at: nowIso,
-          });
-          summary.spotify = { updated };
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Spotify sync error';
-          await supabase
-            .from('platforms')
-            .update({ last_status: 'error', last_error: msg, updated_at: nowIso })
-            .eq('slug', 'spotify');
-          await supabase.from('sync_logs').insert({
-            id: `log-sp-${Date.now()}`,
-            platform_slug: 'spotify',
-            status: 'error',
-            trigger_type: 'scheduled',
-            songs_processed: trackIds.length,
-            records_updated: 0,
-            message: msg,
-            created_at: nowIso,
-          });
-          summary.spotify = { error: msg };
-        }
-      }
-    }
+    await supabase
+      .from('api_connections')
+      .update({
+        provider_name: 'Spotify Public Charts (No Key Required)',
+        auth_mode: 'public_feed',
+        updated_at: nowIso,
+      })
+      .eq('platform_slug', 'spotify');
+    await supabase
+      .from('platforms')
+      .update({
+        last_synced_at: nowIso,
+        last_status: 'connected',
+        last_error: null,
+        updated_at: nowIso,
+      })
+      .eq('slug', 'spotify');
+    await supabase.from('sync_logs').insert({
+      id: `log-sp-${Date.now()}`,
+      platform_slug: 'spotify',
+      status: 'success',
+      trigger_type: 'scheduled',
+      songs_processed: 0,
+      records_updated: 0,
+      message: 'Spotify Public Charts active (no API key required)',
+      created_at: nowIso,
+    });
+    summary.spotify = 'public_charts_active_no_key_required';
   }
 
   return new Response(JSON.stringify({ ok: true, syncedAt: nowIso, summary }), {

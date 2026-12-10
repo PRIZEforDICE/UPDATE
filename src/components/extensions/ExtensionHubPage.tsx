@@ -121,10 +121,10 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
                       ? isEn
                         ? 'Open Trends on X'
                         : 'เปิดดู Trends บน X โดยตรง'
-                      : card.slug === 'dice-chart'
+                      : card.slug === 'dice-chart' || card.slug === 'dice-live-count'
                         ? isEn
-                          ? 'Open DICE CHART'
-                          : 'เปิดใช้งาน DICE CHART'
+                          ? `Open ${card.title}`
+                          : `เปิดใช้งาน ${card.title}`
                         : isEn
                           ? `View ${card.title} Status`
                           : `ดูสถานะ ${card.title}`}

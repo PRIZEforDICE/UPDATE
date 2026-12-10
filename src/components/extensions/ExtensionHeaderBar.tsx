@@ -19,11 +19,11 @@ export function ExtensionHeaderBar({ activeSlug, onNavigate }: ExtensionHeaderBa
   const { isEn } = useLanguage();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5 sm:space-y-4">
       <button
         type="button"
         onClick={() => onNavigate('/extension')}
-        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#EFEAFF]/80 dark:bg-[#251D40]/80 backdrop-blur-md border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF]/90 dark:hover:bg-[#2E2450]/90 transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-4 min-h-[40px] sm:min-h-[36px] rounded-full bg-[#EFEAFF]/80 dark:bg-[#251D40]/80 backdrop-blur-md border border-[#DFD6FF]/85 dark:border-[#392E63] text-xs font-semibold text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF]/90 dark:hover:bg-[#2E2450]/90 transition-colors cursor-pointer"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
         <span>{isEn ? 'Back to All Extensions' : 'กลับไปหน้า Extension ทั้งหมด'}</span>
@@ -35,7 +35,7 @@ export function ExtensionHeaderBar({ activeSlug, onNavigate }: ExtensionHeaderBa
           const isActive = item.slug === activeSlug;
           const face = ((idx % 3) + 1) as 1 | 2 | 3;
           const isExternal = item.href.startsWith('http://') || item.href.startsWith('https://');
-          const pillClass = `inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border backdrop-blur-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+          const pillClass = `inline-flex items-center gap-2 px-4 min-h-[40px] sm:min-h-[36px] rounded-full text-xs font-semibold border backdrop-blur-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
             isActive
               ? 'bg-[#6D4AFF]/90 border-[#8E73FF]/50 text-white shadow-sm'
               : 'bg-[#EFEAFF]/80 dark:bg-[#251D40]/80 border-[#DFD6FF]/85 dark:border-[#392E63] text-[#4930A8] dark:text-[#EFEAFF] hover:bg-[#E4DBFF]/90 dark:hover:bg-[#2E2450]/90'

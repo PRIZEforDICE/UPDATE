@@ -44,7 +44,6 @@ import { fetchGalaxyMessages } from '../../services/galaxyApi';
 import { resolveAppAssetUrl } from '../../utils/assetUrl';
 import {
   AdminArtistsManager,
-  AdminDiceLiveCountManager,
   AdminDiceStageManager,
   AdminDiceTrendsManager,
   AdminFaqsManager,
@@ -105,6 +104,11 @@ const AdminNotificationManager = lazy(() =>
 const AdminDiceChartConsole = lazy(() =>
   import('./AdminDiceChartConsole').then((m) => ({
     default: m.AdminDiceChartConsole,
+  }))
+);
+const AdminMvCounterManager = lazy(() =>
+  import('./AdminMvCounterManager').then((m) => ({
+    default: m.AdminMvCounterManager,
   }))
 );
 
@@ -278,7 +282,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
       {
         id: 'ext-live',
         label: 'DICE Live Count',
-        hint: 'จัดการตัวนับสถิติและยอดวิวแบบเรียลไทม์',
+        hint: 'เพิ่ม/แก้ไข MV เป้าหมายยอดวิว และติดตามกราฟสถิติจาก YouTube API',
         icon: Activity,
       },
       {
@@ -1142,7 +1146,17 @@ function AdminDashboardShell({
               <AdminDiceChartConsole />
             </Suspense>
           )}
-          {activeSection === 'ext-live' && <AdminDiceLiveCountManager />}
+          {activeSection === 'ext-live' && (
+            <Suspense
+              fallback={
+                <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] p-8 text-center text-xs text-[#777584]">
+                  กำลังโหลดระบบจัดการ DICE LIVE COUNT...
+                </div>
+              }
+            >
+              <AdminMvCounterManager />
+            </Suspense>
+          )}
           {activeSection === 'ext-trends' && <AdminDiceTrendsManager />}
           {activeSection === 'menus' && <AdminMenusManager />}
           {activeSection === 'spotlights' && <AdminSpotlightsManager />}

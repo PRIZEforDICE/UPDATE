@@ -271,7 +271,7 @@ const DICE_PICKS_EN: Record<string, { category: string; title: string; note: str
   'pick-6': {
     category: 'Extension Tools',
     title: 'Extension Tools for PRIZE',
-    note: 'DICE CHART and DICE LIVE COUNT are under further development, while TrendsXDICE links directly to X Trends.',
+    note: 'DICE CHART and DICE LIVE COUNT are now live! TrendsXDICE is under further development.',
     ctaLabel: 'Open Extension Hub',
   },
 };
@@ -921,7 +921,8 @@ export function localizeDiceBlocks(
 const EXT_CARDS_EN: Record<ExtensionSlug, string> = {
   'dice-chart':
     'Track DICE music rankings, YouTube views, and Spotify streaming analytics in one unified tracker.',
-  'dice-live-count': 'Currently under further development. We apologize for the inconvenience.',
+  'dice-live-count':
+    'Automatic YouTube Data API v3 view counter for official DICE Music Videos with 60-second sync and growth charts.',
   'dice-trends-x': 'Currently under further development. We apologize for the inconvenience.',
 };
 
@@ -932,7 +933,7 @@ export function localizeExtensionCards<
   return cards.map((c) => ({
     ...c,
     description: EXT_CARDS_EN[c.slug] ?? c.description,
-    badge: c.slug === 'dice-chart' ? 'Live' : 'Under Development',
+    badge: c.slug === 'dice-chart' || c.slug === 'dice-live-count' ? 'Live' : 'Under Development',
   }));
 }
 

@@ -25,10 +25,11 @@ export const extensionMenuCards: {
   {
     slug: 'dice-live-count',
     title: 'DICE LIVE COUNT',
-    subtitle: 'Real-Time View & Follower Pulse',
-    description: 'อยู่ในระหว่างการพัฒนาเพิ่มเติมขออภัยในความไม่สะดวก',
+    subtitle: 'Official YouTube MV Real-Time View Counter',
+    description:
+      'ระบบติดตามยอดวิว Music Video อย่างเป็นทางการของวง DICE จาก YouTube Data API v3 อัปเดตอัตโนมัติทุก 60 วินาที พร้อมกราฟการเติบโต',
     href: '/extension/dice-live-count',
-    badge: 'กำลังพัฒนาเพิ่มเติม',
+    badge: 'เปิดใช้งานแล้ว',
   },
   {
     slug: 'dice-trends-x',

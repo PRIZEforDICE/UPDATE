@@ -519,15 +519,19 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         parentPath: '/extension',
       };
     case '/extension/dice-live-count':
+    case '/dice-live-count':
+    case '/dice-mv-counter':
+    case '/extension/dice-mv-counter':
+    case '/mv-counter':
       return {
-        title: 'DICE Live Count | ติดตามยอดวิวและสตรีมวง DICE — PRIZE FOR DICE',
+        title: 'DICE LIVE COUNT | ติดตามยอดวิว MV วง DICE แบบอัตโนมัติ — PRIZE FOR DICE',
         description:
-          'หน้าส่วนเสริม DICE Live Count สำหรับติดตามการเติบโตของยอดวิว MV และยอดสตรีมเพลงวง DICE',
-        h1: 'DICE Live Count — สถิติยอดชมและสตรีมวง DICE',
-        lead: 'ติดตามตัวเลขยอดรับชมมิวสิกวิดีโอและผลงานเพลงของวง DICE แบบใกล้ชิด',
+          'DICE LIVE COUNT ระบบติดตามและแสดงยอดวิว Music Video อย่างเป็นทางการของวง DICE จาก YouTube Data API v3 อัปเดตทุก 60 วินาที พร้อมกราฟการเติบโต',
+        h1: 'DICE LIVE COUNT — ระบบติดตามยอดวิว MV วง DICE',
+        lead: 'ติดตามยอดรับชมจริงจาก YouTube Data API v3 เป้าหมายยอดวิว และกราฟสถิติการเติบโตของทุก MV วง DICE',
         pageType: 'WebPage',
         canonicalPath: '/extension/dice-live-count',
-        breadcrumbLabel: 'DICE Live Count',
+        breadcrumbLabel: 'DICE LIVE COUNT',
         parentPath: '/extension',
       };
     case '/extension/dice-trends-x':

@@ -196,13 +196,13 @@ CREATE POLICY "Public read chart_history" ON public.chart_history FOR SELECT USI
 INSERT INTO public.platforms (slug, display_name, subtitle, enabled, sync_interval_minutes, country_scope, last_status)
 VALUES
   ('youtube', 'YouTube / YouTube Music', 'YouTube Data API v3 · Official Video & Views Tracking', true, 60, 'TH', 'not_connected'),
-  ('spotify', 'Spotify', 'Spotify Web API · Track Metadata & Popularity Index', true, 60, 'TH', 'not_connected')
+  ('spotify', 'Spotify', 'Spotify Charts · Thailand Daily & Weekly Top Songs', true, 60, 'TH', 'connected')
 ON CONFLICT (slug) DO NOTHING;
 
 INSERT INTO public.api_connections (platform_slug, provider_name, auth_mode, quota_daily_limit, rate_limit_rpm)
 VALUES
   ('youtube', 'YouTube Data API v3', 'env_secret', 10000, 60),
-  ('spotify', 'Spotify Web API (Client Credentials)', 'env_secret', NULL, 60)
+  ('spotify', 'Spotify Public Charts (No Key Required)', 'public_feed', NULL, 60)
 ON CONFLICT (platform_slug) DO NOTHING;
 
 INSERT INTO public.artists (id, name, unit_name, youtube_channel_id, is_primary)

@@ -40,6 +40,7 @@ import { workItems as defaultWorkItems } from './src/data/works.ts';
 import { registerGalaxyRoutes } from './serverGalaxy.ts';
 import { registerContactRoutes } from './serverContact.ts';
 import { registerDiceChartRoutes } from './serverDiceChart.ts';
+import { registerMvCounterRoutes } from './serverMvCounter.ts';
 
 const gzipAsync = promisify(zlib.gzip);
 const brotliAsync = promisify(zlib.brotliCompress);
@@ -2384,6 +2385,7 @@ async function startServer() {
   const adminAuditLogFile = path.resolve(dataDir, 'admin-audit-log.json');
   const clientErrorsFile = path.resolve(dataDir, 'client-errors.json');
   const diceChartFile = path.resolve(dataDir, 'dice-chart.json');
+  const mvCounterFile = path.resolve(dataDir, 'mv-view-counter.json');
 
   interface StoredAdminAuditEntry {
     id: string;
@@ -7222,6 +7224,22 @@ async function startServer() {
       const a = (req as AuthenticatedRequest).adminUser;
       return a ? { id: a.id, email: a.email, role: a.role } : undefined;
     },
+    checkRateLimit: checkFanUploadRateLimit,
+    sanitizeText: sanitizeFanText,
+  });
+
+  registerMvCounterRoutes({
+    app,
+    mvCounterFile,
+    readCloudBackedJson,
+    writeJsonAtomic,
+    withFileLock,
+    getSupabaseAdminClient: () => {
+      const sbConfig = getSupabaseConfig();
+      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
+      return createServerSupabaseClient();
+    },
+    requireAdminRole,
     checkRateLimit: checkFanUploadRateLimit,
     sanitizeText: sanitizeFanText,
   });

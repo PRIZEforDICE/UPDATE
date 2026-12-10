@@ -245,6 +245,7 @@ export interface DiceChartAdminStateResponse {
   lastUpdated: string | null;
   platforms: DiceChartPlatformConfig[];
   apiConnections?: DiceChartApiConnectionInfo[];
+  externalCharts?: DiceChartExternalChartFeed[];
   artists: DiceChartArtist[];
   songs: DiceChartSong[];
   rankings: DiceChartRankingRecord[];

@@ -125,6 +125,7 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
     },
     optimizeDeps: {
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',
@@ -133,6 +134,9 @@ export default defineConfig(() => {
         'react/jsx-dev-runtime',
         'motion/react',
         'lucide-react',
+        '@supabase/supabase-js',
+        'firebase/app',
+        'firebase/auth',
       ],
     },
     build: {
