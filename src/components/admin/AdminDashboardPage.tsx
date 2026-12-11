@@ -31,7 +31,6 @@ import {
   Sparkles,
   Star,
   Sun,
-  TrendingUp,
   Users,
   Video,
   X,
@@ -45,7 +44,6 @@ import { resolveAppAssetUrl } from '../../utils/assetUrl';
 import {
   AdminArtistsManager,
   AdminDiceStageManager,
-  AdminDiceTrendsManager,
   AdminFaqsManager,
   AdminGalleryManager,
   AdminHeroBannersManager,
@@ -137,7 +135,6 @@ type AdminSectionId =
   | 'page-blocks'
   | 'ext-chart'
   | 'ext-live'
-  | 'ext-trends'
   | 'menus'
   | 'spotlights'
   | 'translations'
@@ -284,12 +281,6 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
         label: 'DICE Live Count',
         hint: 'เพิ่ม/แก้ไข MV เป้าหมายยอดวิว และติดตามกราฟสถิติจาก YouTube API',
         icon: Activity,
-      },
-      {
-        id: 'ext-trends',
-        label: 'DICE Trends',
-        hint: 'อัปเดตแฮชแท็กและเทรนด์ X ประจำวัน',
-        icon: TrendingUp,
       },
       {
         id: 'page-blocks',
@@ -1157,7 +1148,6 @@ function AdminDashboardShell({
               <AdminMvCounterManager />
             </Suspense>
           )}
-          {activeSection === 'ext-trends' && <AdminDiceTrendsManager />}
           {activeSection === 'menus' && <AdminMenusManager />}
           {activeSection === 'spotlights' && <AdminSpotlightsManager />}
           {activeSection === 'translations' && <AdminTranslationsManager />}

@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, BarChart3, ExternalLink, Hash } from 'lucide-react';
+import { Activity, ArrowLeft, BarChart3, ExternalLink } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { extensionMenuCards } from '../../data/extensions';
 import { ExtensionSlug } from '../../types/cms';
@@ -12,7 +12,6 @@ interface ExtensionHeaderBarProps {
 const EXT_ICONS: Record<ExtensionSlug, typeof BarChart3> = {
   'dice-chart': BarChart3,
   'dice-live-count': Activity,
-  'dice-trends-x': Hash,
 };
 
 export function ExtensionHeaderBar({ activeSlug, onNavigate }: ExtensionHeaderBarProps) {

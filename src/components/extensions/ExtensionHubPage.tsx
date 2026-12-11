@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Activity, ArrowUpRight, BarChart3, ExternalLink, Hash, Wrench } from 'lucide-react';
+import { Activity, ArrowUpRight, BarChart3, ExternalLink, Wrench } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { localizeExtensionCards } from '../../data/enTranslations';
 import { extensionMenuCards } from '../../data/extensions';
@@ -14,7 +14,6 @@ interface ExtensionHubPageProps {
 const EXT_ICONS: Record<ExtensionSlug, typeof BarChart3> = {
   'dice-chart': BarChart3,
   'dice-live-count': Activity,
-  'dice-trends-x': Hash,
 };
 
 const EXT_PALETTES = [
@@ -78,7 +77,7 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
           </div>
         </motion.div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {cards.map((card, idx) => {
             const Icon = EXT_ICONS[card.slug];
             const palette = EXT_PALETTES[idx % EXT_PALETTES.length];
@@ -119,15 +118,11 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
                   <span>
                     {isExternal
                       ? isEn
-                        ? 'Open Trends on X'
-                        : 'เปิดดู Trends บน X โดยตรง'
-                      : card.slug === 'dice-chart' || card.slug === 'dice-live-count'
-                        ? isEn
-                          ? `Open ${card.title}`
-                          : `เปิดใช้งาน ${card.title}`
-                        : isEn
-                          ? `View ${card.title} Status`
-                          : `ดูสถานะ ${card.title}`}
+                        ? `Open ${card.title}`
+                        : `เปิดดู ${card.title}`
+                      : isEn
+                        ? `Open ${card.title}`
+                        : `เปิดใช้งาน ${card.title}`}
                   </span>
                   {isExternal ? (
                     <ExternalLink className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />

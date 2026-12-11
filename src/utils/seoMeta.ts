@@ -499,9 +499,9 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
       return {
         title: 'Extensions & Tools | เครื่องมือติดตามชาร์ตและสถิติวง DICE — PRIZE FOR DICE',
         description:
-          'รวมเครื่องมือเสริมสำหรับแฟนคลับ PRIZE ทั้ง DICE Chart, DICE Live Count และ Trends on X สำหรับติดตามผลงานวง DICE',
+          'รวมเครื่องมือเสริมสำหรับแฟนคลับ PRIZE ทั้ง DICE Chart และ DICE Live Count สำหรับติดตามผลงานวง DICE',
         h1: 'ส่วนเสริมและเครื่องมือติดตามสถิติวง DICE',
-        lead: 'รวมหน้า DICE Chart, DICE Live Count และ Trends on X สำหรับติดตามกระแสและสถิติของวง DICE',
+        lead: 'รวมหน้า DICE Chart และ DICE Live Count สำหรับติดตามชาร์ตเพลงและยอดวิวของวง DICE',
         pageType: 'WebPage',
         canonicalPath: '/extension',
         breadcrumbLabel: 'Extensions',
@@ -532,19 +532,6 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         pageType: 'WebPage',
         canonicalPath: '/extension/dice-live-count',
         breadcrumbLabel: 'DICE LIVE COUNT',
-        parentPath: '/extension',
-      };
-    case '/extension/dice-trends-x':
-    case '/trendsxdice':
-      return {
-        title: 'Trends on X (#DICE_SONRAY) | เทรนด์ทวิตเตอร์วง DICE — PRIZE FOR DICE',
-        description:
-          'รวมแฮชแท็กและเครื่องมือติดตามเทรนด์บน X (Twitter) สำหรับกิจกรรมและงานอีเวนต์ของวง DICE และชาว PRIZE',
-        h1: 'Trends on X — แฮชแท็กและเทรนด์วง DICE',
-        lead: 'ติดตามเทรนด์และแฮชแท็กประจำกิจกรรมของวง DICE (#DICESCHEDULE, #DICE_SONRAY) บน X',
-        pageType: 'WebPage',
-        canonicalPath: '/extension/dice-trends-x',
-        breadcrumbLabel: 'Trends on X',
         parentPath: '/extension',
       };
     case '/letter-to-sonray':

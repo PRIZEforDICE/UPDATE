@@ -2,7 +2,6 @@ import { artistMembers, defaultDiceCategoryBlocks, officialArtistFacts } from '.
 import {
   diceChartEntries,
   diceLiveCounters,
-  diceTrendsXList,
 } from '../data/extensions';
 import { defaultFaqs } from '../data/faqs';
 import { galleryAlbums, galleryItems } from '../data/gallery';
@@ -29,7 +28,6 @@ import {
   DiceChartEntry,
   DiceLiveCounterItem,
   DiceRollPick,
-  DiceTrendItem,
   FaqItem,
   GalleryAlbum,
   GalleryItem,
@@ -67,7 +65,6 @@ const KEYS = {
   diceCategoryBlocks: 'pfd_dice_blocks_v1',
   charts: 'pfd_ext_charts_v1',
   liveCounters: 'pfd_ext_live_counters_v1',
-  trends: 'pfd_ext_trends_v1',
   menus: 'pfd_nav_menus_v6',
   spotlights: 'pfd_mega_spotlights_v2',
   siteSettings: 'pfd_site_settings_v3',
@@ -1106,7 +1103,7 @@ export const cmsStore = {
   saveDiceCategoryBlocks: (blocks: DiceCategoryBlock[]) =>
     writeValue('diceCategoryBlocks', blocks),
 
-  // 9. Extensions (Chart / Live Count / TrendsX)
+  // 9. Extensions (Chart / Live Count)
   getCharts: () => readArray<DiceChartEntry>(KEYS.charts, diceChartEntries),
   saveCharts: (items: DiceChartEntry[]) => writeValue('charts', items),
   resetCharts: () => removeKey(KEYS.charts, diceChartEntries),
@@ -1114,10 +1111,6 @@ export const cmsStore = {
   getLiveCounters: () => readArray<DiceLiveCounterItem>(KEYS.liveCounters, diceLiveCounters),
   saveLiveCounters: (items: DiceLiveCounterItem[]) => writeValue('liveCounters', items),
   resetLiveCounters: () => removeKey(KEYS.liveCounters, diceLiveCounters),
-
-  getTrends: () => readArray<DiceTrendItem>(KEYS.trends, diceTrendsXList),
-  saveTrends: (items: DiceTrendItem[]) => writeValue('trends', items),
-  resetTrends: () => removeKey(KEYS.trends, diceTrendsXList),
 
   // 10. Menus, Mega Menu Spotlights, Site Settings & Homepage Sections Visibility/Order
   getMenus: () => normalizeTopMenus(readArray<NavMenuItem>(KEYS.menus, navMenuItems)),

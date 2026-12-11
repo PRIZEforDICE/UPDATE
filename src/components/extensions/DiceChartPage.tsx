@@ -116,13 +116,20 @@ function getCategoryMeta(
         timeframeLabel: isEn ? 'Weekly Top 100' : 'รายสัปดาห์ Top 100',
         metricUnit: isEn ? 'Weekly Streams' : 'สตรีม / สัปดาห์',
       };
-    case 'youtube-th-daily':
+    case 'youtube-th-weekly':
       return {
-        shortLabel: isEn ? 'YouTube · Daily' : 'YouTube ไทย · รายวัน',
+        shortLabel: isEn ? 'YouTube · Weekly' : 'YouTube ไทย · รายสัปดาห์',
         mobilePlatform: 'YouTube',
-        mobileTimeframe: isEn ? 'Daily' : 'รายวัน',
-        timeframeLabel: isEn ? 'Daily Top 20' : 'รายวัน Top 20',
-        metricUnit: isEn ? 'Chart Views' : 'ยอดวิวชาร์ต',
+        mobileTimeframe: isEn ? 'Weekly' : 'รายสัปดาห์',
+        timeframeLabel: isEn ? 'Weekly Top 100' : 'รายสัปดาห์ Top 100',
+        metricUnit:
+          feed.entries[0]?.metricLabel === 'YouTube Views'
+            ? isEn
+              ? 'YouTube Views'
+              : 'ยอดวิว MV รวม'
+            : isEn
+              ? 'Chart Rank'
+              : 'อันดับชาร์ต',
       };
     default:
       return {
@@ -151,10 +158,12 @@ function getCategoryMeta(
 
 function RankDeltaText({
   rankDelta,
+  rankDirection,
   isNew,
   isReEntry,
 }: {
   rankDelta: number | null;
+  rankDirection?: 'up' | 'down' | 'same';
   isNew: boolean;
   isReEntry?: boolean;
 }) {
@@ -172,53 +181,82 @@ function RankDeltaText({
       </span>
     );
   }
-  if (rankDelta === null || rankDelta === 0) {
+  if (rankDelta !== null && rankDelta !== 0) {
+    if (rankDelta > 0) {
+      return (
+        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+          ↑{rankDelta}
+        </span>
+      );
+    }
     return (
-      <span className="text-xs font-medium text-[#8B879B] dark:text-[#8E89A3] tabular-nums">
-        —
+      <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+        ↓{Math.abs(rankDelta)}
       </span>
     );
   }
-  if (rankDelta > 0) {
+  if (rankDirection === 'up') {
     return (
-      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-        ↑{rankDelta}
+      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+        ↑
+      </span>
+    );
+  }
+  if (rankDirection === 'down') {
+    return (
+      <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
+        ↓
       </span>
     );
   }
   return (
-    <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-      ↓{Math.abs(rankDelta)}
+    <span className="text-xs font-medium text-[#8B879B] dark:text-[#8E89A3] tabular-nums">
+      —
     </span>
   );
 }
 
 function TrackCoverThumb({
   coverUrl,
+  youtubeVideoId,
   title,
   size = 'sm',
 }: {
   coverUrl?: string;
+  youtubeVideoId?: string;
   title: string;
   size?: 'sm' | 'md';
 }) {
-  const src = resolveOptimizedImageUrl(coverUrl, 120);
+  const primarySrc = resolveOptimizedImageUrl(coverUrl, 120);
+  const ytFallbackSrc =
+    youtubeVideoId && /^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId)
+      ? `https://i.ytimg.com/vi/${youtubeVideoId}/hqdefault.jpg`
+      : '';
+  const [useFallback, setUseFallback] = useState(false);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
+    setUseFallback(false);
     setImgError(false);
-  }, [src]);
+  }, [primarySrc, ytFallbackSrc]);
 
-  const sizeClass = size === 'md' ? 'w-11 h-11 rounded-xl' : 'w-9 h-9 rounded-lg';
+  const activeSrc = !useFallback && primarySrc ? primarySrc : ytFallbackSrc;
+  const sizeClass = size === 'md' ? 'w-11 h-11 rounded-xl' : 'w-10 h-10 rounded-lg';
 
-  if (src && !imgError) {
+  if (activeSrc && !imgError) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt={title}
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setImgError(true)}
+        onError={() => {
+          if (!useFallback && ytFallbackSrc && primarySrc !== ytFallbackSrc) {
+            setUseFallback(true);
+          } else {
+            setImgError(true);
+          }
+        }}
         className={`${sizeClass} object-cover bg-[#F1EEFB] dark:bg-[#221D35] border border-[#E6E3EF] dark:border-[#2C2740] shrink-0`}
       />
     );
@@ -347,6 +385,7 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
   const safePage = Math.min(page, totalPages);
   const visibleEntries = filteredEntries.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+  const hasPeakCol = activeFeed ? activeFeed.entries.some((e) => e.peakRank !== null) : false;
   const hasStreamsCol = activeFeed ? activeFeed.entries.some((e) => e.metricValue !== null) : false;
   const hasTotalCol = activeFeed ? activeFeed.entries.some((e) => e.totalValue !== null) : false;
   const hasDaysCol = activeFeed ? activeFeed.entries.some((e) => e.daysOnChart !== null) : false;
@@ -565,13 +604,26 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
                     {activeFeed.title}
                   </h2>
                 </div>
-                <p className="text-xs text-[#777584] dark:text-[#A19DB2] tabular-nums">
-                  {activeMeta.timeframeLabel}
-                  {activeFeed.chartDate
-                    ? ` · ${isEn ? 'Date' : 'วันที่'} ${activeFeed.chartDate}`
-                    : ''}
-                  {` · ${activeFeed.totalEntries.toLocaleString()} ${isEn ? 'tracks' : 'อันดับ'}`}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#777584] dark:text-[#A19DB2] tabular-nums">
+                  <span>
+                    {activeMeta.timeframeLabel}
+                    {activeFeed.chartDate
+                      ? ` · ${isEn ? 'Date' : 'วันที่'} ${activeFeed.chartDate}`
+                      : ''}
+                    {` · ${activeFeed.totalEntries.toLocaleString()} ${isEn ? 'tracks' : 'อันดับ'}`}
+                  </span>
+                  {activeFeed.sourceUrl && (
+                    <a
+                      href={activeFeed.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-[#5B3DF5] dark:text-[#C8B9FF] hover:underline"
+                    >
+                      <span>{isEn ? 'YouTube Charts' : 'ดูชาร์ตต้นทาง'}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
               {/* Empty Filter State */}
@@ -625,15 +677,19 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
                           <div className="mt-0.5 leading-none">
                             <RankDeltaText
                               rankDelta={entry.rankDelta}
+                              rankDirection={entry.rankDirection}
                               isNew={entry.isNew}
                               isReEntry={entry.isReEntry}
                             />
                           </div>
                         </div>
 
-                        {entry.coverUrl && (
-                          <TrackCoverThumb coverUrl={entry.coverUrl} title={entry.title} size="md" />
-                        )}
+                        <TrackCoverThumb
+                          coverUrl={entry.coverUrl}
+                          youtubeVideoId={entry.youtubeVideoId}
+                          title={entry.title}
+                          size="md"
+                        />
 
                         <div className="min-w-0 flex-1">
                           <a
@@ -732,7 +788,7 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
                             {isEn ? 'Pos' : 'อันดับ'}
                           </th>
                           <th className="py-3 px-2 w-16 text-center">{isEn ? 'Move' : 'ขยับ'}</th>
-                          <th className="py-3 px-2 w-16 text-center">Peak</th>
+                          {hasPeakCol && <th className="py-3 px-2 w-16 text-center">Peak</th>}
                           {hasDaysCol && (
                             <th className="py-3 px-2 w-20 text-center">
                               {activeFeed.timeframe === 'weekly'
@@ -781,13 +837,16 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
                             <td className="py-3 px-2 text-center">
                               <RankDeltaText
                                 rankDelta={entry.rankDelta}
+                                rankDirection={entry.rankDirection}
                                 isNew={entry.isNew}
                                 isReEntry={entry.isReEntry}
                               />
                             </td>
-                            <td className="py-3 px-2 text-center text-xs font-medium text-[#777584] dark:text-[#9893AB] tabular-nums">
-                              {entry.peakRank ? `#${entry.peakRank}` : '—'}
-                            </td>
+                            {hasPeakCol && (
+                              <td className="py-3 px-2 text-center text-xs font-medium text-[#777584] dark:text-[#9893AB] tabular-nums">
+                                {entry.peakRank ? `#${entry.peakRank}` : '—'}
+                              </td>
+                            )}
                             {hasDaysCol && (
                               <td className="py-3 px-2 text-center text-xs text-[#777584] dark:text-[#9893AB] tabular-nums">
                                 {entry.daysOnChart ?? '—'}
@@ -795,9 +854,11 @@ export function DiceChartPage({ onNavigate }: DiceChartPageProps) {
                             )}
                             <td className="py-3 px-3">
                               <div className="flex items-center gap-3 min-w-0">
-                                {entry.coverUrl ? (
-                                  <TrackCoverThumb coverUrl={entry.coverUrl} title={entry.title} />
-                                ) : null}
+                                <TrackCoverThumb
+                                  coverUrl={entry.coverUrl}
+                                  youtubeVideoId={entry.youtubeVideoId}
+                                  title={entry.title}
+                                />
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <a

@@ -138,6 +138,7 @@ export interface DiceChartExternalChartEntry {
   rank: number;
   previousRank: number | null;
   rankDelta: number | null;
+  rankDirection?: 'up' | 'down' | 'same';
   isNew: boolean;
   isReEntry?: boolean;
   peakRank: number | null;
@@ -162,6 +163,7 @@ export interface DiceChartExternalChartFeed {
   title: string;
   subtitle: string;
   sourceLabel: string;
+  sourceUrl?: string;
   chartDate: string | null;
   country: string;
   timeframe: 'daily' | 'weekly';

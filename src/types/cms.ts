@@ -470,8 +470,7 @@ export interface SiteSettings {
 
 export type ExtensionSlug =
   | 'dice-chart'
-  | 'dice-live-count'
-  | 'dice-trends-x';
+  | 'dice-live-count';
 
 export interface DiceChartEntry {
   id: string;
@@ -498,18 +497,6 @@ export interface DiceLiveCounterItem {
   nextMilestone: number;
   milestoneLabel: string;
   externalUrl: string;
-}
-
-export interface DiceTrendItem {
-  id: string;
-  hashtag: string;
-  topicTitle: string;
-  category: 'Schedule' | 'Member' | 'Music' | 'Fandom';
-  peakRankTH: string;
-  postVolumeLabel: string;
-  status: 'Trending Now' | 'Campaign Ready' | 'Archive Peak';
-  scheduleWindow: string;
-  templateText: string;
 }
 
 export interface DiceRollPick {

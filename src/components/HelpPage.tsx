@@ -98,8 +98,8 @@ export function HelpPage({ settings, onNavigate }: HelpPageProps) {
       icon: Activity,
       title: isEn ? 'Schedule & Fan Extensions' : 'ตารางงาน & เครื่องมือติดตาม',
       desc: isEn
-        ? 'Save DICE events to Google Calendar / .ics and track DICE Chart, Live Count, and X Trends.'
-        : 'บันทึก #DICESCHEDULE ลงปฏิทินมือถือ ดูสีประจำยูนิต และใช้งาน DICE Chart, Live Count และ Trends X',
+        ? 'Save DICE events to Google Calendar / .ics and track DICE Chart and DICE Live Count.'
+        : 'บันทึก #DICESCHEDULE ลงปฏิทินมือถือ ดูสีประจำยูนิต และใช้งาน DICE Chart และ DICE Live Count',
       cta: isEn ? 'Open Schedule / Tools' : 'ดูตารางงาน / Extension',
       action: () => onNavigate('/schedule'),
     },

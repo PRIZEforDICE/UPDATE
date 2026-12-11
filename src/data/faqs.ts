@@ -67,9 +67,9 @@ export const defaultFaqs: FaqItem[] = [
     question: 'เครื่องมือ Extension สำหรับ PRIZE มีอะไรบ้าง และใช้งานอย่างไร?',
     questionEn: 'What tools are included in Extensions (/extension)?',
     answer:
-      'เปิดเมนู "หน้าทั้งหมด -> Extension" เพื่อเข้าใช้งาน DICE Chart (ติดตามอันดับชาร์ตเพลงและลิงก์สตรีมมิง), DICE Live Count (เช็กยอดวิว/สถิติแบบเรียลไทม์) และ DICE Trends X (รวมแฮชแท็กและตารางเทรนด์บน X) นอกจากนี้ยังมีหน้า RoadMap และ Letter to SONRAY ให้ใช้งานจากเมนูหรือส่วนท้ายเว็บ',
+      'เปิดเมนู "หน้าทั้งหมด -> Extension" เพื่อเข้าใช้งาน DICE Chart (ติดตามอันดับชาร์ตเพลงและลิงก์สตรีมมิง) และ DICE Live Count (เช็กยอดวิว/สถิติแบบเรียลไทม์) นอกจากนี้ยังมีหน้า RoadMap และ Letter to SONRAY ให้ใช้งานจากเมนูหรือส่วนท้ายเว็บ',
     answerEn:
-      'Open "All Pages -> Extension" to access DICE Chart (music chart rankings & streaming links), DICE Live Count (real-time view/milestone tracker), and DICE Trends X (trending hashtags & schedules for boosting). You can also explore RoadMap and Letter to SONRAY from the menu or footer.',
+      'Open "All Pages -> Extension" to access DICE Chart (music chart rankings & streaming links) and DICE Live Count (real-time view/milestone tracker). You can also explore RoadMap and Letter to SONRAY from the menu or footer.',
     order: 6,
     isVisible: true,
   },

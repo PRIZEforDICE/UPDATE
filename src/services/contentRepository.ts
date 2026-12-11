@@ -149,10 +149,6 @@ export const contentRepository = {
     return cmsStore.getLiveCounters();
   },
 
-  getTrendsX() {
-    return cmsStore.getTrends();
-  },
-
   getFaqs(includeHidden = false): FaqItem[] {
     const list = cmsStore.getFaqs();
     return includeHidden ? list : list.filter((item) => item.isVisible !== false);

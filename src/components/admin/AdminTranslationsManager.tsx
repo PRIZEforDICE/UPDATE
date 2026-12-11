@@ -216,11 +216,6 @@ export function AdminTranslationsManager() {
       push(lc.subtitle, 'extensions', `Live Count · ${lc.title}`);
       push(lc.milestoneLabel, 'extensions', `Milestone · ${lc.title}`);
     }
-    for (const tr of cmsStore.getTrends()) {
-      push(tr.topicTitle, 'extensions', `Trends · ${tr.hashtag}`);
-      push(tr.scheduleWindow, 'extensions', `ช่วงเวลา · ${tr.hashtag}`);
-      push(tr.templateText, 'extensions', `ข้อความตัวอย่าง · ${tr.hashtag}`);
-    }
 
     // 11. Site Settings
     push(settings.tagline, 'site-settings', 'Tagline เว็บไซต์');

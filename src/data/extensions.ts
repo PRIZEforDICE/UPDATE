@@ -1,7 +1,6 @@
 import {
   DiceChartEntry,
   DiceLiveCounterItem,
-  DiceTrendItem,
   ExtensionSlug,
 } from '../types/cms';
 
@@ -30,14 +29,6 @@ export const extensionMenuCards: {
       'ระบบติดตามยอดวิว Music Video อย่างเป็นทางการของวง DICE จาก YouTube Data API v3 อัปเดตอัตโนมัติทุก 60 วินาที พร้อมกราฟการเติบโต',
     href: '/extension/dice-live-count',
     badge: 'เปิดใช้งานแล้ว',
-  },
-  {
-    slug: 'dice-trends-x',
-    title: 'TrendsXDICE',
-    subtitle: 'X (Twitter) Hashtag & Trend Tracker',
-    description: 'อยู่ในระหว่างการพัฒนาเพิ่มเติมขออภัยในความไม่สะดวก',
-    href: '/extension/dice-trends-x',
-    badge: 'กำลังพัฒนาเพิ่มเติม',
   },
 ];
 
@@ -196,5 +187,3 @@ export const diceLiveCounters: DiceLiveCounterItem[] = [
     externalUrl: 'https://twitter.com/DICE_SONRAY',
   },
 ];
-
-export const diceTrendsXList: DiceTrendItem[] = [];

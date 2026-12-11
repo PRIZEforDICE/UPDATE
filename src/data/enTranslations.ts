@@ -6,7 +6,6 @@ import {
   DiceChartEntry,
   DiceLiveCounterItem,
   DiceRollPick,
-  DiceTrendItem,
   ExtensionSlug,
   GalleryAlbum,
   GalleryItem,
@@ -86,7 +85,6 @@ const MEGA_COLUMN_EN: Record<string, { heading: string; links: Record<string, st
     links: {
       'mm-ext-chart': 'DICE CHART',
       'mm-ext-live': 'DICE LIVE COUNT',
-      'mm-ext-trends': 'TrendsXDICE',
     },
   },
 };
@@ -271,7 +269,7 @@ const DICE_PICKS_EN: Record<string, { category: string; title: string; note: str
   'pick-6': {
     category: 'Extension Tools',
     title: 'Extension Tools for PRIZE',
-    note: 'DICE CHART and DICE LIVE COUNT are now live! TrendsXDICE is under further development.',
+    note: 'DICE CHART and DICE LIVE COUNT are now live for tracking DICE charts and MV views!',
     ctaLabel: 'Open Extension Hub',
   },
 };
@@ -923,7 +921,6 @@ const EXT_CARDS_EN: Record<ExtensionSlug, string> = {
     'Track DICE music rankings, YouTube views, and Spotify streaming analytics in one unified tracker.',
   'dice-live-count':
     'Automatic YouTube Data API v3 view counter for official DICE Music Videos with 60-second sync and growth charts.',
-  'dice-trends-x': 'Currently under further development. We apologize for the inconvenience.',
 };
 
 export function localizeExtensionCards<
@@ -933,7 +930,7 @@ export function localizeExtensionCards<
   return cards.map((c) => ({
     ...c,
     description: EXT_CARDS_EN[c.slug] ?? c.description,
-    badge: c.slug === 'dice-chart' || c.slug === 'dice-live-count' ? 'Live' : 'Under Development',
+    badge: 'Live',
   }));
 }
 
@@ -990,49 +987,5 @@ export function localizeLiveCounters(
       title: tr.title ?? item.title,
       subtitle: tr.subtitle,
     };
-  });
-}
-
-const TRENDS_EN: Record<
-  string,
-  { topicTitle: string; scheduleWindow: string; templateText: string }
-> = {
-  'trend-1': {
-    topicTitle: 'Birthday Celebration for Maddoc Davies (Nov 28)',
-    scheduleWindow: 'Nov 28, 2026 · All Day',
-    templateText:
-      'Happy Birthday MADDOC! Wishing you endless happiness and bright growth alongside PRIZE! #HBDMaddocDICE #DICE_SONRAY',
-  },
-  'trend-2': {
-    topicTitle: 'DICE FANCON: The DICEcovery in Taipei at HANA SPACE',
-    scheduleWindow: 'Nov 21, 2026 · 4:00 PM onwards',
-    templateText:
-      'Sending love and cheers to all 10 DICE members on stage at HANA SPACE Taipei! #TheDICEcoveryinTaipei #DICE_SONRAY',
-  },
-  'trend-3': {
-    topicTitle: 'DICEBLUE ALL MEMBERS Attend ELLE MEN Style Awards',
-    scheduleWindow: 'Nov 25, 2026 · 6:00 PM ICT',
-    templateText:
-      'DICEBLUE ALL MEMBERS shining bright at the ELLE MEN Style Awards at Anantara Siam Bangkok! #ELLEMENStyleAwards2026 #DICE_SONRAY',
-  },
-  'trend-4': {
-    topicTitle: 'Official November 2026 Schedule Tracker',
-    scheduleWindow: 'Throughout November 2026',
-    templateText:
-      'Check out the full schedule and support all 10 DICE members across every stage this month! #DICESCHEDULE #DICE_SONRAY',
-  },
-  'trend-5': {
-    topicTitle: 'Stream Debut Single Mona Lisa on the Road to 10M Views',
-    scheduleWindow: 'Weekly Streaming Campaign',
-    templateText:
-      'Join PRIZE in streaming DICE’s Mona Lisa together on the road to 10M Views! #DICE_MonaLisa #PRIZEforDICE',
-  },
-};
-
-export function localizeTrendsX(items: DiceTrendItem[], lang: Language): DiceTrendItem[] {
-  if (lang === 'th') return items;
-  return items.map((item) => {
-    const tr = TRENDS_EN[item.id];
-    return tr ? { ...item, ...tr } : item;
   });
 }

@@ -180,9 +180,6 @@ const DiceMvViewCounterPage = lazyWithRetry(() =>
     default: m.DiceMvViewCounterPage,
   }))
 );
-const DiceTrendsXPage = lazyWithRetry(() =>
-  import('./components/extensions/DiceTrendsXPage').then((m) => ({ default: m.DiceTrendsXPage }))
-);
 const ExtensionHubPage = lazyWithRetry(() =>
   import('./components/extensions/ExtensionHubPage').then((m) => ({
     default: m.ExtensionHubPage,
@@ -736,8 +733,6 @@ function AppContent() {
       pathname === '/mv-counter' ||
       pathname === '/dice-live-count' ||
       pathname === '/extension/dice-live-count' ||
-      pathname === '/extension/dice-trends-x' ||
-      pathname === '/trendsxdice' ||
       pathname === '/letter-to-sonray' ||
       pathname === '/documentary' ||
       pathname === '/dicetube' ||
@@ -1201,9 +1196,6 @@ function AppContent() {
       pathname === '/mv-counter'
     ) {
       return <DiceMvViewCounterPage onNavigate={(path) => navigateTo(path)} />;
-    }
-    if (pathname === '/extension/dice-trends-x' || pathname === '/trendsxdice') {
-      return <DiceTrendsXPage onNavigate={(path) => navigateTo(path)} />;
     }
 
     if (pathname === '/news' || (pathname.startsWith('/news/') && routeArticle)) {

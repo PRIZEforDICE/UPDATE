@@ -73,14 +73,26 @@ const VALID_PLATFORMS: DiceChartPlatformSlug[] = ['youtube', 'spotify'];
 const ALLOWED_EXTERNAL_CHART_IDS = new Set([
   'spotify-th-daily',
   'spotify-th-weekly',
-  'youtube-th-daily',
+  'youtube-th-weekly',
 ]);
+
+const EXTERNAL_CHART_ORDER = new Map<string, number>([
+  ['spotify-th-daily', 0],
+  ['spotify-th-weekly', 1],
+  ['youtube-th-weekly', 2],
+]);
+
+function sortExternalFeeds(feeds: DiceChartExternalChartFeed[]): DiceChartExternalChartFeed[] {
+  return [...feeds].sort(
+    (a, b) => (EXTERNAL_CHART_ORDER.get(a.id) ?? 99) - (EXTERNAL_CHART_ORDER.get(b.id) ?? 99)
+  );
+}
 
 const DEFAULT_PLATFORMS: StoredDiceChartPlatform[] = [
   {
     platform: 'youtube',
     displayName: 'YouTube / YouTube Music',
-    subtitle: 'YouTube Music Charts · Thailand Daily Top Songs',
+    subtitle: 'YouTube Music Charts · Top Songs Thailand (Weekly)',
     enabled: true,
     syncIntervalMinutes: 60,
     countryScope: 'TH',
@@ -1257,9 +1269,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         externalUrl: spotifyTrackId
           ? `https://open.spotify.com/track/${spotifyTrackId}`
           : 'https://open.spotify.com/playlist/37i9dQZEVXbMnz8KIWsvf9',
-        coverUrl: matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
-          ? matchedSong.coverUrl
-          : undefined,
+        coverUrl: isHealthyCoverUrl(matchedSong?.coverUrl) ? matchedSong!.coverUrl : undefined,
         spotifyTrackId,
         isDiceArtist,
         matchedDiceSongSlug: matchedSong?.slug,
@@ -1269,9 +1279,62 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     return { chartDate, entries };
   };
 
+  const spotifyCoverCache = new Map<string, string>();
+
+  const isHealthyCoverUrl = (url?: string | null): boolean =>
+    Boolean(url && !url.startsWith('/src/assets/') && !/i9\.ytimg\.com\/s_p\//i.test(url));
+
+  const resolveSpotifyCoverMap = async (
+    trackIds: string[],
+    existingExternalCharts?: DiceChartExternalChartFeed[]
+  ): Promise<Map<string, string>> => {
+    for (const feed of existingExternalCharts || []) {
+      for (const entry of feed.entries || []) {
+        if (entry.spotifyTrackId && isHealthyCoverUrl(entry.coverUrl)) {
+          spotifyCoverCache.set(entry.spotifyTrackId, entry.coverUrl!);
+        }
+      }
+    }
+
+    const missingIds = Array.from(new Set(trackIds.filter(Boolean))).filter(
+      (id) => !spotifyCoverCache.has(id)
+    );
+    if (missingIds.length > 0) {
+      let cursor = 0;
+      const concurrency = Math.min(16, missingIds.length);
+      const worker = async () => {
+        while (cursor < missingIds.length) {
+          const id = missingIds[cursor];
+          cursor += 1;
+          try {
+            const res = await fetch(
+              `https://open.spotify.com/oembed?url=${encodeURIComponent(
+                `https://open.spotify.com/track/${id}`
+              )}`,
+              {
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; DiceChartBot/1.0)' },
+                signal: AbortSignal.timeout(4500),
+              }
+            );
+            if (!res.ok) continue;
+            const json = (await res.json()) as { thumbnail_url?: string };
+            if (json.thumbnail_url && isHealthyCoverUrl(json.thumbnail_url)) {
+              spotifyCoverCache.set(id, json.thumbnail_url);
+            }
+          } catch {
+            // Skip failed track artwork fetch silently
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    }
+    return spotifyCoverCache;
+  };
+
   const fetchExternalChartsFromSources = async (
     songs: DiceChartSong[],
-    targetPlatform: DiceChartPlatformSlug | 'all'
+    targetPlatform: DiceChartPlatformSlug | 'all',
+    existingExternalCharts?: DiceChartExternalChartFeed[]
   ): Promise<DiceChartExternalChartFeed[]> => {
     const nowIso = new Date().toISOString();
     const feeds: DiceChartExternalChartFeed[] = [];
@@ -1360,8 +1423,8 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 externalUrl: spId
                   ? `https://open.spotify.com/track/${spId}`
                   : 'https://open.spotify.com/playlist/37i9dQZEVXbMnz8KIWsvf9',
-                coverUrl: matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
-                  ? matchedSong.coverUrl
+                coverUrl: isHealthyCoverUrl(matchedSong?.coverUrl)
+                  ? matchedSong!.coverUrl
                   : undefined,
                 spotifyTrackId: spId || undefined,
                 isDiceArtist: Boolean(matchedSong) || isDiceRelatedEntry(artist, title),
@@ -1421,71 +1484,322 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
     }
 
     if (targetPlatform === 'all' || targetPlatform === 'youtube') {
-      // 3. YouTube Music Charts — Thailand Daily Top Songs (kworb insights TH)
+      // 3. YouTube Music Charts — Thailand Weekly Top 100 Songs (charts.youtube.com/charts/TopSongs/th/weekly)
       tasks.push(
         (async (): Promise<DiceChartExternalChartFeed | null> => {
+          const YT_CHARTS_BROWSER_UA =
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const TH_WEEKLY_TOP_SONGS_PLAYLIST_ID = 'PL4fGSI1pDJn5gHpWhR17s41BbppFJFf08';
+          const TH_WEEKLY_BROWSE_ID = `VL${TH_WEEKLY_TOP_SONGS_PLAYLIST_ID}`;
+          const YT_CHARTS_SOURCE_URL = 'https://charts.youtube.com/charts/TopSongs/th/weekly';
+
+          const parsePlaylistUpdatedIso = (playlistHtml: string): string => {
+            const fallbackDate = nowIso.slice(0, 10);
+            try {
+              const initMatch = playlistHtml.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+              if (!initMatch) return fallbackDate;
+              const initData = JSON.parse(initMatch[1]) as {
+                sidebar?: {
+                  playlistSidebarRenderer?: {
+                    items?: Array<{
+                      playlistSidebarPrimaryInfoRenderer?: {
+                        stats?: Array<{
+                          simpleText?: string;
+                          runs?: Array<{ text?: string }>;
+                        }>;
+                      };
+                    }>;
+                  };
+                };
+              };
+              const stats =
+                initData?.sidebar?.playlistSidebarRenderer?.items?.[0]?.playlistSidebarPrimaryInfoRenderer
+                  ?.stats || [];
+              const statTexts = stats
+                .map((s) => s.simpleText || (s.runs || []).map((r) => r.text || '').join(''))
+                .filter(Boolean);
+              const updatedText = statTexts.find((t) => /updated|อัปเดต/i.test(t)) || '';
+              if (!updatedText) return fallbackDate;
+              if (/today|วันนี้/i.test(updatedText)) return fallbackDate;
+              if (/yesterday|เมื่อวาน/i.test(updatedText)) {
+                return new Date(Date.now() - 24 * 3600_000).toISOString().slice(0, 10);
+              }
+              const daysAgoMatch = updatedText.match(/(\d+)\s*days?\s*ago/i);
+              if (daysAgoMatch) {
+                const days = Number(daysAgoMatch[1]);
+                if (Number.isFinite(days) && days >= 0 && days < 60) {
+                  return new Date(Date.now() - days * 24 * 3600_000).toISOString().slice(0, 10);
+                }
+              }
+              const dateTextMatch = updatedText.match(/([A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4})/);
+              if (dateTextMatch) {
+                const parsed = new Date(dateTextMatch[1]);
+                if (!Number.isNaN(parsed.getTime())) {
+                  return parsed.toISOString().slice(0, 10);
+                }
+              }
+            } catch {
+              // Fallback to today
+            }
+            return fallbackDate;
+          };
+
           try {
-            const res = await fetchWithRetry('https://kworb.net/youtube/insights/th_daily.html', {
-              headers: uaHeaders,
+            const chartsShellRes = await fetchWithRetry('https://music.youtube.com/charts', {
+              headers: {
+                'User-Agent': YT_CHARTS_BROWSER_UA,
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
             });
-            if (!res.ok) return null;
-            const html = await res.text();
-            const dateMatch = html.match(/(20\d\d\/\d\d\/\d\d)/);
-            const chartDate = dateMatch ? dateMatch[1].replace(/\//g, '-') : null;
-            const rows = Array.from(html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi));
-            const entries: DiceChartExternalChartEntry[] = [];
-            for (let i = 1; i < rows.length && entries.length < 50; i += 1) {
-              const tds = Array.from(rows[i][1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)).map((m) =>
-                m[1].trim()
+            if (!chartsShellRes.ok) return null;
+            const shellHtml = await chartsShellRes.text();
+            const innertubeKey = shellHtml.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1];
+            const clientVersion =
+              shellHtml.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/)?.[1] || '1.20261208.11.00';
+            if (!innertubeKey) return null;
+
+            const [browseSettled, playlistHtmlSettled] = await Promise.allSettled([
+              fetchWithRetry(
+                `https://music.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(
+                  innertubeKey
+                )}&prettyPrint=false`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'User-Agent': YT_CHARTS_BROWSER_UA,
+                    'Content-Type': 'application/json',
+                    Origin: 'https://music.youtube.com',
+                    Referer: 'https://music.youtube.com/charts',
+                  },
+                  body: JSON.stringify({
+                    context: {
+                      client: {
+                        clientName: 'WEB_REMIX',
+                        clientVersion,
+                        hl: 'en',
+                        gl: 'TH',
+                      },
+                    },
+                    browseId: TH_WEEKLY_BROWSE_ID,
+                  }),
+                }
+              ),
+              fetchWithRetry(
+                `https://www.youtube.com/playlist?list=${TH_WEEKLY_TOP_SONGS_PLAYLIST_ID}`,
+                {
+                  headers: {
+                    'User-Agent': YT_CHARTS_BROWSER_UA,
+                    'Accept-Language': 'en-US,en;q=0.9',
+                  },
+                }
+              ),
+            ]);
+
+            if (browseSettled.status !== 'fulfilled' || !browseSettled.value.ok) return null;
+            const browseData = (await browseSettled.value.json()) as {
+              contents?: {
+                twoColumnBrowseResultsRenderer?: {
+                  secondaryContents?: {
+                    sectionListRenderer?: {
+                      contents?: Array<{
+                        musicPlaylistShelfRenderer?: {
+                          contents?: Array<{
+                            musicResponsiveListItemRenderer?: {
+                              thumbnail?: {
+                                musicThumbnailRenderer?: {
+                                  thumbnail?: {
+                                    thumbnails?: Array<{ url?: string; width?: number }>;
+                                  };
+                                };
+                              };
+                              flexColumns?: Array<{
+                                musicResponsiveListItemFlexColumnRenderer?: {
+                                  text?: {
+                                    runs?: Array<{ text?: string }>;
+                                  };
+                                };
+                              }>;
+                              customIndexColumn?: {
+                                musicCustomIndexColumnRenderer?: {
+                                  text?: { runs?: Array<{ text?: string }> };
+                                  icon?: { iconType?: string };
+                                };
+                              };
+                              playlistItemData?: { videoId?: string };
+                            };
+                          }>;
+                        };
+                      }>;
+                    };
+                  };
+                };
+              };
+            };
+
+            const shelfItems =
+              browseData?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents
+                ?.sectionListRenderer?.contents?.[0]?.musicPlaylistShelfRenderer?.contents || [];
+            if (shelfItems.length === 0) return null;
+
+            const chartDate =
+              playlistHtmlSettled.status === 'fulfilled' && playlistHtmlSettled.value.ok
+                ? parsePlaylistUpdatedIso(await playlistHtmlSettled.value.text())
+                : nowIso.slice(0, 10);
+
+            const rawEntries: Array<{
+              rank: number;
+              rankDirection: 'up' | 'down' | 'same';
+              title: string;
+              artist: string;
+              videoId?: string;
+              coverUrl?: string;
+            }> = [];
+
+            for (let idx = 0; idx < shelfItems.length && rawEntries.length < 100; idx += 1) {
+              const item = shelfItems[idx]?.musicResponsiveListItemRenderer;
+              if (!item) continue;
+
+              const rawRankStr = (
+                item.customIndexColumn?.musicCustomIndexColumnRenderer?.text?.runs || []
+              )
+                .map((r) => r.text || '')
+                .join('')
+                .trim();
+              const rank = parseSignedNumber(rawRankStr) || idx + 1;
+              const iconType = item.customIndexColumn?.musicCustomIndexColumnRenderer?.icon?.iconType || '';
+              const rankDirection: 'up' | 'down' | 'same' =
+                iconType === 'ARROW_DROP_UP'
+                  ? 'up'
+                  : iconType === 'ARROW_DROP_DOWN'
+                    ? 'down'
+                    : 'same';
+
+              const title = decodeHtmlEntities(
+                (item.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [])
+                  .map((r) => r.text || '')
+                  .join('')
+                  .trim()
               );
-              if (tds.length < 4) continue;
-              const rank = parseSignedNumber(stripHtmlTags(tds[0]));
-              if (!rank || rank < 1) continue;
-              const deltaInfo = parseDeltaToken(tds[1], rank);
-              const trackText = stripHtmlTags(tds[2]);
-              const dashIdx = trackText.indexOf(' - ');
-              const artist = dashIdx > 0 ? trackText.slice(0, dashIdx).trim() : '';
-              const title = dashIdx > 0 ? trackText.slice(dashIdx + 3).trim() : trackText;
-              const views = parseSignedNumber(stripHtmlTags(tds[3]));
-              const viewsDelta = parseSignedNumber(stripHtmlTags(tds[4] || ''));
-              const matchedSong = matchCatalogSong(songs, title, artist);
-              const isDiceArtist = Boolean(matchedSong) || isDiceRelatedEntry(artist, title);
-              entries.push({
+              if (!title) continue;
+
+              const artist = decodeHtmlEntities(
+                (item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [])
+                  .map((r) => r.text || '')
+                  .join('')
+                  .trim()
+              );
+
+              const videoId = item.playlistItemData?.videoId || undefined;
+              const thumbs = item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+              const bestThumb =
+                thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url : undefined;
+              const coverUrl =
+                bestThumb ||
+                (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined);
+
+              rawEntries.push({
                 rank,
-                previousRank: deltaInfo.previousRank,
-                rankDelta: deltaInfo.rankDelta,
-                isNew: deltaInfo.isNew,
-                isReEntry: deltaInfo.isReEntry,
-                peakRank: null,
-                daysOnChart: null,
+                rankDirection,
                 title,
                 artist,
-                metricValue: views,
-                metricDelta: viewsDelta,
-                metricLabel: 'Chart Views',
-                totalValue: null,
-                externalUrl:
-                  matchedSong?.youtubeUrl ||
-                  `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${title}`)}`,
-                coverUrl:
-                  matchedSong?.coverUrl && !matchedSong.coverUrl.startsWith('/src/assets/')
-                    ? matchedSong.coverUrl
-                    : undefined,
-                youtubeVideoId: matchedSong?.youtubeVideoId || undefined,
-                isDiceArtist,
-                matchedDiceSongSlug: matchedSong?.slug,
+                videoId,
+                coverUrl,
               });
             }
-            if (entries.length === 0) return null;
+
+            if (rawEntries.length === 0) return null;
+
+            // Optionally enrich real total YouTube views via YouTube Data API v3 (2 batch calls for 100 items)
+            const ytApiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+            const viewsByVideoId = new Map<string, number>();
+            if (ytApiKey) {
+              const uniqueIds = Array.from(
+                new Set(
+                  rawEntries
+                    .map((e) => e.videoId)
+                    .filter((id): id is string => Boolean(id && /^[a-zA-Z0-9_-]{11}$/.test(id)))
+                )
+              );
+              for (let i = 0; i < uniqueIds.length; i += 50) {
+                const batchIds = uniqueIds.slice(i, i + 50);
+                try {
+                  const vRes = await fetchWithRetry(
+                    `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(
+                      batchIds.join(',')
+                    )}&key=${encodeURIComponent(ytApiKey)}`
+                  );
+                  if (!vRes.ok) continue;
+                  const vJson = (await vRes.json()) as {
+                    items?: Array<{ id?: string; statistics?: { viewCount?: string } }>;
+                  };
+                  for (const v of vJson.items || []) {
+                    if (!v.id) continue;
+                    const count = Number(v.statistics?.viewCount);
+                    if (Number.isFinite(count) && count > 0) {
+                      viewsByVideoId.set(v.id, count);
+                    }
+                  }
+                } catch {
+                  // Continue even if view enrichment partially fails
+                }
+              }
+            }
+
+            const hasEnrichedViews = viewsByVideoId.size > 0;
+            const entries: DiceChartExternalChartEntry[] = rawEntries.map((item) => {
+              const matchedSong = matchCatalogSong(
+                songs,
+                item.title,
+                item.artist,
+                undefined,
+                item.videoId
+              );
+              const isDiceArtist =
+                Boolean(matchedSong) || isDiceRelatedEntry(item.artist, item.title);
+              const catalogCover = isHealthyCoverUrl(matchedSong?.coverUrl)
+                ? matchedSong!.coverUrl
+                : undefined;
+              const healthyItemCover = isHealthyCoverUrl(item.coverUrl)
+                ? item.coverUrl
+                : item.videoId
+                  ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`
+                  : undefined;
+
+              return {
+                rank: item.rank,
+                previousRank: null,
+                rankDelta: null,
+                rankDirection: item.rankDirection,
+                isNew: false,
+                isReEntry: false,
+                peakRank: null,
+                daysOnChart: null,
+                title: item.title,
+                artist: item.artist,
+                metricValue: item.videoId ? (viewsByVideoId.get(item.videoId) ?? null) : null,
+                metricDelta: null,
+                metricLabel: hasEnrichedViews ? 'YouTube Views' : 'Chart Position',
+                totalValue: null,
+                externalUrl: item.videoId
+                  ? `https://www.youtube.com/watch?v=${item.videoId}`
+                  : YT_CHARTS_SOURCE_URL,
+                coverUrl: healthyItemCover || catalogCover,
+                youtubeVideoId: item.videoId || matchedSong?.youtubeVideoId || undefined,
+                isDiceArtist,
+                matchedDiceSongSlug: matchedSong?.slug,
+              };
+            });
+
             return {
-              id: 'youtube-th-daily',
+              id: 'youtube-th-weekly',
               platform: 'youtube',
-              title: 'YouTube Music Charts — Thailand Daily Top Songs',
-              subtitle: 'อันดับเพลงยอดนิยมประเทศไทยบน YouTube Music Charts',
-              sourceLabel: 'YouTube Music Charts · Thailand Daily',
+              title: 'YouTube Music Charts — Top Songs Thailand (Weekly)',
+              subtitle: 'เพลงยอดนิยม 100 อันดับในประเทศไทย · รายสัปดาห์',
+              sourceLabel: 'YouTube Music Charts · Top Songs Thailand (Weekly)',
+              sourceUrl: YT_CHARTS_SOURCE_URL,
               chartDate,
               country: 'TH',
-              timeframe: 'daily',
+              timeframe: 'weekly',
               syncedAt: nowIso,
               totalEntries: entries.length,
               diceHighlightCount: entries.filter((e) => e.isDiceArtist).length,
@@ -1504,7 +1818,30 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         feeds.push(item.value);
       }
     }
-    return feeds;
+
+    const spotifyIdsToResolve: string[] = [];
+    for (const feed of feeds) {
+      if (feed.platform !== 'spotify') continue;
+      for (const entry of feed.entries) {
+        if (entry.spotifyTrackId) {
+          spotifyIdsToResolve.push(entry.spotifyTrackId);
+        }
+      }
+    }
+    if (spotifyIdsToResolve.length > 0) {
+      const coverMap = await resolveSpotifyCoverMap(spotifyIdsToResolve, existingExternalCharts);
+      for (const feed of feeds) {
+        if (feed.platform !== 'spotify') continue;
+        feed.entries = feed.entries.map((entry) => {
+          const spCover = entry.spotifyTrackId ? coverMap.get(entry.spotifyTrackId) : undefined;
+          return spCover
+            ? { ...entry, coverUrl: spCover }
+            : entry;
+        });
+      }
+    }
+
+    return sortExternalFeeds(feeds);
   };
 
   const autoDiscoverOfficialTrackLinks = async (options?: {
@@ -1898,13 +2235,14 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         // Continue to standard sync even if discovery partially fails
       }
 
-      // Fetch fresh external real-world charts (Spotify Thailand Daily/Weekly, Global, YouTube TH Daily/Trending)
+      // Fetch fresh external real-world charts (Spotify Thailand Daily/Weekly, YouTube TH Weekly)
       let freshlyFetchedExternal: DiceChartExternalChartFeed[] = [];
       try {
         const preStore = await readStore();
         freshlyFetchedExternal = await fetchExternalChartsFromSources(
           preStore.data.songs,
-          targetPlatform
+          targetPlatform,
+          preStore.data.externalCharts
         );
       } catch {
         freshlyFetchedExternal = [];
@@ -1915,15 +2253,37 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         const sb = (await getActiveStorageMode()) === 'supabase' ? getSupabaseAdminClient() : null;
         const nowIso = new Date().toISOString();
 
+        // Repair any expired i9.ytimg.com/s_p/ catalog covers using resolved Spotify/YouTube artwork
+        for (const song of store.songs) {
+          if (!isHealthyCoverUrl(song.coverUrl)) {
+            const spCover = song.spotifyTrackId ? spotifyCoverCache.get(song.spotifyTrackId) : undefined;
+            const ytThumb =
+              song.youtubeVideoId && /^[a-zA-Z0-9_-]{11}$/.test(song.youtubeVideoId)
+                ? `https://i.ytimg.com/vi/${song.youtubeVideoId}/hqdefault.jpg`
+                : '';
+            const replacement = spCover || ytThumb;
+            if (replacement) {
+              song.coverUrl = replacement;
+              song.updatedAt = nowIso;
+              if (sb) {
+                await sb
+                  .from('songs')
+                  .update({ cover_url: replacement, updated_at: nowIso })
+                  .eq('id', song.id);
+              }
+            }
+          }
+        }
+
         if (freshlyFetchedExternal.length > 0) {
           const updatedIds = new Set(freshlyFetchedExternal.map((f) => f.id));
           const retained = (store.externalCharts || []).filter(
             (f) => ALLOWED_EXTERNAL_CHART_IDS.has(f.id) && !updatedIds.has(f.id)
           );
-          store.externalCharts = [...freshlyFetchedExternal, ...retained];
+          store.externalCharts = sortExternalFeeds([...freshlyFetchedExternal, ...retained]);
         } else {
-          store.externalCharts = (store.externalCharts || []).filter((f) =>
-            ALLOWED_EXTERNAL_CHART_IDS.has(f.id)
+          store.externalCharts = sortExternalFeeds(
+            (store.externalCharts || []).filter((f) => ALLOWED_EXTERNAL_CHART_IDS.has(f.id))
           );
         }
 
@@ -2178,28 +2538,30 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
               }
 
               const ytChartRows: DiceChartRankingRecord[] = [];
-              const ytThDailyFeed = (store.externalCharts || []).find((f) => f.id === 'youtube-th-daily');
-              if (ytThDailyFeed) {
-                for (const entry of ytThDailyFeed.entries) {
+              const ytThWeeklyFeed = (store.externalCharts || []).find(
+                (f) => f.id === 'youtube-th-weekly'
+              );
+              if (ytThWeeklyFeed) {
+                for (const entry of ytThWeeklyFeed.entries) {
                   if (!entry.matchedDiceSongSlug) continue;
                   const song = store.songs.find((s) => s.slug === entry.matchedDiceSongSlug);
                   if (!song) continue;
                   const chartRow: DiceChartRankingRecord = {
-                    id: `rank-yt-th-chart-${song.id}`,
+                    id: `rank-yt-th-weekly-${song.id}`,
                     songId: song.id,
                     platform: 'youtube',
-                    chartCategory: 'YouTube Thailand Daily Top Songs',
+                    chartCategory: 'YouTube Music Charts — Top Songs Thailand (Weekly)',
                     country: 'TH',
-                    timeframe: 'daily',
+                    timeframe: 'weekly',
                     rank: entry.rank,
                     previousRank: entry.previousRank,
                     peakRank: entry.peakRank ?? entry.rank,
                     rankDelta: entry.rankDelta,
                     isNew: entry.isNew,
                     entryType: 'api',
-                    metricLabel: 'Chart Views',
+                    metricLabel: entry.metricLabel || 'YouTube Views',
                     metricValue: entry.metricValue,
-                    sourceNote: `YouTube Music Charts Thailand (${ytThDailyFeed.chartDate || 'Latest'})`,
+                    sourceNote: `YouTube Music Charts · Top Songs Thailand (${ytThWeeklyFeed.chartDate || 'Latest'})`,
                     recordedAt: nowIso,
                   };
                   ytChartRows.push(chartRow);
@@ -2229,6 +2591,7 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
 
               if (sb) {
                 await sb.from('chart_rankings').delete().like('id', 'rank-yt-api-%');
+                await sb.from('chart_rankings').delete().like('id', 'rank-yt-th-chart-%');
               }
 
               store.rankings = [
@@ -2242,13 +2605,13 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
                 lastError: null,
               };
               store.lastUpdated = nowIso;
-              const successMsg = `อัปเดตชาร์ตจริง YouTube Thailand สำเร็จ (${ytThDailyFeed?.totalEntries ?? 0} อันดับ · เพลง DICE ติดชาร์ต ${ytChartRows.length} รายการ)`;
+              const successMsg = `อัปเดตชาร์ตจริง YouTube Music Charts Thailand (Weekly) สำเร็จ (${ytThWeeklyFeed?.totalEntries ?? 0} อันดับ · เพลง DICE ติดชาร์ต ${ytChartRows.length} รายการ)`;
               const logEntry: DiceChartSyncLog = {
                 id: `log-yt-${Date.now()}`,
                 platform: 'youtube',
                 status: 'success',
                 triggerType,
-                songsProcessed: ytThDailyFeed?.totalEntries ?? 0,
+                songsProcessed: ytThWeeklyFeed?.totalEntries ?? 0,
                 recordsUpdated: updated,
                 message: successMsg,
                 createdAt: nowIso,
@@ -2578,15 +2941,30 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         const hasDisallowedFeed = (store.externalCharts || []).some(
           (f) => !ALLOWED_EXTERNAL_CHART_IDS.has(f.id)
         );
+        const missingYtWeeklyFeed = !(store.externalCharts || []).some(
+          (f) => f.id === 'youtube-th-weekly' && (f.entries?.length || 0) > 0
+        );
         const missingExternalCharts = !Array.isArray(store.externalCharts) || store.externalCharts.length === 0;
+        const needsCoverRepair =
+          store.songs.some((s) => /i9\.ytimg\.com\/s_p\//i.test(s.coverUrl || '')) ||
+          (store.externalCharts || []).some(
+            (f) =>
+              f.platform === 'spotify' &&
+              f.entries.filter((e) => isHealthyCoverUrl(e.coverUrl)).length < Math.min(20, f.entries.length)
+          ) ||
+          (store.externalCharts || []).some((f) =>
+            f.entries.some((e) => /i9\.ytimg\.com\/s_p\//i.test(e.coverUrl || ''))
+          );
         if (
           store.rankings.length === 0 ||
           missingYt ||
           needsTadaMvCheck ||
           !hasSpRankings ||
           missingExternalCharts ||
+          missingYtWeeklyFeed ||
           hasLegacyYtRankings ||
-          hasDisallowedFeed
+          hasDisallowedFeed ||
+          needsCoverRepair
         ) {
           await runPlatformSync('all', 'scheduled');
         }
@@ -2710,7 +3088,9 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         topRankings,
         trendingSongs,
         fastestGrowing,
-        externalCharts: (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id)),
+        externalCharts: sortExternalFeeds(
+          (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id))
+        ),
         songs: store.songs,
         artists: store.artists,
       };
@@ -2790,8 +3170,10 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
       categories,
       rankings: paged,
       latestStatsBySong,
-      externalCharts: (store.externalCharts || []).filter(
-        (c) => c.platform === slug && ALLOWED_EXTERNAL_CHART_IDS.has(c.id)
+      externalCharts: sortExternalFeeds(
+        (store.externalCharts || []).filter(
+          (c) => c.platform === slug && ALLOWED_EXTERNAL_CHART_IDS.has(c.id)
+        )
       ),
     };
 
@@ -2961,7 +3343,9 @@ export function registerDiceChartRoutes(deps: RegisterDiceChartDeps): void {
         lastUpdated: store.lastUpdated,
         platforms: enrichPlatformConfigs(store.platforms),
         apiConnections,
-        externalCharts: (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id)),
+        externalCharts: sortExternalFeeds(
+          (store.externalCharts || []).filter((c) => ALLOWED_EXTERNAL_CHART_IDS.has(c.id))
+        ),
         artists: store.artists,
         songs: store.songs,
         rankings: store.rankings,
