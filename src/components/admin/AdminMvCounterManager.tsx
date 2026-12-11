@@ -130,7 +130,7 @@ export function AdminMvCounterManager() {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [songTitle, setSongTitle] = useState('');
   const [artistName, setArtistName] = useState('DICE');
-  const [targetViewsInput, setTargetViewsInput] = useState('5000000');
+  const [targetViewsInput, setTargetViewsInput] = useState('');
 
   // Filter & Editing
   const [search, setSearch] = useState('');
@@ -220,9 +220,12 @@ export function AdminMvCounterManager() {
       return;
     }
 
-    const parsedTarget = Number(targetViewsInput.replace(/,/g, '').trim());
+    const rawTargetInput = targetViewsInput.replace(/,/g, '').trim();
+    const parsedTarget = rawTargetInput ? Number(rawTargetInput) : undefined;
     const targetViews =
-      Number.isFinite(parsedTarget) && parsedTarget >= 1000 ? Math.floor(parsedTarget) : 1_000_000;
+      parsedTarget !== undefined && Number.isFinite(parsedTarget) && parsedTarget >= 1000
+        ? Math.floor(parsedTarget)
+        : undefined;
 
     setBusyAction('add');
     setFeedback(null);
@@ -231,11 +234,12 @@ export function AdminMvCounterManager() {
         youtubeUrl: trimmedUrl,
         songTitle: songTitle.trim() || undefined,
         artistName: artistName.trim() || 'DICE',
-        targetViews,
+        ...(targetViews !== undefined ? { targetViews } : {}),
         isActive: true,
       });
       setYoutubeUrl('');
       setSongTitle('');
+      setTargetViewsInput('');
       setFeedback({
         type: 'success',
         text: `เพิ่ม "${res.track.songTitle}" เข้าสู่ระบบติดตามแล้ว (${formatNumber(
@@ -593,15 +597,15 @@ export function AdminMvCounterManager() {
 
               <div>
                 <label className="block text-xs font-semibold text-[#3C394A] dark:text-[#D5D1E4] mb-1">
-                  เป้าหมายยอดวิว *
+                  เป้าหมายยอดวิว (เว้นว่าง = อัตโนมัติ)
                 </label>
                 <input
                   type="number"
                   min={1000}
                   step={1000}
-                  required
                   value={targetViewsInput}
                   onChange={(e) => setTargetViewsInput(e.target.value)}
+                  placeholder="อัตโนมัติ (100K, 500K, 1M...)"
                   className="w-full px-3 min-h-[42px] rounded-xl border border-[#E6E3EF] dark:border-[#2D2745] bg-[#FAF9FE] dark:bg-[#1B172A] text-base sm:text-xs tabular-nums text-[#22212A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#6D4AFF]"
                 />
               </div>

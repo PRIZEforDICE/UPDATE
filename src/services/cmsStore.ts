@@ -1320,6 +1320,12 @@ export const cmsStore = {
       customItems: Array.isArray(saved.customItems)
         ? saved.customItems.filter((item) => Boolean(item && typeof item === 'object' && item.id))
         : [],
+      autoOverrides:
+        saved.autoOverrides &&
+        typeof saved.autoOverrides === 'object' &&
+        !Array.isArray(saved.autoOverrides)
+          ? (saved.autoOverrides as NotificationCenterConfig['autoOverrides'])
+          : {},
       lastUpdatedOverride:
         typeof saved.lastUpdatedOverride === 'string' ? saved.lastUpdatedOverride : '',
     };

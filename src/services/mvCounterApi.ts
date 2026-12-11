@@ -85,7 +85,7 @@ export async function createAdminMvTrack(
     songTitle?: string;
     mvTitle?: string;
     artistName?: string;
-    targetViews: number;
+    targetViews?: number;
     isActive?: boolean;
   }
 ): Promise<{ ok: boolean; track: MvTrackRecord }> {

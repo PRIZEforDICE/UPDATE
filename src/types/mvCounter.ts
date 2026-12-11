@@ -13,6 +13,7 @@ export interface MvTrackRecord {
   currentViews: number;
   previousViews: number;
   viewsDelta: number;
+  milestoneBaseViews?: number;
   targetViews: number;
   progressPercent: number;
   isActive: boolean;

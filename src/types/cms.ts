@@ -636,6 +636,17 @@ export interface CustomNotificationItem {
   createdAt?: string;
 }
 
+export interface NotificationItemOverride {
+  badge?: string;
+  badgeEn?: string;
+  title?: string;
+  titleEn?: string;
+  meta?: string;
+  metaEn?: string;
+  href?: string;
+  isPinned?: boolean;
+}
+
 export interface NotificationCenterConfig {
   enabled: boolean;
   headerTitle: string;
@@ -650,6 +661,7 @@ export interface NotificationCenterConfig {
   maxSystemNotices: number;
   excludedAutoIds: string[];
   customItems: CustomNotificationItem[];
+  autoOverrides?: Record<string, NotificationItemOverride>;
   lastUpdatedOverride?: string;
 }
 

@@ -358,7 +358,15 @@ function AdminDashboardShell({
   const { adminUser, accessToken, signOut } = useAdminAuth();
   const { lang, setLang } = useLanguage();
   const { isDirty, setDirty } = useAdminDirtyStatus();
-  const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
+  const [activeSection, setActiveSection] = useState<AdminSectionId>(() => {
+    if (typeof window !== 'undefined') {
+      const requested = new URLSearchParams(window.location.search).get('section');
+      if (requested && ALL_SIDEBAR_ITEMS.some((item) => item.id === requested)) {
+        return requested as AdminSectionId;
+      }
+    }
+    return 'overview';
+  });
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [pendingLeave, setPendingLeave] = useState<
     { type: 'section'; id: AdminSectionId } | { type: 'home' } | null

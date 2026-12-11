@@ -266,25 +266,49 @@ function pickBestThumbnail(thumbnails?: {
 }
 
 function suggestTargetViews(currentViews: number): number {
-  if (!Number.isFinite(currentViews) || currentViews <= 0) return 1_000_000;
-  const milestones = [
-    500_000,
-    1_000_000,
-    2_000_000,
-    3_000_000,
-    5_000_000,
-    7_500_000,
-    10_000_000,
-    15_000_000,
-    20_000_000,
-    30_000_000,
-    50_000_000,
-    100_000_000,
-  ];
-  for (const m of milestones) {
-    if (m > currentViews * 1.05) return m;
-  }
-  return Math.ceil(currentViews / 10_000_000) * 10_000_000 + 10_000_000;
+  if (!Number.isFinite(currentViews) || currentViews < 100_000) return 100_000;
+  if (currentViews < 500_000) return 500_000;
+  if (currentViews < 1_000_000) return 1_000_000;
+  return (Math.floor(currentViews / 1_000_000) + 1) * 1_000_000;
+}
+
+function getMilestoneFloor(views: number): number {
+  if (!Number.isFinite(views) || views < 100_000) return 0;
+  if (views < 500_000) return 100_000;
+  if (views < 1_000_000) return 500_000;
+  return Math.floor(views / 1_000_000) * 1_000_000;
+}
+
+function getPreviousMilestoneStepForTarget(targetViews: number): number {
+  if (targetViews <= 100_000) return 0;
+  if (targetViews <= 500_000) return 100_000;
+  if (targetViews <= 1_000_000) return 500_000;
+  return Math.floor((targetViews - 1) / 1_000_000) * 1_000_000;
+}
+
+function getMilestoneBounds(
+  currentViews: number,
+  explicitTargetViews?: number
+): { milestoneBaseViews: number; targetViews: number } {
+  const safeViews =
+    Number.isFinite(currentViews) && currentViews > 0 ? Math.floor(currentViews) : 0;
+  const autoTarget = suggestTargetViews(safeViews);
+  const rawTarget =
+    explicitTargetViews && Number.isFinite(explicitTargetViews) && explicitTargetViews >= 1000
+      ? Math.floor(explicitTargetViews)
+      : autoTarget;
+
+  // Automatically step forward to the next milestone once the target is reached
+  const targetViews = safeViews >= rawTarget ? autoTarget : rawTarget;
+
+  const targetPrevStep = getPreviousMilestoneStepForTarget(targetViews);
+  const currentFloor = getMilestoneFloor(safeViews);
+  const milestoneBaseViews = safeViews >= targetPrevStep ? targetPrevStep : currentFloor;
+
+  return {
+    milestoneBaseViews,
+    targetViews,
+  };
 }
 
 function cleanSongTitleFromMvTitle(rawTitle: string): { songTitle: string; artistName: string } {
@@ -314,12 +338,19 @@ function cleanSongTitleFromMvTitle(rawTitle: string): { songTitle: string; artis
 
 function toPublicTrack(row: StoredMvTrack): MvTrackRecord {
   const viewsDelta = row.currentViews - row.previousViews;
-  const target = Math.max(1000, row.targetViews || 1_000_000);
-  const progressPercent = Number(Math.min(100, Math.max(0, (row.currentViews / target) * 100)).toFixed(2));
+  const { milestoneBaseViews, targetViews } = getMilestoneBounds(
+    row.currentViews,
+    row.targetViews
+  );
+  const span = Math.max(1, targetViews - milestoneBaseViews);
+  const progressPercent = Number(
+    Math.min(100, Math.max(0, ((row.currentViews - milestoneBaseViews) / span) * 100)).toFixed(2)
+  );
   return {
     ...row,
     viewsDelta,
-    targetViews: target,
+    milestoneBaseViews,
+    targetViews,
     progressPercent,
   };
 }
@@ -972,6 +1003,9 @@ export function registerMvCounterRoutes(deps: RegisterMvCounterDeps): void {
         existing.thumbnailUrl = info.thumbnailUrl || existing.thumbnailUrl;
         existing.previousViews = existing.currentViews > 0 ? existing.currentViews : info.viewCount;
         existing.currentViews = info.viewCount;
+        if (existing.currentViews >= existing.targetViews) {
+          existing.targetViews = suggestTargetViews(existing.currentViews);
+        }
         existing.lastSyncedAt = nowIso;
         existing.updatedAt = nowIso;
         updated += 1;
@@ -1064,6 +1098,9 @@ export function registerMvCounterRoutes(deps: RegisterMvCounterDeps): void {
           // Record previous views strictly before updating currentViews
           track.previousViews = track.currentViews > 0 ? track.currentViews : fresh.viewCount;
           track.currentViews = fresh.viewCount;
+          if (track.currentViews >= track.targetViews) {
+            track.targetViews = suggestTargetViews(track.currentViews);
+          }
           if (fresh.thumbnailUrl) track.thumbnailUrl = fresh.thumbnailUrl;
           if (!track.mvTitle && fresh.title) track.mvTitle = fresh.title;
           if (fresh.publishedAt && !track.publishedAt) track.publishedAt = fresh.publishedAt;

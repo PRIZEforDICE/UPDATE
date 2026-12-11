@@ -870,6 +870,8 @@ export function DiceMvViewCounterPage({ onNavigate }: DiceMvViewCounterPageProps
                   track.videoId
                 )}/hqdefault.jpg`;
                 const progress = Math.min(100, Math.max(0, track.progressPercent));
+                const baseViews = Math.max(0, track.milestoneBaseViews ?? 0);
+                const remainingViews = Math.max(0, track.targetViews - track.currentViews);
 
                 return (
                   <article
@@ -951,6 +953,10 @@ export function DiceMvViewCounterPage({ onNavigate }: DiceMvViewCounterPageProps
                               className="h-full rounded-full bg-gradient-to-r from-[#6D4AFF] to-[#9B7DFF] transition-all duration-500"
                               style={{ width: `${progress}%` }}
                             />
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] tabular-nums text-[#8A859C] dark:text-[#9C96B4]">
+                            <span>เริ่มนับ {formatNumber(baseViews)}</span>
+                            <span>อีก {formatNumber(remainingViews)} วิว</span>
                           </div>
                         </div>
 

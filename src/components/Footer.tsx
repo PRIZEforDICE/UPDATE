@@ -209,123 +209,25 @@ export function Footer({
           </div>
         </div>
 
-        {/* Locked Copyright, Legal Links, Cookie Settings, Official Socials & Language Dropdown Matching Top Menu */}
+        {/* Locked Copyright, Socials, Legal Links, Disclaimer & Last Updated */}
         <div className="pt-6 border-t border-[#E6E3EF] dark:border-[#282438] space-y-4 text-xs text-[#777584] dark:text-[#A19DB2]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <p className="font-medium">{LOCKED_COPYRIGHT}</p>
-              <span aria-hidden="true" className="hidden sm:inline text-[#D6D1E6] dark:text-[#342C54]">
-                |
-              </span>
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href="/about"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/about');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'About' : 'เกี่ยวกับเว็บ'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/contact"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/contact');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Contact' : 'ติดต่อเรา'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/terms"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/terms');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Terms of Service' : 'ข้อกำหนดการใช้งาน'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/privacy"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/privacy');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Privacy Policy' : 'นโยบายความเป็นส่วนตัว'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/disclaimer"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/disclaimer');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/copyright"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/copyright');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/help"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/help');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'Help' : 'ช่วยเหลือ'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <a
-                  href="/status"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate('/status');
-                  }}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
-                >
-                  {isEn ? 'System Status' : 'สถานะเว็บ'}
-                </a>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new Event('pfd-open-cookie-settings'))}
-                  className="hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {isEn ? 'Cookie Settings' : 'จัดการคุกกี้'}
-                </button>
-              </div>
-            </div>
+          {/* Row 1: Copyright + Official Socials & Language Switcher */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+            <p className="font-medium text-[#5E5A6E] dark:text-[#B8B3CA]">
+              {LOCKED_COPYRIGHT}
+            </p>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               {settings.socialLinks.map((social) => (
                 <a
                   key={social.label}
                   href={social.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-3 py-1 rounded-full bg-[#EFEAFF] dark:bg-[#241C42] border border-[#6D4AFF]/20 text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E2D8FF] dark:hover:bg-[#312659] transition-colors"
+                  className="inline-flex items-center min-h-[34px] px-3 py-1 rounded-full bg-[#EFEAFF] dark:bg-[#241C42] border border-[#6D4AFF]/20 text-[11px] text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E2D8FF] dark:hover:bg-[#312659] transition-colors whitespace-nowrap"
                 >
-                  {social.label}: <span className="font-semibold">{social.handle}</span>
+                  <span>{social.label}:&nbsp;</span>
+                  <span className="font-semibold">{social.handle}</span>
                 </a>
               ))}
 
@@ -354,7 +256,7 @@ export function Footer({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.96 }}
                       transition={{ duration: 0.14 }}
-                      className="absolute right-0 bottom-full mb-2 w-52 max-h-80 overflow-y-auto rounded-2xl bg-white/92 dark:bg-[#191529]/95 backdrop-blur-xl border border-[#E2DCFF] dark:border-[#322B4A] shadow-2xl p-1.5 z-50"
+                      className="absolute right-0 bottom-full mb-2 w-52 max-h-80 overflow-y-auto rounded-2xl bg-white/95 dark:bg-[#191529]/95 backdrop-blur-xl border border-[#E2DCFF] dark:border-[#322B4A] shadow-2xl p-1.5 z-50"
                     >
                       <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8E89A3] dark:text-[#8E88A8]">
                         {isEn ? 'Language' : 'เลือกภาษา'}
@@ -386,13 +288,50 @@ export function Footer({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          {/* Row 2: Full-width Legal & Utility Links */}
+          <nav
+            aria-label={isEn ? 'Footer legal links' : 'ลิงก์ข้อมูลเว็บไซต์และนโยบาย'}
+            className="flex flex-wrap items-center gap-x-4 sm:gap-x-5 gap-y-2 py-1"
+          >
+            {[
+              { href: '/about', label: isEn ? 'About' : 'เกี่ยวกับเว็บ' },
+              { href: '/contact', label: isEn ? 'Contact' : 'ติดต่อเรา' },
+              { href: '/terms', label: isEn ? 'Terms of Service' : 'ข้อกำหนดการใช้งาน' },
+              { href: '/privacy', label: isEn ? 'Privacy Policy' : 'นโยบายความเป็นส่วนตัว' },
+              { href: '/disclaimer', label: isEn ? 'Disclaimer' : 'ข้อจำกัดความรับผิดชอบ' },
+              { href: '/copyright', label: isEn ? 'Copyright Policy' : 'นโยบายลิขสิทธิ์' },
+              { href: '/help', label: isEn ? 'Help' : 'ช่วยเหลือ' },
+              { href: '/status', label: isEn ? 'System Status' : 'สถานะเว็บ' },
+            ].map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate(item.href);
+                }}
+                className="inline-flex items-center min-h-[28px] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0"
+              >
+                {item.label}
+              </a>
+            ))}
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('pfd-open-cookie-settings'))}
+              className="inline-flex items-center min-h-[28px] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isEn ? 'Cookie Settings' : 'จัดการคุกกี้'}
+            </button>
+          </nav>
+
+          {/* Row 3: Disclaimer + Last Updated & Admin Portal */}
+          <div className="pt-3.5 border-t border-[#ECE8F4] dark:border-[#211D30] flex flex-col lg:flex-row lg:items-end justify-between gap-3">
             <p className="text-[11px] leading-relaxed text-[#777584] dark:text-[#9691A8] max-w-4xl">
               {isEn
                 ? 'PRIZEFORDICE.COM is an independent fan-made website and is not affiliated with, endorsed by, or officially associated with DICE or their management. All rights to third-party content belong to their respective owners.'
                 : 'PRIZEFORDICE.COM เป็นเว็บไซต์แฟนคลับอิสระที่จัดทำขึ้นเพื่อสนับสนุนและเผยแพร่ข้อมูลเกี่ยวกับ DICE โดยไม่ได้มีความเกี่ยวข้องอย่างเป็นทางการกับศิลปิน ค่ายเพลง หรือต้นสังกัดแต่อย่างใด ลิขสิทธิ์ของเนื้อหาและผลงานที่เป็นของบุคคลที่สามเป็นของเจ้าของสิทธิ์นั้น ๆ'}
             </p>
-            <div className="flex items-center gap-2 whitespace-nowrap shrink-0 sm:justify-end">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 whitespace-nowrap shrink-0 lg:justify-end">
               <p className="text-[11px] text-[#777584] dark:text-[#9691A8] tabular-nums">
                 {isEn
                   ? `Last updated: ${formattedUpdatedAt}`
@@ -404,7 +343,7 @@ export function Footer({
                   e.preventDefault();
                   onNavigate('/letter-to-sonray');
                 }}
-                className="text-[10px] font-normal text-[#777584]/45 dark:text-[#9691A8]/40 hover:text-[#777584]/85 dark:hover:text-[#9691A8]/80 transition-colors"
+                className="text-[10px] font-normal text-[#777584]/55 dark:text-[#9691A8]/50 hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] transition-colors"
               >
                 · จดหมายถึงซันเรย์
               </a>
@@ -412,7 +351,7 @@ export function Footer({
                 type="button"
                 onClick={onOpenAdmin}
                 aria-label="Admin Portal"
-                className="text-[10px] font-normal text-[#777584]/40 dark:text-[#9691A8]/35 hover:text-[#777584]/80 dark:hover:text-[#9691A8]/75 cursor-pointer transition-colors"
+                className="text-[10px] font-normal text-[#777584]/50 dark:text-[#9691A8]/45 hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] cursor-pointer transition-colors"
               >
                 · Admin
               </button>

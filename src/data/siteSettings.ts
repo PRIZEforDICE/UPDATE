@@ -444,6 +444,7 @@ export const defaultNotificationCenterConfig: NotificationCenterConfig = {
   maxSystemNotices: 2,
   excludedAutoIds: [],
   customItems: [],
+  autoOverrides: {},
   lastUpdatedOverride: '',
 };
 

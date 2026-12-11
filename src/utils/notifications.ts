@@ -17,6 +17,11 @@ export interface ResolvedNotificationItem {
   targetId?: string;
   isPinned?: boolean;
   isExcluded?: boolean;
+  isOverridden?: boolean;
+  defaultBadge?: string;
+  defaultTitle?: string;
+  defaultMeta?: string;
+  defaultHref?: string;
 }
 
 export function getBangkokTodayIso(): string {
@@ -84,16 +89,84 @@ export function buildNotificationFeed(params: {
   const isEn = params.isEn;
   const includeExcluded = Boolean(params.includeExcluded);
   const excludedSet = new Set(cfg.excludedAutoIds || []);
+  const overrides = cfg.autoOverrides || {};
   const items: ResolvedNotificationItem[] = [];
 
-  // 1. Admin custom notifications (pinned first, keeping order within each group)
-  const visibleCustom = (cfg.customItems || []).filter((item) => item && item.isVisible !== false);
-  const orderedCustom = [
-    ...visibleCustom.filter((item) => Boolean(item.isPinned)),
-    ...visibleCustom.filter((item) => !item.isPinned),
-  ];
+  const applyAutoOverride = (
+    id: string,
+    kind: 'system' | 'today' | 'schedule' | 'news',
+    defaults: {
+      badge: string;
+      title: string;
+      meta: string;
+      href: string;
+      targetId?: string;
+      isPinned?: boolean;
+    }
+  ): ResolvedNotificationItem => {
+    const ov = overrides[id];
+    const isExcluded = excludedSet.has(id);
+    if (!ov) {
+      return {
+        id,
+        kind,
+        badge: defaults.badge,
+        title: defaults.title,
+        meta: defaults.meta,
+        href: defaults.href,
+        targetId: defaults.targetId,
+        isPinned: defaults.isPinned,
+        isExcluded,
+        isOverridden: false,
+        defaultBadge: defaults.badge,
+        defaultTitle: defaults.title,
+        defaultMeta: defaults.meta,
+        defaultHref: defaults.href,
+      };
+    }
 
-  for (const custom of orderedCustom) {
+    const customTitle = isEn
+      ? ov.titleEn?.trim() || ov.title?.trim()
+      : ov.title?.trim();
+    const customBadge = isEn
+      ? ov.badgeEn?.trim() || ov.badge?.trim()
+      : ov.badge?.trim();
+    const customMeta = isEn
+      ? ov.metaEn?.trim() || ov.meta?.trim()
+      : ov.meta?.trim();
+    const customHref = ov.href?.trim();
+    const hasCustomText = Boolean(
+      ov.title?.trim() ||
+        ov.titleEn?.trim() ||
+        ov.badge?.trim() ||
+        ov.badgeEn?.trim() ||
+        ov.meta?.trim() ||
+        ov.metaEn?.trim() ||
+        customHref ||
+        typeof ov.isPinned === 'boolean'
+    );
+
+    return {
+      id,
+      kind,
+      badge: customBadge || defaults.badge,
+      title: customTitle || defaults.title,
+      meta: customMeta || defaults.meta,
+      href: customHref || defaults.href,
+      targetId: defaults.targetId,
+      isPinned: typeof ov.isPinned === 'boolean' ? ov.isPinned : defaults.isPinned,
+      isExcluded,
+      isOverridden: hasCustomText,
+      defaultBadge: defaults.badge,
+      defaultTitle: defaults.title,
+      defaultMeta: defaults.meta,
+      defaultHref: defaults.href,
+    };
+  };
+
+  // 1. Admin custom notifications
+  const visibleCustom = (cfg.customItems || []).filter((item) => item && item.isVisible !== false);
+  for (const custom of visibleCustom) {
     const title = isEn && custom.titleEn?.trim() ? custom.titleEn.trim() : custom.title.trim();
     if (!title) continue;
     const badge =
@@ -127,18 +200,16 @@ export function buildNotificationFeed(params: {
 
     for (const notice of activeNotices) {
       const id = `sys:${notice.id}`;
-      const isExcluded = excludedSet.has(id);
-      if (isExcluded && !includeExcluded) continue;
-      items.push({
-        id,
-        kind: 'system',
-        badge: isEn ? 'System Notice' : 'ประกาศระบบ',
-        title: isEn && notice.titleEn?.trim() ? notice.titleEn.trim() : notice.title,
-        meta: notice.date || '',
-        href: '/status',
-        isPinned: Boolean(notice.isPinned),
-        isExcluded,
-      });
+      if (excludedSet.has(id) && !includeExcluded) continue;
+      items.push(
+        applyAutoOverride(id, 'system', {
+          badge: isEn ? 'System Notice' : 'ประกาศระบบ',
+          title: isEn && notice.titleEn?.trim() ? notice.titleEn.trim() : notice.title,
+          meta: notice.date || '',
+          href: '/status',
+          isPinned: Boolean(notice.isPinned),
+        })
+      );
     }
   }
 
@@ -149,17 +220,15 @@ export function buildNotificationFeed(params: {
       .slice(0, cfg.maxTodayUpdates);
     for (const upd of updates) {
       const id = `today:${upd.id}`;
-      const isExcluded = excludedSet.has(id);
-      if (isExcluded && !includeExcluded) continue;
-      items.push({
-        id,
-        kind: 'today',
-        badge: 'TODAY UPDATE',
-        title: upd.title,
-        meta: upd.publishedDate || '',
-        href: upd.linkUrl || '/',
-        isExcluded,
-      });
+      if (excludedSet.has(id) && !includeExcluded) continue;
+      items.push(
+        applyAutoOverride(id, 'today', {
+          badge: 'TODAY UPDATE',
+          title: upd.title,
+          meta: upd.publishedDate || '',
+          href: upd.linkUrl || '/',
+        })
+      );
     }
   }
 
@@ -173,18 +242,16 @@ export function buildNotificationFeed(params: {
 
     for (const ev of upcomingSchedules) {
       const id = `sch:${ev.id}`;
-      const isExcluded = excludedSet.has(id);
-      if (isExcluded && !includeExcluded) continue;
-      items.push({
-        id,
-        kind: 'schedule',
-        badge: isEn ? 'Schedule' : 'ตารางงาน',
-        title: ev.title,
-        meta: `${ev.dayNumber} ${ev.monthShort} · ${ev.timeDisplay || 'TBA'}`,
-        href: '/schedule',
-        targetId: ev.id,
-        isExcluded,
-      });
+      if (excludedSet.has(id) && !includeExcluded) continue;
+      items.push(
+        applyAutoOverride(id, 'schedule', {
+          badge: isEn ? 'Schedule' : 'ตารางงาน',
+          title: ev.title,
+          meta: `${ev.dayNumber} ${ev.monthShort} · ${ev.timeDisplay || 'TBA'}`,
+          href: '/schedule',
+          targetId: ev.id,
+        })
+      );
     }
   }
 
@@ -197,20 +264,22 @@ export function buildNotificationFeed(params: {
 
     for (const art of latestNews) {
       const id = `news:${art.id}`;
-      const isExcluded = excludedSet.has(id);
-      if (isExcluded && !includeExcluded) continue;
-      items.push({
-        id,
-        kind: 'news',
-        badge: isEn ? 'News' : 'ข่าวใหม่',
-        title: art.title,
-        meta: art.displayDate || art.publishedAt || '',
-        href: '/news',
-        targetId: art.id,
-        isExcluded,
-      });
+      if (excludedSet.has(id) && !includeExcluded) continue;
+      items.push(
+        applyAutoOverride(id, 'news', {
+          badge: isEn ? 'News' : 'ข่าวใหม่',
+          title: art.title,
+          meta: art.displayDate || art.publishedAt || '',
+          href: '/news',
+          targetId: art.id,
+        })
+      );
     }
   }
 
-  return items;
+  // Keep pinned notifications cleanly on top while preserving relative order
+  return [
+    ...items.filter((item) => Boolean(item.isPinned)),
+    ...items.filter((item) => !item.isPinned),
+  ];
 }

@@ -363,6 +363,11 @@ export function ScheduleSection({
     });
   }, [events, today, baseYm]);
 
+  const currentMonthEventsCount = useMemo(
+    () => events.filter((ev) => resolveEventYearMonth(ev, baseYm) === today.ymKey).length,
+    [events, today.ymKey, baseYm]
+  );
+
   // Personal Fan Phone Calendar Reminders (stored privately in user's browser/device)
   const [savedReminders, setSavedReminders] = useState<Record<string, ReminderLeadOption>>(() =>
     readSavedScheduleReminderIds()
@@ -372,8 +377,13 @@ export function ScheduleSection({
   const [reminderToast, setReminderToast] = useState<string | null>(null);
 
   const savedReminderCount = useMemo(
-    () => events.filter((ev) => Boolean(savedReminders[ev.id])).length,
-    [events, savedReminders]
+    () =>
+      events.filter(
+        (ev) =>
+          Boolean(savedReminders[ev.id]) &&
+          resolveEventYearMonth(ev, baseYm) === activeMonth.ymKey
+      ).length,
+    [events, savedReminders, activeMonth.ymKey, baseYm]
   );
 
   // Filter by artist + Online/Onsite mode + Personal Reminders + Keyword Search for /schedule
@@ -976,8 +986,8 @@ export function ScheduleSection({
                 <CalendarIcon className="w-4 h-4 shrink-0" />
                 <span>
                   {isEn
-                    ? `Open Full Calendar (${events.length} Events)`
-                    : `ดูปฏิทินตารางงานเต็ม (${events.length} งาน)`}
+                    ? `Open Full Calendar (${currentMonthEventsCount} This Month)`
+                    : `ดูปฏิทินตารางงานเต็ม (${currentMonthEventsCount} งานเดือนนี้)`}
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </a>
@@ -990,7 +1000,7 @@ export function ScheduleSection({
           <div className="rounded-3xl bg-white/95 dark:bg-[#15131E]/95 border border-[#E6E3EF]/85 dark:border-[#2C2642] shadow-[0_16px_40px_-20px_rgba(73,48,168,0.16)] p-4 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-[#E6E3EF]/80 dark:border-[#282438]">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-[#6D4AFF] text-white flex flex-col items-center justify-center shrink-0 shadow-xs">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex flex-col items-center justify-center shrink-0 shadow-xs">
                   <span className="text-[8px] font-bold uppercase tracking-wider leading-none">
                     TODAY
                   </span>
@@ -999,7 +1009,7 @@ export function ScheduleSection({
                   </span>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF] tabular-nums">
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
                     {today.label}
                   </p>
                   <h3 className="text-sm sm:text-base font-bold text-[#22212A] dark:text-[#F4F3F8] truncate">
@@ -1317,7 +1327,7 @@ export function ScheduleSection({
                           <button
                             type="button"
                             onClick={handleJumpToToday}
-                            className="h-9 px-2.5 rounded-full border border-[#DFD6FF] dark:border-[#392E63] bg-white dark:bg-[#231C3E] hover:border-[#6D4AFF] text-[11px] font-semibold text-[#6D4AFF] dark:text-[#D5C9FF] cursor-pointer whitespace-nowrap"
+                            className="h-9 px-2.5 rounded-full border border-amber-400/85 dark:border-amber-500/55 bg-amber-50 dark:bg-amber-950/40 hover:border-amber-500 text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer whitespace-nowrap"
                           >
                             {isEn ? 'Today' : 'วันนี้'}
                           </button>
@@ -1408,10 +1418,18 @@ export function ScheduleSection({
                             className={`relative min-h-[46px] sm:min-h-[52px] rounded-xl sm:rounded-2xl p-1 sm:p-1.5 flex flex-col items-center justify-between transition-[background-color,border-color,color,box-shadow] cursor-pointer border ${
                               isSelected
                                 ? hasEvents
-                                  ? primaryStyle.selectedTileClass
-                                  : 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-[0_8px_18px_-6px_rgba(109,74,255,0.6)]'
+                                  ? `${primaryStyle.selectedTileClass}${
+                                      isToday
+                                        ? ' ring-2 ring-amber-400 ring-offset-1 dark:ring-offset-[#15131E]'
+                                        : ''
+                                    }`
+                                  : isToday
+                                    ? 'bg-amber-500 border-amber-500 text-white shadow-[0_8px_18px_-6px_rgba(245,158,11,0.55)]'
+                                    : 'bg-[#6D4AFF] border-[#6D4AFF] text-white shadow-[0_8px_18px_-6px_rgba(109,74,255,0.6)]'
                                 : isToday
-                                  ? 'bg-[#EFEAFF] dark:bg-[#271F45] border-[#6D4AFF] text-[#4930A8] dark:text-white ring-1 ring-[#6D4AFF]/45'
+                                  ? hasEvents
+                                    ? `${primaryStyle.tileClass} border-amber-500 dark:border-amber-400 ring-2 ring-amber-400/75 dark:ring-amber-400/60`
+                                    : 'bg-amber-50/95 dark:bg-amber-950/40 border-amber-500 dark:border-amber-400 text-amber-900 dark:text-amber-200 ring-2 ring-amber-400/65'
                                   : hasEvents
                                     ? primaryStyle.tileClass
                                     : 'bg-white/80 dark:bg-[#181524]/80 border-[#EFEBF7] dark:border-[#262138] text-[#777584] dark:text-[#A19DB2] hover:border-[#6D4AFF]/45'
@@ -1451,7 +1469,7 @@ export function ScheduleSection({
                                   )}
                                 </>
                               ) : isToday && !isSelected ? (
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#6D4AFF]" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
                               ) : (
                                 <span className="h-1.5" />
                               )}
@@ -1471,6 +1489,10 @@ export function ScheduleSection({
                     {/* Unit Color Legend */}
                     <div className="px-4 py-2.5 border-t border-[#E6E3EF]/80 dark:border-[#282438] bg-[#FAF9FC]/80 dark:bg-[#12101B]/75 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#777584] dark:text-[#A19DB2]">
                       <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-amber-800 dark:text-amber-300">
+                          <span className="w-2.5 h-2.5 rounded-[4px] border-2 border-amber-500 bg-amber-100 dark:bg-amber-950/60" />
+                          <span>{isEn ? 'Today' : 'วันนี้'}</span>
+                        </span>
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <span className="w-2 h-2 rounded-full bg-[#6D4AFF]" />
                           <span>DICE</span>
@@ -1601,11 +1623,11 @@ export function ScheduleSection({
                     <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#E6E3EF]/80 dark:border-[#282438] flex flex-wrap items-center justify-between gap-2 bg-[#F8F5FF]/70 dark:bg-[#181429]/70">
                       <span className="text-xs font-bold text-[#6D4AFF] dark:text-[#B9A7FF] tabular-nums">
                         #DICESCHEDULE · {String(selectedDay).padStart(2, '0')} {activeMonth.shortLabel}
-                        {activeMonth.ymKey === today.ymKey && selectedDay === today.dayOfMonth
-                          ? isEn
-                            ? ' (TODAY)'
-                            : ' (วันนี้)'
-                          : ''}
+                        {activeMonth.ymKey === today.ymKey && selectedDay === today.dayOfMonth && (
+                          <span className="ml-1.5 text-amber-700 dark:text-amber-300">
+                            {isEn ? '(TODAY)' : '(วันนี้)'}
+                          </span>
+                        )}
                       </span>
                       {selectedDayEvents.length > 1 ? (
                         <span className="text-xs font-bold text-[#4930A8] dark:text-[#D5C9FF] tabular-nums">
@@ -1805,7 +1827,7 @@ export function ScheduleSection({
                       <button
                         type="button"
                         onClick={handleJumpToToday}
-                        className="h-10 px-3.5 rounded-full bg-white dark:bg-[#231C3E] border border-[#DFD6FF] dark:border-[#392E63] text-xs font-semibold text-[#6D4AFF] dark:text-[#D5C9FF] hover:border-[#6D4AFF] cursor-pointer whitespace-nowrap"
+                        className="h-10 px-3.5 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-400/85 dark:border-amber-500/55 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:border-amber-500 cursor-pointer whitespace-nowrap"
                       >
                         {isEn ? 'Today' : 'วันนี้'}
                       </button>
@@ -1861,13 +1883,15 @@ export function ScheduleSection({
                             }
                           }}
                           className={`group p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-[#F8F5FF]/75 dark:hover:bg-[#1C172E]/75 transition-colors cursor-pointer ${
-                            isToday ? 'bg-[#F1ECFF]/50 dark:bg-[#1E1835]/55' : ''
+                            isToday ? 'bg-amber-50/70 dark:bg-amber-950/25' : ''
                           }`}
                         >
                           <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
                             <div
                               className={`w-14 h-14 sm:w-15 sm:h-15 rounded-2xl flex flex-col items-center justify-center shrink-0 ${
-                                isToday ? unitStyle.selectedTileClass : unitStyle.miniBoxClass
+                                isToday
+                                  ? 'bg-amber-500 border border-amber-500 text-white shadow-[0_8px_18px_-6px_rgba(245,158,11,0.45)]'
+                                  : unitStyle.miniBoxClass
                               }`}
                             >
                               <span className="text-[10px] font-semibold uppercase">

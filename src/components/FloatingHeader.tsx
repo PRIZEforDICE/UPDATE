@@ -24,6 +24,7 @@ import {
   Newspaper,
   Puzzle,
   Search,
+  Settings,
   Sparkles,
   Sun,
   Upload,
@@ -32,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { LANGUAGE_OPTIONS, useLanguage } from '../context/LanguageContext';
 import { useMemberAuth } from '../context/MemberAuthContext';
 import {
@@ -154,12 +156,16 @@ export function FloatingHeader({
 }: FloatingHeaderProps) {
   const { lang, setLang, isEn } = useLanguage();
   const { memberUser, signOut } = useMemberAuth();
+  const { adminUser } = useAdminAuth();
   const [isMegaOpen, setIsMegaOpen] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isMobileLangOpen, setIsMobileLangOpen] = useState(false);
   const [openMobileCategory, setOpenMobileCategory] = useState<string | null>(null);
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
   const [readNotifIds, setReadNotifIds] = useState<string[]>(() => readStoredNotifIds());
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
@@ -205,13 +211,30 @@ export function FloatingHeader({
     writeStoredNotifIds(allIds);
   };
 
-  useBodyScrollLock(isMobileOpen);
+  useBodyScrollLock(isMobileOpen || (isNotifOpen && isCompactViewport));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsCompactViewport(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
 
   useEffect(() => {
     if (!isMobileOpen) {
       setIsMobileLangOpen(false);
     }
   }, [isMobileOpen]);
+
+  useEffect(() => {
+    setIsMegaOpen(false);
+    setIsMobileOpen(false);
+    setIsLangMenuOpen(false);
+    setIsNotifOpen(false);
+    setIsProfileMenuOpen(false);
+  }, [currentPath]);
 
   useEffect(() => {
     let rafId = 0;
@@ -283,15 +306,20 @@ export function FloatingHeader({
   const handleLinkClick = (href: string, targetId?: string) => {
     setIsMegaOpen(false);
     setIsMobileOpen(false);
-    if (href.startsWith('http')) {
+    const trimmed = (href || '').trim();
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) {
+      return;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
       const a = document.createElement('a');
-      a.href = href;
+      a.href = trimmed;
       a.target = '_blank';
-      a.rel = 'noreferrer';
+      a.rel = 'noopener noreferrer';
       a.click();
       return;
     }
-    onNavigatePage(href, targetId);
+    const safeInternalHref = trimmed.startsWith('/') || trimmed.startsWith('#') ? trimmed : `/${trimmed}`;
+    onNavigatePage(safeInternalHref, targetId);
   };
 
   return (
@@ -300,18 +328,23 @@ export function FloatingHeader({
       className="fixed top-0 inset-x-0 z-40 px-2.5 sm:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-[max(1rem,env(safe-area-inset-top))] pointer-events-none"
       onMouseLeave={scheduleCloseMegaMenu}
     >
-      {/* Mobile Drawer Dimmed Backdrop */}
+      {/* Mobile Drawer / Notification Sheet Dimmed Backdrop */}
       <AnimatePresence>
-        {isMobileOpen && (
+        {(isMobileOpen || (isNotifOpen && isCompactViewport)) && (
           <motion.div
             key="header-mobile-backdrop"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            onClick={() => setIsMobileOpen(false)}
+            onClick={() => {
+              setIsMobileOpen(false);
+              setIsNotifOpen(false);
+            }}
             aria-hidden="true"
-            className="fixed inset-0 z-40 bg-[#110F19]/45 backdrop-blur-xs lg:hidden pointer-events-auto"
+            className={`fixed inset-0 z-40 bg-[#110F19]/50 backdrop-blur-xs pointer-events-auto ${
+              isMobileOpen ? 'lg:hidden' : 'sm:hidden'
+            }`}
           />
         )}
       </AnimatePresence>
@@ -509,135 +542,44 @@ export function FloatingHeader({
               <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
             </button>
 
-            {/* Notification Bell Center */}
+            {/* Notification Bell Trigger */}
             {isNotifBellEnabled && (
-            <div className="relative flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileOpen(false);
-                  setIsLangMenuOpen(false);
-                  setIsProfileMenuOpen(false);
-                  setIsNotifOpen((prev) => !prev);
-                }}
-                aria-expanded={isNotifOpen}
-                aria-label={
-                  isEn
-                    ? `Notifications (${unreadCount} unread)`
-                    : `การแจ้งเตือน (${unreadCount} รายการใหม่)`
-                }
-                title={notifHeaderTitle}
-                className={`relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer ${
-                  isNotifOpen
-                    ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
-                    : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF]'
-                }`}
-              >
-                <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-                {unreadCount > 0 && (
-                  <span
-                    className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold inline-flex items-center justify-center tabular-nums border ${
-                      isNotifOpen
-                        ? 'bg-white text-[#6D4AFF] border-[#6D4AFF]'
-                        : 'bg-[#6D4AFF] text-white border-white dark:border-[#15131E]'
-                    }`}
-                  >
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              <AnimatePresence>
-                {isNotifOpen && (
-                  <motion.div
-                    key="header-notif-menu"
-                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                    transition={{ duration: 0.14 }}
-                    className="absolute right-0 top-full mt-2 w-76 sm:w-84 max-w-[90vw] rounded-3xl bg-white/95 dark:bg-[#191529]/95 backdrop-blur-xl border border-[#E2DCFF] dark:border-[#322B4A] shadow-2xl overflow-hidden z-50"
-                  >
-                    <div className="px-4 py-3 border-b border-[#EFEBF7] dark:border-[#282438] flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                          {notifHeaderTitle}
-                        </p>
-                        <p className="text-[10px] text-[#777584] dark:text-[#A19DB2]">
-                          {unreadCount > 0
-                            ? isEn
-                              ? `${unreadCount} unread updates`
-                              : `${unreadCount} รายการที่ยังไม่ได้อ่าน`
-                            : isEn
-                              ? 'You are all caught up'
-                              : 'อ่านครบทุกรายการแล้ว'}
-                        </p>
-                      </div>
-                      {unreadCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={markAllNotifsRead}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFEAFF] dark:bg-[#2A214B] text-[10px] font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E2D8FF] cursor-pointer"
-                        >
-                          <CheckCheck className="w-3 h-3" />
-                          <span>{isEn ? 'Mark all' : 'อ่านทั้งหมด'}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="max-h-80 overflow-y-auto divide-y divide-[#F1EEF8] dark:divide-[#272238]">
-                      {notifications.length === 0 ? (
-                        <div className="py-8 px-4 text-center text-xs text-[#777584] dark:text-[#A19DB2]">
-                          {isEn ? 'No new updates right now.' : 'ยังไม่มีรายการอัปเดตใหม่ในขณะนี้'}
-                        </div>
-                      ) : (
-                        notifications.map((item) => {
-                          const isUnread = !readSet.has(item.id);
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => {
-                                markNotifRead(item.id);
-                                setIsNotifOpen(false);
-                                handleLinkClick(item.href, item.targetId);
-                              }}
-                              className={`w-full px-4 py-3 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
-                                isUnread
-                                  ? 'bg-[#F8F5FF]/70 dark:bg-[#221B3A]/55 hover:bg-[#EFEAFF] dark:hover:bg-[#2A214B]'
-                                  : 'hover:bg-[#FAF9FC] dark:hover:bg-[#1E1A2E]'
-                              }`}
-                            >
-                              <span
-                                className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                                  isUnread
-                                    ? 'bg-[#6D4AFF]'
-                                    : 'bg-[#D5CFE8] dark:bg-[#3A3352]'
-                                }`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-semibold text-[#6D4AFF] dark:text-[#B9A7FF]">
-                                    {item.badge}
-                                  </span>
-                                  {item.meta && (
-                                    <span className="text-[10px] text-[#8E89A3] truncate tabular-nums">
-                                      {item.meta}
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] line-clamp-2 mt-0.5">
-                                  {item.title}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+              <div className="relative flex items-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileOpen(false);
+                    setIsLangMenuOpen(false);
+                    setIsProfileMenuOpen(false);
+                    setIsNotifOpen((prev) => !prev);
+                  }}
+                  aria-expanded={isNotifOpen}
+                  aria-label={
+                    isEn
+                      ? `Notifications (${unreadCount} unread)`
+                      : `การแจ้งเตือน (${unreadCount} รายการใหม่)`
+                  }
+                  title={notifHeaderTitle}
+                  className={`relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full border transition-colors shrink-0 cursor-pointer ${
+                    isNotifOpen
+                      ? 'border-[#6D4AFF] bg-[#6D4AFF] text-white shadow-xs'
+                      : 'border-[#6D4AFF]/25 dark:border-[#9E87FF]/30 bg-[#EFEAFF] dark:bg-[#2A214B] hover:bg-[#E2D8FF] dark:hover:bg-[#372B63] text-[#4930A8] dark:text-[#EFEAFF]'
+                  }`}
+                >
+                  <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  {unreadCount > 0 && (
+                    <span
+                      className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold inline-flex items-center justify-center tabular-nums border ${
+                        isNotifOpen
+                          ? 'bg-white text-[#6D4AFF] border-[#6D4AFF]'
+                          : 'bg-[#6D4AFF] text-white border-white dark:border-[#15131E]'
+                      }`}
+                    >
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+              </div>
             )}
 
             {/* Far-Right Corner: Profile Icon + Dropdown Menu (Sign In / Theme / Help when signed out) */}
@@ -870,6 +812,158 @@ export function FloatingHeader({
             </button>
           </div>
         </header>
+
+        {/* Responsive Notification Panel (Mobile Bottom Sheet / Desktop Right Popover — Solid Opaque Surface) */}
+        <AnimatePresence>
+          {isNotifBellEnabled && isNotifOpen && (
+            <motion.div
+              key="header-notif-panel"
+              role="dialog"
+              aria-modal={isCompactViewport}
+              aria-label={notifHeaderTitle}
+              initial={isCompactViewport ? { opacity: 0, y: 24 } : { opacity: 0, y: 6, scale: 0.97 }}
+              animate={isCompactViewport ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+              exit={isCompactViewport ? { opacity: 0, y: 20 } : { opacity: 0, y: 4, scale: 0.97 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed inset-x-0 bottom-0 sm:inset-x-auto sm:bottom-auto sm:absolute sm:right-0 sm:top-full sm:mt-2.5 w-full sm:w-[396px] max-h-[82dvh] sm:max-h-[480px] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#171424] border-t sm:border border-[#DFD8F5] dark:border-[#322B4A] shadow-[0_-12px_40px_-8px_rgba(17,15,25,0.22)] sm:shadow-[0_22px_50px_-14px_rgba(24,18,52,0.25)] overflow-hidden z-50 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-0"
+            >
+              {/* Mobile Grab Handle */}
+              <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+                <span className="w-10 h-1 rounded-full bg-[#DDD7F0] dark:bg-[#3A3256]" />
+              </div>
+
+              {/* Panel Header */}
+              <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-[#EFEBF7] dark:border-[#282438] flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-[#171424]">
+                <div className="min-w-0">
+                  <p className="text-sm sm:text-[13px] font-bold text-[#22212A] dark:text-[#F4F3F8] truncate">
+                    {notifHeaderTitle}
+                  </p>
+                  <p className="text-xs sm:text-[11px] text-[#777584] dark:text-[#A19DB2] mt-0.5">
+                    {unreadCount > 0
+                      ? isEn
+                        ? `${unreadCount} unread updates`
+                        : `${unreadCount} รายการที่ยังไม่ได้อ่าน`
+                      : isEn
+                        ? 'You are all caught up'
+                        : 'อ่านครบทุกรายการแล้ว'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {adminUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsNotifOpen(false);
+                        handleLinkClick('/admin?section=notifications');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 min-h-[40px] sm:min-h-[32px] rounded-xl border border-[#DFD8F5] dark:border-[#3A315A] bg-[#FAF8FF] dark:bg-[#221C3A] text-xs sm:text-[11px] font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:border-[#6D4AFF] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Edit' : 'แก้ไข'}</span>
+                    </button>
+                  )}
+
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllNotifsRead}
+                      className="inline-flex items-center gap-1 px-3 min-h-[40px] sm:min-h-[32px] rounded-xl bg-[#EFEAFF] dark:bg-[#2A214B] text-xs sm:text-[11px] font-semibold text-[#4930A8] dark:text-[#D5C9FF] hover:bg-[#E2D8FF] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Mark all' : 'อ่านทั้งหมด'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsNotifOpen(false)}
+                    aria-label={isEn ? 'Close notifications' : 'ปิดหน้าต่างแจ้งเตือน'}
+                    className="sm:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-1 rounded-xl text-[#6B6680] dark:text-[#A8A2BF] hover:bg-[#F4F1FF] dark:hover:bg-[#251E3F] cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Feed */}
+              <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-[#F0ECF8] dark:divide-[#272238] bg-white dark:bg-[#171424]">
+                {notifications.length === 0 ? (
+                  <div className="py-12 px-5 text-center text-sm sm:text-xs text-[#777584] dark:text-[#A19DB2]">
+                    {isEn ? 'No new updates right now.' : 'ยังไม่มีรายการอัปเดตใหม่ในขณะนี้'}
+                  </div>
+                ) : (
+                  notifications.map((item) => {
+                    const isUnread = !readSet.has(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          markNotifRead(item.id);
+                          setIsNotifOpen(false);
+                          handleLinkClick(item.href, item.targetId);
+                        }}
+                        className={`w-full min-h-[60px] px-4 sm:px-5 py-3.5 sm:py-3 text-left flex items-start justify-between gap-3 transition-colors cursor-pointer active:bg-[#EAE3FF] dark:active:bg-[#2C2350] ${
+                          isUnread
+                            ? 'bg-[#F7F4FF] dark:bg-[#211B38] hover:bg-[#EFEAFF] dark:hover:bg-[#282144]'
+                            : 'bg-white dark:bg-[#171424] hover:bg-[#FAF9FD] dark:hover:bg-[#1D192B]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs sm:text-[11px] leading-snug">
+                            <span className="font-semibold text-[#6D4AFF] dark:text-[#B9A7FF]">
+                              {item.badge}
+                            </span>
+                            {item.meta && (
+                              <>
+                                <span aria-hidden="true" className="text-[#B8B2CC] dark:text-[#5B5475]">
+                                  ·
+                                </span>
+                                <span className="text-[#7B768F] dark:text-[#A59FB9] tabular-nums">
+                                  {item.meta}
+                                </span>
+                              </>
+                            )}
+                            {item.isPinned && (
+                              <>
+                                <span aria-hidden="true" className="text-[#B8B2CC] dark:text-[#5B5475]">
+                                  ·
+                                </span>
+                                <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                  {isEn ? 'Pinned' : 'ปักหมุด'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <p
+                            className={`text-[13.5px] sm:text-xs leading-snug line-clamp-2 ${
+                              isUnread
+                                ? 'font-semibold text-[#22212A] dark:text-[#F4F3F8]'
+                                : 'font-medium text-[#4A4659] dark:text-[#CFCBE0]'
+                            }`}
+                          >
+                            {item.title}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 pt-1 shrink-0">
+                          {isUnread && (
+                            <span
+                              aria-label={isEn ? 'Unread' : 'ยังไม่ได้อ่าน'}
+                              className="w-2 h-2 rounded-full bg-[#6D4AFF] shrink-0"
+                            />
+                          )}
+                          <ArrowUpRight className="w-3.5 h-3.5 text-[#9B95B0] dark:text-[#746D8F] shrink-0" />
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Desktop Mega Menu Panel — Calm, minimal flat typography */}
         <AnimatePresence>
