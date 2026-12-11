@@ -91,22 +91,22 @@ export function Footer({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
           {/* Responsive Brand & Artist Logos + Black Dice Strip */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-3">
               {settings.websiteLogo.includes('PRIZEFORDICEBKnoBG') || settings.websiteLogo.includes('PRIZEFORDICEWTnoBG') ? (
-                <div className="relative h-9 sm:h-10 w-[94px] sm:w-[106px] overflow-hidden flex items-center justify-center">
+                <div className="relative h-7 sm:h-8 w-[72px] sm:w-[80px] overflow-hidden flex items-center justify-center">
                   <img
                     src={resolveOptimizedImageUrl('/assets/aistudio/PRIZEFORDICEBKnoBG_f582355f.png', 480)}
                     alt={settings.websiteName}
                     loading="lazy"
                     decoding="async"
-                    className="block dark:hidden w-[124px] sm:w-[138px] aspect-square max-w-none object-contain"
+                    className="block dark:hidden w-[94px] sm:w-[104px] aspect-square max-w-none object-contain"
                   />
                   <img
                     src={resolveOptimizedImageUrl('/assets/aistudio/PRIZEFORDICEWTnoBG_29681887.png', 480)}
                     alt={settings.websiteName}
                     loading="lazy"
                     decoding="async"
-                    className="hidden dark:block w-[124px] sm:w-[138px] aspect-square max-w-none object-contain"
+                    className="hidden dark:block w-[94px] sm:w-[104px] aspect-square max-w-none object-contain"
                   />
                 </div>
               ) : (
@@ -115,16 +115,16 @@ export function Footer({
                   alt={settings.websiteName}
                   loading="lazy"
                   decoding="async"
-                  className="h-9 sm:h-10 w-auto max-w-[152px] object-contain dark:invert"
+                  className="h-7 sm:h-8 w-auto max-w-[116px] object-contain dark:invert"
                 />
               )}
-              <span className="text-[#E6E3EF] dark:text-[#282438] text-lg font-light">|</span>
+              <span className="text-[#E6E3EF] dark:text-[#282438] text-sm font-light">|</span>
               <img
                 src={resolveOptimizedImageUrl(settings.artistLogo, 160)}
                 alt={settings.artistGroupName}
                 loading="lazy"
                 decoding="async"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover"
               />
             </div>
             <DicePrismStrip

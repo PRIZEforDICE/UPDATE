@@ -374,20 +374,20 @@ export function FloatingHeader({
             className="flex items-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D4AFF] rounded-lg"
           >
             {websiteLogo.includes('PRIZEFORDICEBKnoBG') || websiteLogo.includes('PRIZEFORDICEWTnoBG') ? (
-              <div className="relative h-7 sm:h-9 lg:h-10 w-[76px] sm:w-[96px] lg:w-[108px] overflow-hidden flex items-center justify-center">
+              <div className="relative h-6 sm:h-7 lg:h-8 w-[60px] sm:w-[72px] lg:w-[80px] overflow-hidden flex items-center justify-center">
                 <img
                   src={resolveOptimizedImageUrl('/assets/aistudio/PRIZEFORDICEBKnoBG_f582355f.png', 480)}
                   alt="PRIZE FOR DICE"
                   decoding="async"
                   fetchPriority="high"
-                  className="block dark:hidden w-[100px] sm:w-[126px] lg:w-[140px] aspect-square max-w-none object-contain"
+                  className="block dark:hidden w-[78px] sm:w-[94px] lg:w-[104px] aspect-square max-w-none object-contain"
                 />
                 <img
                   src={resolveOptimizedImageUrl('/assets/aistudio/PRIZEFORDICEWTnoBG_29681887.png', 480)}
                   alt="PRIZE FOR DICE"
                   decoding="async"
                   fetchPriority="high"
-                  className="hidden dark:block w-[100px] sm:w-[126px] lg:w-[140px] aspect-square max-w-none object-contain"
+                  className="hidden dark:block w-[78px] sm:w-[94px] lg:w-[104px] aspect-square max-w-none object-contain"
                 />
               </div>
             ) : (
@@ -396,7 +396,7 @@ export function FloatingHeader({
                 alt="PRIZE FOR DICE"
                 decoding="async"
                 fetchPriority="high"
-                className="h-7 sm:h-9 lg:h-10 w-auto max-w-[132px] sm:max-w-[152px] object-contain dark:invert"
+                className="h-6 sm:h-7 lg:h-8 w-auto max-w-[100px] sm:max-w-[116px] object-contain dark:invert"
               />
             )}
           </a>

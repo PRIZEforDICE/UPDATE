@@ -137,29 +137,33 @@ export function AdminSaveBar({
 
   return (
     <div
-      className={`sticky bottom-4 z-20 rounded-2xl border px-4 py-3 shadow-lg backdrop-blur-md transition-all flex flex-wrap items-center justify-between gap-3 ${
+      className={`sticky bottom-4 z-20 rounded-xl border px-4 py-3 backdrop-blur-md transition-colors flex flex-wrap items-center justify-between gap-3 ${
         isDirty
-          ? 'bg-[#FFFDF5]/95 dark:bg-[#1D1830]/95 border-[#6D4AFF] shadow-[#6D4AFF]/15'
-          : 'bg-white/95 dark:bg-[#15131E]/95 border-[#E6E3EF] dark:border-[#282438]'
+          ? 'bg-[#FDFBFF]/95 dark:bg-[#191528]/95 border-[#6D4AFF]/70 shadow-[0_12px_32px_-12px_rgba(109,74,255,0.28)]'
+          : 'bg-white/95 dark:bg-[#14121C]/95 border-[#E6E3EF] dark:border-[#282438] shadow-[0_8px_24px_-12px_rgba(20,18,28,0.12)]'
       }`}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-3 min-w-0">
         {isDirty ? (
           <>
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            <div className="w-8 h-8 rounded-lg bg-[#F1ECFF] dark:bg-[#261E42] text-[#6D4AFF] dark:text-[#C5B6FF] flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4" />
+            </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8]">
                 มีการแก้ไขในฉบับร่างที่ยังไม่ได้เผยแพร่
               </p>
-              <p className="text-[11px] font-light text-[#6F6B7E] dark:text-[#A19DB2] truncate">
+              <p className="text-[11px] text-[#6F6B7E] dark:text-[#A19DB2] truncate">
                 {summaryText || 'กดปุ่ม “กดเซฟยืนยันบันทึกลงเว็บไซต์” เพื่ออัปเดตหน้าเว็บจริง'}
               </p>
             </div>
           </>
         ) : (
           <>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <p className="text-xs text-[#6F6B7E] dark:text-[#A19DB2]">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+            <p className="text-xs text-[#6F6B7E] dark:text-[#A19DB2] tabular-nums">
               {savedLabel
                 ? `บันทึกลงเว็บไซต์ล่าสุดเมื่อ ${savedLabel} น.`
                 : 'ข้อมูลทั้งหมดตรงกับหน้าเว็บไซต์ปัจจุบันแล้ว'}
@@ -174,7 +178,7 @@ export function AdminSaveBar({
             type="button"
             disabled={isSaving}
             onClick={onDiscard}
-            className="h-9 px-3.5 rounded-xl border border-[#E6E3EF] dark:border-[#2E2942] bg-white dark:bg-[#110F18] text-xs font-medium text-[#6A6778] dark:text-[#B8B3CA] hover:border-red-400 hover:text-red-500 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+            className="h-9 px-3.5 rounded-lg border border-[#E6E3EF] dark:border-[#2E2942] bg-white dark:bg-[#110F18] text-xs font-medium text-[#6A6778] dark:text-[#B8B3CA] hover:border-red-400 hover:text-red-500 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>ยกเลิกการเปลี่ยนแปลง</span>
@@ -185,9 +189,9 @@ export function AdminSaveBar({
           type="button"
           disabled={!isDirty || isSaving}
           onClick={() => void onSave()}
-          className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+          className={`h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             isDirty
-              ? 'bg-[#6D4AFF] hover:bg-[#5734E6] text-white shadow-sm shadow-[#6D4AFF]/30'
+              ? 'bg-[#6D4AFF] hover:bg-[#5734E6] text-white'
               : 'bg-[#ECE9F4] dark:bg-[#242033] text-[#8E89A3] dark:text-[#6F6A85] cursor-not-allowed'
           } disabled:opacity-75`}
         >

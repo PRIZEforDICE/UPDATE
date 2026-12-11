@@ -205,7 +205,7 @@ export function AboutWebsitePage({ settings, onNavigate }: AboutWebsitePageProps
           <header className="relative bg-[#141724] text-white px-5 sm:px-10 py-8 sm:py-11 border-b border-[#252A3F]">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-white/10">
               <div className="flex items-center gap-3">
-                <div className="relative h-9 w-[96px] overflow-hidden flex items-center justify-center shrink-0">
+                <div className="relative h-7 w-[74px] overflow-hidden flex items-center justify-center shrink-0">
                   <img
                     src={resolveOptimizedImageUrl('/assets/aistudio/PRIZEFORDICEWTnoBG_29681887.png', 480)}
                     alt={settings.websiteName}
@@ -218,7 +218,7 @@ export function AboutWebsitePage({ settings, onNavigate }: AboutWebsitePageProps
                         el.src = direct;
                       }
                     }}
-                    className="w-[126px] aspect-square max-w-none object-contain"
+                    className="w-[96px] aspect-square max-w-none object-contain"
                   />
                 </div>
                 <span className="text-white/25">|</span>

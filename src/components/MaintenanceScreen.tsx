@@ -172,14 +172,14 @@ export function MaintenanceScreen({
         <div className="flex items-center gap-3 shrink-0">
           {settings.websiteLogo.includes('PRIZEFORDICEBKnoBG') ||
           settings.websiteLogo.includes('PRIZEFORDICEWTnoBG') ? (
-            <div className="relative h-8 sm:h-9 w-[88px] sm:w-[98px] overflow-hidden flex items-center justify-center">
+            <div className="relative h-6 sm:h-7 w-[68px] sm:w-[74px] overflow-hidden flex items-center justify-center">
               <img
                 src={resolveOptimizedImageUrl(
                   '/assets/aistudio/PRIZEFORDICEBKnoBG_f582355f.png',
                   480
                 )}
                 alt={settings.websiteName}
-                className="block dark:hidden w-[114px] sm:w-[126px] aspect-square max-w-none object-contain"
+                className="block dark:hidden w-[88px] sm:w-[96px] aspect-square max-w-none object-contain"
               />
               <img
                 src={resolveOptimizedImageUrl(
@@ -187,14 +187,14 @@ export function MaintenanceScreen({
                   480
                 )}
                 alt={settings.websiteName}
-                className="hidden dark:block w-[114px] sm:w-[126px] aspect-square max-w-none object-contain"
+                className="hidden dark:block w-[88px] sm:w-[96px] aspect-square max-w-none object-contain"
               />
             </div>
           ) : (
             <img
               src={resolveOptimizedImageUrl(settings.websiteLogo, 480)}
               alt={settings.websiteName}
-              className="h-8 sm:h-9 w-auto max-w-[140px] object-contain dark:invert"
+              className="h-6 sm:h-7 w-auto max-w-[108px] object-contain dark:invert"
             />
           )}
         </div>

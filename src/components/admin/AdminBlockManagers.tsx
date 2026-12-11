@@ -78,10 +78,10 @@ import {
 } from './AdminSaveControls';
 
 const inputCls =
-  'h-9 px-3 rounded-xl bg-white dark:bg-[#0F0E15] border border-[#E6E3EF] dark:border-[#282438] text-xs font-normal text-[#22212A] dark:text-[#F4F3F8] placeholder:font-light placeholder:text-[#A39EB5] dark:placeholder:text-[#625C78] focus:outline-none focus:border-[#6D4AFF] w-full';
+  'h-9 px-3 rounded-lg bg-white dark:bg-[#0F0E15] border border-[#E6E3EF] dark:border-[#282438] text-xs font-normal text-[#22212A] dark:text-[#F4F3F8] placeholder:font-light placeholder:text-[#A39EB5] dark:placeholder:text-[#625C78] focus:outline-none focus:border-[#6D4AFF] w-full';
 const textareaCls =
-  'p-3 rounded-xl bg-white dark:bg-[#0F0E15] border border-[#E6E3EF] dark:border-[#282438] text-xs font-normal text-[#22212A] dark:text-[#F4F3F8] placeholder:font-light placeholder:text-[#A39EB5] dark:placeholder:text-[#625C78] focus:outline-none focus:border-[#6D4AFF] w-full';
-const labelCls = 'block text-[11px] font-normal text-[#6F6B7E] dark:text-[#A19DB2] mb-1';
+  'p-3 rounded-lg bg-white dark:bg-[#0F0E15] border border-[#E6E3EF] dark:border-[#282438] text-xs font-normal text-[#22212A] dark:text-[#F4F3F8] placeholder:font-light placeholder:text-[#A39EB5] dark:placeholder:text-[#625C78] focus:outline-none focus:border-[#6D4AFF] w-full';
+const labelCls = 'block text-[11px] font-medium text-[#6F6B7E] dark:text-[#A19DB2] mb-1';
 
 function mergeVisibleReorder<T extends { id: string }>(
   fullList: T[],
@@ -110,10 +110,10 @@ function ManagerHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#ECE9F4] dark:border-[#262236]">
+    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E6E3EF] dark:border-[#262236]">
       <div>
         <h2 className="text-base font-semibold text-[#22212A] dark:text-[#F4F3F8]">{title}</h2>
-        <p className="text-xs font-light text-[#777584] dark:text-[#A19DB2] mt-0.5">{subtitle}</p>
+        <p className="text-xs text-[#777584] dark:text-[#A19DB2] mt-0.5">{subtitle}</p>
       </div>
       {action}
     </div>
@@ -133,9 +133,9 @@ function AddToggleButton({
     <button
       type="button"
       onClick={onToggle}
-      className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+      className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
         open
-          ? 'border border-[#E6E3EF] dark:border-[#282438] text-[#777584] dark:text-[#A19DB2] hover:border-[#6D4AFF]'
+          ? 'border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#14121C] text-[#777584] dark:text-[#A19DB2] hover:border-[#6D4AFF]'
           : 'bg-[#6D4AFF] hover:bg-[#5734E6] text-white'
       }`}
     >
@@ -162,16 +162,16 @@ function DraggableRow<T>({
       dragControls={dragControls}
       onDragEnd={onDragEnd}
       whileDrag={{
-        scale: 1.01,
-        boxShadow: '0 14px 32px -12px rgba(109, 74, 255, 0.25)',
+        scale: 1.005,
+        boxShadow: '0 14px 32px -12px rgba(109, 74, 255, 0.22)',
       }}
-      className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] flex items-stretch overflow-hidden"
+      className="rounded-xl bg-white dark:bg-[#14121C] border border-[#E6E3EF] dark:border-[#282438] flex items-stretch overflow-hidden"
     >
       <div
         onPointerDown={(e) => dragControls.start(e)}
         title="กดค้างแล้วลากเพื่อสลับลำดับ"
         aria-label="กดค้างแล้วลากเพื่อสลับลำดับ"
-        className="w-10 sm:w-11 shrink-0 flex flex-col items-center justify-center gap-0.5 bg-[#FAF9FC] dark:bg-[#191625] border-r border-[#ECE9F4] dark:border-[#262236] text-[#9A95AC] hover:text-[#6D4AFF] hover:bg-[#F3EFFF] dark:hover:bg-[#221B3A] cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
+        className="w-10 sm:w-11 shrink-0 flex flex-col items-center justify-center gap-0.5 bg-[#FAF9FC] dark:bg-[#181523] border-r border-[#ECE9F4] dark:border-[#262236] text-[#9A95AC] hover:text-[#6D4AFF] hover:bg-[#F3EFFF] dark:hover:bg-[#221B3A] cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
       >
         <GripVertical className="w-4 h-4" />
       </div>

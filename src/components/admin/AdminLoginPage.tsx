@@ -114,13 +114,13 @@ export function AdminLoginPage({
   const displayError = localError || (status === 'unauthenticated' ? errorMessage : null);
 
   return (
-    <div className="min-h-screen bg-[#F7F7FA] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] flex flex-col">
+    <div className="min-h-screen bg-[#F6F5FA] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] flex flex-col">
       {/* Top Bar */}
-      <header className="px-4 sm:px-8 py-4 flex items-center justify-between max-w-6xl w-full mx-auto">
+      <header className="px-4 sm:px-8 h-16 flex items-center justify-between max-w-6xl w-full mx-auto border-b border-transparent">
         <button
           type="button"
           onClick={onNavigateHome}
-          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#777584] dark:text-[#A19DB2] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#777584] dark:text-[#A19DB2] hover:text-[#6D4AFF] dark:hover:text-[#B9A7FF] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>กลับสู่หน้าหลัก PRIZE FOR DICE</span>
@@ -130,7 +130,7 @@ export function AdminLoginPage({
           type="button"
           onClick={onToggleTheme}
           aria-label={isDark ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
-          className="w-10 h-10 rounded-xl border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#15131E] inline-flex items-center justify-center text-[#777584] dark:text-[#A19DB2] hover:text-[#22212A] dark:hover:text-[#F4F3F8] cursor-pointer"
+          className="w-9 h-9 rounded-lg border border-[#E6E3EF] dark:border-[#282438] bg-white dark:bg-[#14121C] inline-flex items-center justify-center text-[#777584] dark:text-[#A19DB2] hover:text-[#22212A] dark:hover:text-[#F4F3F8] transition-colors cursor-pointer"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
@@ -139,25 +139,25 @@ export function AdminLoginPage({
       {/* Main Centered Login Card */}
       <main className="flex-1 flex items-center justify-center px-4 py-8">
         <div className="w-full max-w-md space-y-6">
-          <div className="rounded-2xl bg-white dark:bg-[#15131E] border border-[#E6E3EF] dark:border-[#282438] shadow-[0_20px_48px_-16px_rgba(34,33,42,0.08)] dark:shadow-[0_24px_48px_-16px_rgba(0,0,0,0.5)] p-6 sm:p-8 space-y-6">
+          <div className="rounded-2xl bg-white dark:bg-[#14121C] border border-[#E6E3EF] dark:border-[#282438] shadow-[0_20px_48px_-20px_rgba(20,18,28,0.08)] dark:shadow-[0_24px_48px_-20px_rgba(0,0,0,0.45)] p-6 sm:p-8 space-y-6">
             {/* Identity Header */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-3">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 pb-3 border-b border-[#EFEBF7] dark:border-[#242033]">
                 <img
                   src={resolveAppAssetUrl('/assets/aistudio/DevPurple_42de2637.png')}
                   alt="DevMODE"
-                  className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs"
+                  className="w-9 h-9 rounded-xl object-cover shrink-0"
                 />
                 <div>
                   <span className="block text-sm font-semibold tracking-tight leading-none">
                     DevMODE
                   </span>
-                  <span className="block text-[11px] font-light text-[#777584] dark:text-[#A19DB2] mt-1">
+                  <span className="block text-[11px] text-[#777584] dark:text-[#A19DB2] mt-1">
                     PRIZE FOR DICE Studio
                   </span>
                 </div>
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight [text-wrap:balance] pt-1">
+              <h1 className="text-2xl font-bold tracking-tight [text-wrap:balance]">
                 {mode === 'login' ? 'DevMODE Sign In' : 'กู้คืนรหัสผ่านผู้ดูแล'}
               </h1>
               <p className="text-xs sm:text-sm text-[#777584] dark:text-[#A19DB2] leading-relaxed">
